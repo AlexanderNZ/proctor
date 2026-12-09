@@ -2,18 +2,42 @@
 //!
 //! Exit codes (docs/foundations.md): 0 success, 1 blocking findings, 2 usage or
 //! internal error. clap gives 2 for a usage error and 0 for `--help` and
-//! `--version`.
+//! `--version`. A hook always exits 0: a harness reads a deny from stdout.
 
 use std::ffi::OsString;
+use std::io::Write;
 use std::process::ExitCode;
 
-use clap::Parser;
+use clap::{Parser, Subcommand};
+
+use crate::hook;
 
 /// Programming rules as deterministic checks for code that coding agents and
 /// people write.
 #[derive(Debug, Parser)]
 #[command(name = "proctor", version, about, arg_required_else_help = true)]
-struct Cli {}
+struct Cli {
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Debug, Subcommand)]
+enum Command {
+    /// Commands that a coding harness runs as a hook.
+    Hook {
+        #[command(subcommand)]
+        hook: Hook,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum Hook {
+    /// Refuse a tool call until the agent did what a gate requires first.
+    ///
+    /// Reads one `PreToolUse` hook input as JSON on stdin. Prints nothing to
+    /// allow the call, or one JSON object to deny it. Always exits 0.
+    PreTool,
+}
 
 /// Parse the arguments and run the command. Returns the process exit code.
 pub fn run<I, T>(args: I) -> ExitCode
@@ -22,7 +46,17 @@ where
     T: Into<OsString> + Clone,
 {
     match Cli::try_parse_from(args) {
-        Ok(Cli {}) => ExitCode::SUCCESS,
+        Ok(Cli {
+            command: Command::Hook {
+                hook: Hook::PreTool,
+            },
+        }) => {
+            if let Some(output) = hook::pre_tool() {
+                // A closed stdout leaves nothing to report to.
+                let _ = std::io::stdout().write_all(output.as_bytes());
+            }
+            ExitCode::SUCCESS
+        }
         Err(error) => {
             // A failed write to a closed stream leaves the exit code as the only signal.
             let _ = error.print();

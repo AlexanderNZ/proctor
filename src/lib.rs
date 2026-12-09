@@ -5,3 +5,9 @@
 //! It is not a published API.
 
 pub mod cli;
+pub mod config;
+pub mod gate;
+pub mod harness;
+pub mod hook;
+pub mod marker;
+pub mod shell;

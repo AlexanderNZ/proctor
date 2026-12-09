@@ -1,0 +1,158 @@
+//! Finding and reading the configuration: the environment's paths, the git top
+//! level, and the two TOML files that hold gates.
+//!
+//! Nothing here runs a process. The files are read on each call.
+
+use std::fs;
+use std::io::ErrorKind;
+use std::path::{Path, PathBuf};
+
+use crate::gate::{BrokenGate, Gate, Gates, Opener};
+
+/// The environment variables that name a directory. Each is `None` when it is
+/// unset or empty.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Environment {
+    pub xdg_config_home: Option<PathBuf>,
+    pub xdg_state_home: Option<PathBuf>,
+    pub home: Option<PathBuf>,
+    pub appdata: Option<PathBuf>,
+    pub localappdata: Option<PathBuf>,
+}
+
+impl Environment {
+    /// The user configuration file: `$XDG_CONFIG_HOME/proctor/config.toml`,
+    /// else `$HOME/.config/proctor/config.toml`, else `%APPDATA%\proctor\config.toml`.
+    /// An `XDG_*` value that is not an absolute path is ignored.
+    #[must_use]
+    pub fn user_config_file(&self) -> Option<PathBuf> {
+        let base = absolute(self.xdg_config_home.as_deref())
+            .map(Path::to_path_buf)
+            .or_else(|| self.home.as_ref().map(|home| home.join(".config")))
+            .or_else(|| self.appdata.clone())?;
+        Some(base.join("proctor").join("config.toml"))
+    }
+
+    /// The state directory: `$XDG_STATE_HOME`, else `$HOME/.local/state`, else
+    /// `%LOCALAPPDATA%`. An `XDG_*` value that is not an absolute path is ignored.
+    #[must_use]
+    pub fn state_dir(&self) -> Option<PathBuf> {
+        absolute(self.xdg_state_home.as_deref())
+            .map(Path::to_path_buf)
+            .or_else(|| {
+                self.home
+                    .as_ref()
+                    .map(|home| home.join(".local").join("state"))
+            })
+            .or_else(|| self.localappdata.clone())
+    }
+}
+
+fn absolute(path: Option<&Path>) -> Option<&Path> {
+    path.filter(|path| path.is_absolute())
+}
+
+/// The nearest directory at or above `cwd` that holds a `.git` entry: a
+/// directory for a repository, a file for a linked worktree or a submodule.
+/// No git process runs. `cwd` must be an absolute path to a directory.
+#[must_use]
+pub fn top_level(cwd: &Path) -> Option<PathBuf> {
+    if !cwd.is_absolute() || !cwd.is_dir() {
+        return None;
+    }
+    cwd.ancestors()
+        .find(|directory| directory.join(".git").exists())
+        .map(Path::to_path_buf)
+}
+
+/// The repository configuration file of a git top level.
+#[must_use]
+pub fn repository_file(top_level: &Path) -> PathBuf {
+    top_level.join(".proctor").join("config.toml")
+}
+
+/// Read the user file and the repository file. A file that does not exist is
+/// no error. A gate of the repository file with the same `id` as a gate of the
+/// user file replaces it.
+#[must_use]
+pub fn load(user_file: Option<&Path>, repository_file: Option<&Path>) -> Gates {
+    let user = user_file.map(load_file).unwrap_or_default();
+    let repository = repository_file.map(load_file).unwrap_or_default();
+
+    let mut gates = user.gates;
+    gates.retain(|gate| repository.gates.iter().all(|other| other.id != gate.id));
+    gates.extend(repository.gates);
+    let mut broken = user.broken;
+    broken.extend(repository.broken);
+    Gates { gates, broken }
+}
+
+fn load_file(file: &Path) -> Gates {
+    let text = match fs::read_to_string(file) {
+        Ok(text) => text,
+        Err(error) if error.kind() == ErrorKind::NotFound => return Gates::default(),
+        Err(error) => return broken_file(file, &format!("cannot read the file: {error}")),
+    };
+    let table: toml::Table = match text.parse() {
+        Ok(table) => table,
+        Err(error) => return broken_file(file, &error.to_string()),
+    };
+    if let Some(key) = table.keys().find(|key| key.as_str() != "gate") {
+        return broken_file(
+            file,
+            &format!("unknown top-level key `{key}`; the file holds `[[gate]]` tables only"),
+        );
+    }
+    let Some(entries) = table.get("gate") else {
+        return Gates::default();
+    };
+    let Some(entries) = entries.as_array() else {
+        return broken_file(file, "`gate` must be an array of tables: write `[[gate]]`");
+    };
+
+    let mut loaded = Gates::default();
+    for entry in entries {
+        match gate_from(entry) {
+            Ok(gate) if loaded.gates.iter().any(|other| other.id == gate.id) => {
+                loaded.broken.push(BrokenGate {
+                    file: file.to_path_buf(),
+                    message: format!("the gate id `{}` is used twice", gate.id),
+                });
+            }
+            Ok(gate) => loaded.gates.push(gate),
+            Err(message) => loaded.broken.push(BrokenGate {
+                file: file.to_path_buf(),
+                message,
+            }),
+        }
+    }
+    loaded
+}
+
+fn broken_file(file: &Path, message: &str) -> Gates {
+    Gates {
+        gates: Vec::new(),
+        broken: vec![BrokenGate {
+            file: file.to_path_buf(),
+            message: message.to_owned(),
+        }],
+    }
+}
+
+/// One `[[gate]]` table as a gate, or the message that says what is wrong.
+fn gate_from(entry: &toml::Value) -> Result<Gate, String> {
+    let name = entry
+        .get("id")
+        .and_then(toml::Value::as_str)
+        .map_or_else(|| "a gate".to_owned(), |id| format!("the gate `{id}`"));
+    let gate: Gate = entry
+        .clone()
+        .try_into()
+        .map_err(|error: toml::de::Error| format!("{name}: {}", error.message()))?;
+    match &gate.opens_on {
+        Opener::Command(words) if words.is_empty() => Err(format!(
+            "{name}: `opens-on.command` must hold at least one word"
+        )),
+        Opener::Command(_) => Ok(gate),
+    }
+}
