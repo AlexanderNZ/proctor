@@ -931,10 +931,29 @@ fn a_missing_cwd_prints_nothing() {
     let mut payload = grep_call(&repo);
     let _ = payload.as_object_mut().unwrap().remove("cwd");
     assert!(silent(&world.run(&payload)));
-    // A relative cwd.
+    // A relative cwd, even when it names a directory of the hook's own working directory.
     let mut payload = grep_call(&repo);
     payload["cwd"] = json!("example-repo");
-    assert!(silent(&world.run(&payload)));
+    let mut command = world.command();
+    let _ = command.current_dir(world.path("repos"));
+    assert!(silent(&run(command, payload.to_string().as_bytes())));
+}
+
+#[test]
+fn a_config_path_that_cannot_be_read_denies() {
+    let world = World::new();
+    let repo = world.indexed_repo("example-repo");
+    // A directory where the file should be: reading it fails, and it is not "not found".
+    fs::remove_file(world.user_config_file()).unwrap();
+    fs::create_dir_all(world.user_config_file()).unwrap();
+
+    let reason = reason_of(&world.run(&grep_call(&repo))).unwrap();
+
+    assert!(
+        reason.contains(path_text(&world.user_config_file())),
+        "{reason}"
+    );
+    assert!(reason.contains("cannot read the file"), "{reason}");
 }
 
 #[test]
@@ -1537,7 +1556,10 @@ fn a_gate_with_no_opener_word_or_an_unsafe_or_repeated_id_denies() {
         if name == "repeated id" {
             // The first gate works; the second is refused as a repeat.
             let reason = reason.unwrap();
-            assert!(reason.contains("used twice"), "{name}: {reason}");
+            assert!(
+                reason.contains("the gate id `code-index-first` is used twice"),
+                "{name}: {reason}"
+            );
             assert!(
                 reason.contains(path_text(&world.user_config_file())),
                 "{name}"
