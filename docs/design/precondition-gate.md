@@ -1,0 +1,182 @@
+# Design: the precondition gate
+
+Status: **proposed**, waiting for maintainer approval. The first implementation ticket builds exactly this; a change to the design is a change to this document first.
+
+## The problem
+
+Some rules are about order, not content: "explore the code index before you search the code", "read the domain glossary before you edit the source". A rule in a prompt is advice that an agent may skip. A precondition gate makes the order a fact: the harness refuses a class of tool calls until the same session and agent has done the required thing first.
+
+The first configuration is a code-index gate: in a repository that a code-graph tool (for example CodeGraph) indexes, a code search with `grep`, `rg`, `find`, the Grep tool or the Glob tool is refused until the agent runs `codegraph explore`. A reference implementation of exactly this gate exists as a Python hook with 39 tests. This design generalises it, and its tests become proctor's acceptance tests (§ Acceptance tests).
+
+The second configuration (a later ticket) is a read-first gate: an edit to source files is refused until the agent has read the repository's required documents in full.
+
+## The contract
+
+**Entry point:** `proctor hook pre-tool`. The harness runs it before each tool call.
+
+- **Input:** one JSON object on stdin, in the Claude Code `PreToolUse` shape. Codex sends the same keys. OpenCode needs a small plugin that builds this shape (a later ticket). The fields read are `session_id`, `agent_id` (absent for a main session), `cwd`, `tool_name` and `tool_input` (`command` for the shell tool).
+- **Output:** nothing, or exactly one JSON object:
+
+  ```json
+  {"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"<the gate's reason>"}}
+  ```
+
+- **Exit code:** always 0. A harness reads a deny from stdout, not from the exit code.
+- **No side effect except markers.** The hook never runs a command, never reads the network, and never writes outside its state directory.
+
+## The model
+
+A gate has four parts:
+
+| Part | Meaning | First values |
+|---|---|---|
+| `when` | the condition, at the git top level of `cwd`, under which the gate guards | `path-exists = ".codegraph"` |
+| `guards` | the class of tool calls the gate refuses while closed | `code-search` |
+| `opens-on` | the action that opens the gate for this session and agent | `command = ["codegraph", "explore"]` |
+| `reason` | the text the agent reads in the deny | free text, written for an agent |
+
+Two more fields: `id` (unique; it names the gate's marker directory and appears in logs) and `on-error` (`deny` or `allow`, default `deny`: what the hook does when the gate's configuration cannot be read or a shell command cannot be classified).
+
+**Action classes** are built in and harness-neutral. Each is a fixed rule, so its tests define it:
+
+- `code-search`: the Grep or Glob tool; or a shell command with a segment whose program is `grep`, `rg`, `ag`, `ack` or `find`, or whose first two words are `git grep`.
+- Later: `source-edit` (Edit, Write, MultiEdit or a patch on a path that matches globs) and the opener `read` (a Read of each listed file, in full).
+
+**Shell segments.** A shell command is divided into simple commands at `;`, `&`, `|`, `(`, `)`, a backtick and a newline, outside quotes. Single quotes, double quotes and backslash escapes follow POSIX. Leading `NAME=value` assignments are skipped, and the program is the base name of the first word (`/usr/bin/grep` is `grep`). A command with an unclosed quote cannot be classified; the gate's `on-error` decides.
+
+**State.** A marker file means "this gate is open for this session and agent". The path is `<state>/proctor/gates/<gate id>/<sha256 of session_id, a zero byte, agent_id>`, where `<state>` is `$XDG_STATE_HOME`, else `$HOME/.local/state`, else (Windows) `%LOCALAPPDATA%`. A marker older than 7 days is removed when a new marker of the same gate is written. Each subagent has its own `agent_id`, so each subagent must open the gate itself.
+
+**Rules of the decision**, in order:
+
+1. Input that is not a JSON object, or has no `session_id` or no `tool_name`: print nothing.
+2. Load the gates (§ Configuration). A configuration error: every gate that the error concerns is treated by its `on-error`; a file that cannot be parsed at all gives a deny that names the file and the error when its gates would apply, because a broken configuration must be visible at once.
+3. For each gate whose opener matches the call, write its marker and print nothing. This happens before the command runs, so a refused or failed opener also opens the gate, and it happens whatever `when` says (an opener outside the guarded repository also opens the gate). A call that opens a gate is never denied by that gate.
+4. For each gate whose `when` holds and whose `guards` match the call: if its marker is missing, deny with its `reason`. When two gates deny, the reasons are joined.
+5. If the marker directory cannot be created or written, the gate does not deny: with nowhere to write the marker, a deny would refuse every search of the session for ever.
+
+## Configuration
+
+Two optional TOML files, both read on each call:
+
+- **User:** `$XDG_CONFIG_HOME/proctor/config.toml`, else `$HOME/.config/proctor/config.toml`, else (Windows) `%APPDATA%\proctor\config.toml`. For gates a person wants in every repository, such as the code-index gate.
+- **Repository:** `<git top level>/.proctor/config.toml`. For gates of one repository, such as the read-first gate.
+
+Gates from both files apply. A repository gate with the same `id` as a user gate replaces it. The git top level is the nearest directory at or above `cwd` that holds a `.git` entry (a directory or a worktree's `.git` file); no git process runs.
+
+The code-index gate, as a user would write it:
+
+```toml
+[[gate]]
+id = "code-index-first"
+when = { path-exists = ".codegraph" }
+guards = "code-search"
+opens-on = { command = ["codegraph", "explore"] }
+on-error = "allow"
+reason = """
+This repository is indexed by CodeGraph. Run `codegraph explore "<symbols or question>"` first \
+to find code and follow call paths. After one codegraph explore in this session or agent, \
+Grep, Glob, grep, rg and find run as usual. Use them for literal strings, for example a \
+config key or a policy name."""
+```
+
+`on-error = "allow"` keeps the reference behaviour: this gate guards a convenience, so an unparseable shell command must not block the agent. A gate that guards a rule people rely on keeps the default, `deny`.
+
+## Program design
+
+File layout of the change:
+
+```diff
+ src
+ ├── lib.rs                # + pub mod declarations
+ ├── cli.rs                # ~ adds `hook pre-tool`
++├── hook.rs               # stdin JSON → decision → stdout JSON; the only I/O boundary of the hook
++├── harness.rs            # the PreToolUse input and the deny output types (serde)
++├── shell.rs              # segments(command) and program words
++├── gate.rs               # Gate, ActionClass, Opener, Decision; decide()
++├── config.rs             # finding and parsing the two config files
++└── marker.rs             # the marker store on disk
+ tests
++├── hook_pre_tool.rs      # black-box: the acceptance tests below
+```
+
+Call tree of one hook call:
+
+```
+main
+  cli::run
+    hook::pre_tool(stdin, environment) -> Option<String>
+      harness::ToolCall::parse(stdin)            -> Option<ToolCall>
+      config::top_level(cwd)                     -> Option<PathBuf>
+      config::load(user_file, repository_file)   -> Gates (each with its load error, if any)
+      gate::decide(&gates, &call, top_level, &mut markers) -> Decision
+        Opener::matches(&call)  → markers.open(gate, session)
+        ActionClass::matches(&call) && Condition::holds(top_level) && !markers.is_open(gate, session)
+      harness::deny_output(reasons)              -> String
+```
+
+The main types (names are binding; field details are the specialist's):
+
+```rust
+pub struct ToolCall { pub session: SessionKey, pub cwd: Option<PathBuf>, pub tool: Tool }
+pub struct SessionKey { session_id: String, agent_id: String }   // agent_id "" for a main session
+pub enum Tool { Grep, Glob, Shell { command: String }, Other { name: String } }
+
+pub struct Gate { pub id: GateId, pub when: Condition, pub guards: ActionClass,
+                  pub opens_on: Opener, pub reason: String, pub on_error: OnError }
+pub enum Condition { PathExists(PathBuf) }
+pub enum ActionClass { CodeSearch }
+pub enum Opener { Command(Vec<String>) }
+pub enum OnError { Deny, Allow }
+pub enum Decision { Allow, Deny { reasons: Vec<String> } }
+
+pub fn decide(gates: &[Gate], call: &ToolCall, top_level: Option<&Path>, markers: &mut MarkerStore) -> Decision;
+pub fn segments(command: &str) -> Result<Vec<Vec<String>>, UnclosedQuote>;
+```
+
+- No trait for the marker store: there is one implementation, and the tests drive the real binary with a temporary state directory.
+- `Tool`, `ActionClass` and `Opener` are closed enums matched exhaustively, so a new action class is a compile error at every place that must handle it.
+- `hook::pre_tool` is the only function that reads stdin or the environment. Every function below it takes values, so each can be tested on its own if a black-box test cannot reach a case.
+
+## Acceptance tests
+
+Black-box tests in `tests/hook_pre_tool.rs` run the built binary with `XDG_CONFIG_HOME`, `XDG_STATE_HOME` and `HOME` pointed at temporary directories, a user config holding the code-index gate above, and temporary git repositories made by creating a `.git` directory (no git process).
+
+**Carried over from the reference implementation, unchanged in behaviour (35 cases):**
+
+| Group | Cases |
+|---|---|
+| What is a code search | Grep and Glob denied; each of 13 shell forms denied (`grep -rn main .`, `rg main`, `ag main`, `ack main`, `find . -name '*.py'`, `git grep main`, `cd src && rg main`, `git status; grep -n main README.md`, `ls src \| grep main`, `echo $(rg -l main)`, `LC_ALL=C grep -r main .`, `/usr/bin/grep -r main .`, a newline before `rg main`); 7 shell forms allowed (`ls -la`, `echo grep main`, `git log --grep main`, `cat src/main.py`, `npm test`, `xgrep main`, `git status && git diff`); Read, Edit and an MCP tool named `grep` allowed |
+| Where it applies | a subdirectory of an indexed repository is denied; a repository without `.codegraph/` is allowed; no git repository is allowed; a `.codegraph/` below the top level does not count; a repository nested in an indexed one has its own top level; a linked worktree (a `.git` file) of an indexed repository is denied |
+| Opening | two searches before an opener are both denied; a deny writes no marker; a search after an opener is allowed; each of 4 opener forms opens (`codegraph explore "main"`, with a file argument, after `cd src &&`, from an absolute store path); an opener and a search in one command are allowed and write one marker (3 forms); `codegraph --version`, `codegraph status` and `echo codegraph explore main` do not open; an opener outside the indexed repository opens the gate; a search outside does not |
+| Sessions and agents | one session's opener does not open another session; a subagent with no opener is denied after its parent opened; a subagent's opener opens only that subagent |
+| Robustness | the hook never runs `codegraph` (a stub on `PATH` records no call); empty, non-JSON, a JSON array and a JSON object with no `session_id` all print nothing; a missing `cwd` prints nothing; an unwritable or uncreatable state directory gives no deny; markers older than 7 days are removed on the next write; two calls take under 2 seconds |
+| Other harnesses | the Codex input (thread UUID session, `transcript_path: null`, `agent_type`) is denied, opened per session, and per subagent; the input the OpenCode plugin builds (no `agent_id`, `description` in `tool_input`) is denied and opened per session |
+
+**Changed by this design (4 cases):**
+
+| Reference test | Change |
+|---|---|
+| the deny's exact JSON shape and reason text | the shape is unchanged; the reason is the gate's configured `reason` |
+| the marker is under `codegraph-explored` in the XDG state directory | the marker is under `proctor/gates/<gate id>/` |
+| with no `XDG_STATE_HOME`, the marker is under `~/.local/state` | unchanged, with the new subdirectory |
+| a shell command that does not parse prints nothing | now decided by `on-error`: nothing with `allow` (the code-index gate), a deny with `deny` |
+
+**New cases:**
+
+1. No user and no repository configuration: every call prints nothing.
+2. A repository gate in `.proctor/config.toml` applies only in that repository.
+3. A repository gate with the same `id` as a user gate replaces it.
+4. Two gates that both deny: one JSON object whose reason holds both reasons.
+5. Opening one gate does not open another gate of the same session.
+6. A configuration file that is not valid TOML: a deny that names the file and the parse error, for a call the gate would guard.
+7. A gate with an unknown action class or an unknown field: the same visible deny (unknown fields are errors, so a typo cannot silently disable a gate).
+8. `on-error = "allow"` with an unclosed quote: nothing; `on-error = "deny"` with the same command: a deny.
+9. Windows: the suite passes on the Windows CI runner, with paths built by `std::path`.
+
+## Dependencies
+
+One new dependency is needed: **`toml`**, to parse the configuration files (std has no TOML parser; TOML is the configuration format of Cargo and of most Rust tools). It is a maintainer decision, because each dependency is permanent.
+
+## Out of scope for this ticket
+
+The read-first gate (`source-edit`, the `read` opener), the OpenCode plugin and the Claude Code plugin, `proctor init`, report-only logging, and any wiring in a consumer's own configuration.
