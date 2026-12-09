@@ -43,7 +43,7 @@ These rules hold for every part of proctor:
    - baselines;
    - the maintainers' review verdicts.
 
-   A repository without `.proctor/` is unaffected.
+   A repository without `.proctor/` is unaffected, unless a person's own user configuration (`~/.config/proctor/config.toml`) holds gates that apply to it: that file is that person's choice to apply gates in every repository (`docs/design/precondition-gate.md` § Configuration).
 5. **The two session gates are one generic feature.** A precondition gate refuses a class of tool calls until the session and agent did something first. "Run `codegraph explore` before code search" and "read `CONTEXT.md` before editing source" are two configurations of it, not two special cases. CodeGraph is one supported index tool, not a built-in assumption.
 6. **State lives under `$XDG_STATE_HOME/proctor/`** (or the platform equivalent on Windows), not under any consumer's path. Markers are keyed by the SHA-256 of `session_id` and `agent_id`: a fixed-length name, safe for any file system.
 7. **Waivers are signed by the repository's own maintainers.** A waiver counts only when the commit that adds it verifies against the allowed-signers file in that repository's `.proctor/`. The docs warn that this only holds when signing needs a human action, such as a hardware key or a password-manager prompt.

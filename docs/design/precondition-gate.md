@@ -1,6 +1,6 @@
 # Design: the precondition gate
 
-Status: **proposed**, waiting for maintainer approval. The first implementation ticket builds exactly this; a change to the design is a change to this document first.
+Status: **accepted** 2026-12-10, with the `toml` dependency. The first implementation ticket builds exactly this; a change to the design is a change to this document first.
 
 ## The problem
 
@@ -23,6 +23,21 @@ The second configuration (a later ticket) is a read-first gate: an edit to sourc
 
 - **Exit code:** always 0. A harness reads a deny from stdout, not from the exit code.
 - **No side effect except markers.** The hook never runs a command, never reads the network, and never writes outside its state directory.
+
+## Harness wiring
+
+The harness keeps its own hook mechanism; proctor is the command it runs. A Claude Code `settings.json` entry:
+
+```json
+{ "hooks": { "PreToolUse": [ { "hooks": [ { "type": "command", "command": "proctor hook pre-tool", "timeout": 5 } ] } ] } }
+```
+
+- **No matcher.** proctor's configuration, not the harness, decides which tools matter. A matcher in the harness would be a second list that drifts from the gates: a new gate that needs `Read` or `Edit` would never see those calls. A call that no gate concerns costs one process start and prints nothing.
+- **Codex** takes the same entry in its `hooks.json`: it sends the same input keys and accepts the same deny.
+- **OpenCode** needs a plugin that turns `tool.execute.before` into this input, runs the command, and throws on a deny (a later ticket ships it).
+- **Claude Code users** will install the entries from proctor's Claude Code plugin (a later ticket), not by hand.
+- **A missing binary fails open:** the harness reports a non-blocking hook error and runs the tool. A gate that must hold sets `onFailure: "block"` on its hook entry where the harness supports it; pre-commit and CI stay the authority everywhere.
+- Later hooks (`proctor hook post-edit` on `PostToolUse`, `proctor hook stop` on `Stop`) are further entries for the same binary.
 
 ## The model
 
@@ -175,7 +190,7 @@ Black-box tests in `tests/hook_pre_tool.rs` run the built binary with `XDG_CONFI
 
 ## Dependencies
 
-One new dependency is needed: **`toml`**, to parse the configuration files (std has no TOML parser; TOML is the configuration format of Cargo and of most Rust tools). It is a maintainer decision, because each dependency is permanent.
+One new dependency: **`toml`**, to parse the configuration files (std has no TOML parser; TOML is the configuration format of Cargo and of most Rust tools). Approved 2026-12-10 and added to `Cargo.toml` by the coordinator.
 
 ## Out of scope for this ticket
 
