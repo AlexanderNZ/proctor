@@ -15,7 +15,7 @@ nix build
 nix flake check
 ```
 
-With Cargo (Rust 1.85 or later):
+With Cargo (Rust 1.88 or later):
 
 ```sh
 cargo build --release
