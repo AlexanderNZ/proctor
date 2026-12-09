@@ -1,0 +1,6 @@
+/target
+/result
+/result-*
+/mutants.out*
+/.direnv/
+/.envrc.local

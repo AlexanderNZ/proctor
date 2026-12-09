@@ -1,0 +1,74 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  # The supported install path without Nix: `cargo install` at the MSRV and at stable, on each OS.
+  cargo:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        toolchain: ["1.85", stable]
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ matrix.toolchain }}
+
+      # The denylist is private, so it comes from a secret. A fork has no secret:
+      # the variable stays unset, and the neutrality test passes with a notice.
+      - name: Write the neutrality denylist
+        if: matrix.os == 'ubuntu-latest' && matrix.toolchain == 'stable'
+        shell: bash
+        env:
+          NEUTRALITY_DENYLIST: ${{ secrets.NEUTRALITY_DENYLIST }}
+        run: |
+          if [ -n "$NEUTRALITY_DENYLIST" ]; then
+            path="$RUNNER_TEMP/neutrality-denylist.txt"
+            printf '%s\n' "$NEUTRALITY_DENYLIST" > "$path"
+            echo "PROCTOR_NEUTRALITY_DENYLIST=$path" >> "$GITHUB_ENV"
+          else
+            echo "::notice::NEUTRALITY_DENYLIST is empty, so the neutrality test does not scan."
+          fi
+
+      - name: Test
+        run: cargo test --locked
+
+  # The flake: package, clippy, fmt, nextest, doc, cargo-deny and cargo-audit.
+  nix:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: cachix/install-nix-action@v31
+
+      - name: Check the flake
+        run: nix flake check -L
+
+  # Surviving mutants in the changed code fail the pull request (docs/foundations.md).
+  mutants:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - uses: cachix/install-nix-action@v31
+
+      - name: Mutation test the changed code
+        run: |
+          git diff "origin/${{ github.base_ref }}...HEAD" > "$RUNNER_TEMP/pr.diff"
+          nix develop -c cargo mutants --in-diff "$RUNNER_TEMP/pr.diff" --test-tool nextest

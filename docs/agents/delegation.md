@@ -1,0 +1,74 @@
+# Working in this repository as an agent
+
+This document holds the repository-specific values that the `agent-delegation` skill needs before any work is delegated: the gates, the test bar, the hotspots, the read-first documents and the tracker. The role split (coordinator, specialist, verifier), the brief template and the merge protocol live in that skill and are not repeated here. A change that alters behaviour described here updates this document in the same change.
+
+## Project
+
+proctor is a public Rust command-line tool: programming rules as deterministic checks for code that coding agents and people write. One crate, `proctor-cli`, with the binary `proctor`, a library in `src/lib.rs` that holds all behaviour, and a thin `src/main.rs`. Black-box tests are in `tests/`. The design decisions are in `docs/foundations.md`.
+
+## Verification gates
+
+A change is proven by these commands, run from the repository root:
+
+```
+nix develop -c cargo fmt --check
+nix develop -c cargo clippy --all-targets -- -D warnings
+nix develop -c cargo nextest run
+nix flake check
+```
+
+All four must pass. The specialist runs them before it reports. The coordinator runs them again after a rebase.
+
+- `nix flake check` builds the package and runs the clippy, fmt, nextest, doc, cargo-deny and cargo-audit checks. It only sees files that git tracks: `git add` each new file before it runs, or the build misses the file and still passes.
+- Mutation testing is a gate for a change to `src/`. Write the diff to a temporary file, then run `nix develop -c cargo mutants --in-diff <diff file> --test-tool nextest`. A mutant that survives in the changed code fails the change. Kill it with a test, or list it in the report with a reason; a maintainer decides.
+- The neutrality test scans for personal terms only when `PROCTOR_NEUTRALITY_DENYLIST` names a denylist file. Without it the test passes and prints that it skipped.
+
+## Test quality bar
+
+- **Tests drive the public interface.** A test runs the built `proctor` binary (with `assert_cmd`) and checks stdout, stderr, the exit code and the files the command writes. A hook test feeds harness JSON on stdin and parses the JSON on stdout. Unit tests are for pure functions only.
+- **No implementation mirroring.** A test asserts behaviour a user or a harness can see. It does not assert private structure, call order or log text that no reader depends on.
+- **A fix starts with a failing test.** Write the test, run it, see it fail for the reason the bug gives, then fix. The report shows the failing run.
+- **Mutation testing proves the tests can fail** (the gate above). No coverage percentage is used.
+- **Each output format has a snapshot test**, so a change to what a reader sees is a visible diff.
+
+## Output language
+
+All agent output follows ASD-STE100 Simplified Technical English, as the `agent-delegation` skill § Output language describes: reports, commit messages, code comments and doc updates. Text that people read in the product (help text, finding messages, docs pages) is written in plain English for its reader. `docs/foundations.md` § Interaction sets the rules for agent-facing finding messages.
+
+## Breakage: when delegation halts
+
+Any one of these states halts all delegation (no new specialists, no merges) until `main` is green again:
+
+1. A gate above fails on `main`.
+2. A CI run fails on `main` (`.github/workflows/ci.yml`), when the repository is on GitHub.
+
+Fixing a red `main` is coordinator work.
+
+## Hotspots: single-writer, coordinator only
+
+No specialist changes these files. A task that needs one is a stop-and-report: name the file, the change and the reason.
+
+- `Cargo.toml` and `Cargo.lock`: a new dependency is permanent and needs a maintainer's approval with a written reason.
+- `flake.nix`, `flake.lock`, `deny.toml`, `clippy.toml`, `.envrc`.
+- `.github/workflows/`.
+- `docs/agents/delegation.md`, `docs/foundations.md`, `AGENTS.md`, `CLAUDE.md`, `LICENSE`.
+- `.claude/`, `.opencode/` and `docs/agents/agent-prompt.md` (the agent pair, its context skill and its prompt). Re-render them with the command in the header comment of `.claude/skills/proctor-context/agents.toml`.
+
+## Read first
+
+1. `AGENTS.md`.
+2. This document.
+3. `docs/foundations.md`: the scope rules, the chosen crates and the interaction contract.
+4. The ticket and its comments.
+
+## Public-tool rules
+
+proctor is used by anyone. No file holds a personal path, a person's name, a machine name or a private project name, including in tests, fixtures and examples. Use neutral names (`example-repo`, `/tmp/...` from `tempfile`). State, configuration and output paths follow `docs/foundations.md` § Scope.
+
+## Tracker
+
+GitHub issues on `AlexanderNZ/proctor`, read with `gh issue view <n> --repo AlexanderNZ/proctor --comments`. Until the repository exists on GitHub, the coordinator puts the full ticket text in the brief.
+
+## Model routing
+
+The agent files omit the model. The coordinator names it on every spawn: a specialist on Sonnet, its verifier one tier up on Opus.
