@@ -54,17 +54,13 @@ impl fmt::Display for PatternError {
 impl std::error::Error for PatternError {}
 
 /// A parsed pattern, ready to find its matches in source files.
+#[expect(
+    missing_debug_implementations,
+    reason = "ast-grep's RuleCore has no Debug, and no reader needs the text of a pattern"
+)]
 pub struct Pattern {
     language: Language,
     matcher: RuleCore,
-}
-
-impl fmt::Debug for Pattern {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("Pattern")
-            .field("language", &self.language)
-            .finish_non_exhaustive()
-    }
 }
 
 /// Where a match starts in a source file.
