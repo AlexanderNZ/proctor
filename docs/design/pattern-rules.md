@@ -1,6 +1,6 @@
 # Design: pattern rules
 
-Status: **proposed**, waiting for maintainer approval.
+Status: **accepted** 2026-12-10, with the `ast-grep-core`, `ast-grep-config` and `ast-grep-language` dependencies, pinned to one exact version. A change to the design is a change to this document first.
 
 Most of our rules are about the shape of code, and the shape of code can be checked exactly. This design is how proctor looks for those shapes, in every language it supports.
 
@@ -55,7 +55,7 @@ We don't write the parser or the pattern language ourselves. proctor embeds **as
 | TypeScript | `.ts`, `.mts`, `.cts`, `.tsx` | Its own ticket |
 | C# | `.cs` | Its own ticket |
 
-As we agreed, the rule is the unit of work and a language is a translation of it. A ticket that adds a **rule** adds it for every supported language. A ticket that adds a **language** brings every existing rule to it.
+The rule is the unit of work and a language is a translation of it. A ticket that adds a **rule** adds it for every supported language. A ticket that adds a **language** brings every existing rule to it.
 
 ## What a rule is made of
 
@@ -108,16 +108,33 @@ It deliberately does **not** flag `let _ = something();`. That's Rust's way of s
 - a handler whose only content is a TODO or FIXME;
 - TypeScript's `.catch(() => {})`.
 
+## A deliberate exception, said in code
+
+R1's fix says "or say in code why it's safe to ignore", so there has to be a way to say it. Without one, a single wrong finding on a required rule blocks the build for good, and people switch the whole rule off instead.
+
+The way is a comment on the line before the finding, or at the end of its line, that names the rule and gives a reason:
+
+```rust
+// proctor: allow no-swallowed-error: a missing cache entry is the normal case
+if let Err(_) = cache.remove(key) {}
+```
+
+- The reason is required. An `allow` with no reason doesn't suppress anything, and it's a finding of its own.
+- An `allow` names one rule by its slug. There's no "allow everything".
+- An `allow` that suppresses nothing is a finding too, so stale exceptions don't pile up.
+- Suppressed findings still count. `check` reports them in its summary ("2 findings, 3 allowed"), and `jsonl` writes them with `"allowed": true` and the reason. An exception is visible and argued, never silent.
+- The `agent` format never mentions `allow`, as D1 already rules. Choosing an exception is a person's call.
+
 ## Size and speed
 
 Every language proctor parses makes the binary bigger. The generated parser for C# alone is about 40 MB of C source. The hook runs on every tool call, so if proctor gets slow to start, every agent action gets slower.
 
-So the ticket that adds the last of the four languages measures three things on the release build:
+So the first slice, with Rust alone, measures three things on the release build, and every ticket that adds a language measures them again:
 - the binary's size;
 - how long `proctor --version` takes;
 - how long one hook call takes.
 
-The results go in this document. The budget for a hook call is 50 milliseconds. If we blow it, the hook gets split from the parsers in a later design.
+The results go in this document, one row per ticket, so a jump shows which language caused it. The budget for a hook call is 50 milliseconds. If we blow it, the hook gets split from the parsers in a later design.
 
 ## For the implementer
 
@@ -144,6 +161,8 @@ pub struct LanguagePattern { pub language: Language, pub yaml: &'static str }
 2. `proctor check` on a repository with R1 set to `required` and a copy of `bad.rs` reports every marked case with the rule's message and fix, and exits 1.
 3. proctor's own code passes R1. Either it already has no swallowed errors, or this change fixes the ones it finds.
 4. cargo-deny passes with the new dependencies.
+5. An `allow` with a reason suppresses its finding, and the summary counts it. An `allow` with no reason, one naming an unknown rule, and one that suppresses nothing are each a finding.
+6. The size, startup and hook-call measurements for Rust alone are recorded in this document.
 
 ## Dependencies
 
