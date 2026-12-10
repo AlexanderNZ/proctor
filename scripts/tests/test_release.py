@@ -11,6 +11,7 @@ import hashlib
 import importlib.util
 import io
 import json
+import re
 import subprocess
 import sys
 import tomllib
@@ -936,3 +937,52 @@ def test_the_workflow_attests_the_archives_and_the_release_job_may_write_the_att
     assert len(attest) == 1
     assert "dist/*.tar.gz" in attest[0]["with"]["subject-path"] and "dist/*.zip" in attest[0]["with"]["subject-path"]
     assert job["permissions"] == {"contents": "write", "id-token": "write", "attestations": "write"}
+
+
+# The crates.io publish: a dry run before the commit, the real publish last, the token in that step only.
+
+
+def is_publish(step: dict) -> bool:
+    """A step that runs `cargo publish` on some line without `--dry-run`: the real, irreversible publish."""
+    return any(re.search(r"\bcargo publish\b", line) and "--dry-run" not in line for line in step.get("run", "").splitlines())
+
+
+def test_the_real_publish_step_is_skipped_in_a_dry_run():
+    steps = workflow()["jobs"]["release"]["steps"]
+    publishers = [step for step in steps if is_publish(step)]
+
+    assert len(publishers) == 1
+    assert publishers[0].get("if") == "${{ !inputs.dry-run }}"
+
+
+def test_the_publish_dry_run_comes_before_the_commit_and_the_real_publish_is_the_last_step():
+    steps = workflow()["jobs"]["release"]["steps"]
+    runs = [step.get("run", "") for step in steps]
+    dry = [i for i, run in enumerate(runs) if "cargo publish --dry-run --locked" in run]
+    commit = [i for i, run in enumerate(runs) if "git commit" in run]
+    real = [i for i, step in enumerate(steps) if is_publish(step)]
+
+    assert len(dry) == 1 and len(commit) == 1 and len(real) == 1, (dry, commit, real)
+    assert dry[0] < commit[0], (dry, commit)
+    assert real == [len(steps) - 1], (real, len(steps))
+    assert "--locked" in runs[real[0]]
+    # The real publish comes after the GitHub release exists, because a crates.io version cannot be taken back.
+    assert [i for i, run in enumerate(runs) if "gh release create" in run] == [real[0] - 1]
+
+
+def test_only_the_real_publish_step_sees_the_registry_token():
+    flow = workflow()
+    holders = [
+        (job_name, step.get("name"))
+        for job_name, job in flow["jobs"].items()
+        for step in job["steps"]
+        if "CARGO_REGISTRY_TOKEN" in yaml.safe_dump(step)
+    ]
+    release_steps = flow["jobs"]["release"]["steps"]
+    [publisher] = [step for step in release_steps if is_publish(step)]
+
+    assert holders == [("release", publisher["name"])]
+    assert publisher["env"] == {"CARGO_REGISTRY_TOKEN": "${{ secrets.CARGO_REGISTRY_TOKEN }}"}
+    # No job, and no workflow, holds the token as an environment variable for every step.
+    assert "CARGO_REGISTRY_TOKEN" not in yaml.safe_dump({key: value for key, value in flow.items() if key != "jobs"})
+    assert all("CARGO_REGISTRY_TOKEN" not in yaml.safe_dump(job.get("env", {})) for job in flow["jobs"].values())

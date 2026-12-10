@@ -10,8 +10,8 @@ repository = "https://github.com/AlexanderNZ/proctor"
 readme = "README.md"
 keywords = ["lint", "agents", "hooks", "code-quality", "ci"]
 categories = ["command-line-utilities", "development-tools"]
-# No crates.io release until the first tagged version.
-publish = false
+# The published crate holds only what a build needs (docs/design/release.md, Publishing to crates.io).
+include = ["src/**", "Cargo.toml", "Cargo.lock", "LICENSE", "README.md"]
 
 [lib]
 name = "proctor"

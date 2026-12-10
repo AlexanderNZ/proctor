@@ -6,6 +6,16 @@ It is unrelated to other projects called Proctor (for example the Java A/B testi
 
 **Status: pre-release.** Nothing is published yet. The design is in [`docs/foundations.md`](docs/foundations.md).
 
+## Install
+
+With Cargo (Rust 1.88 or later), once a release exists on crates.io:
+
+```sh
+cargo install proctor-cli
+```
+
+The crate is `proctor-cli`. It installs the command `proctor`.
+
 ## Build from source
 
 With Nix:
