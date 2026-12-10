@@ -7,7 +7,6 @@ Status: **accepted** 2026-12-10, revised the same day after the first blind revi
 1. **The same flow as delegate.** A maintainer starts a release by hand on `main` and picks the part of the version to raise. A script picks the version, writes the notes and the changelog entry. The Rust test suite and the release-record check run on the release tree. Then come one `release: vX.Y.Z` commit, an annotated tag, and a GitHub release. A red step stops the release before any commit or tag.
 2. **Prebuilt binaries on every release**, for macOS (arm64, x86_64), Linux (x86_64, arm64, statically linked) and Windows (x86_64), with SHA-256 checksums.
 3. **A Nix consumer downloads a binary and builds nothing.** A consumer such as a nix-darwin or home-manager configuration pins a release tag. It gets the release binary for its system, with a hash that Nix checks. It compiles nothing and runs no test suite.
-
 4. **`cargo install proctor-cli` works** for anyone with a Rust toolchain, from the same release.
 
 Out of scope: installer scripts, Homebrew, macOS notarisation, and the docs site.
