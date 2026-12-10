@@ -3,7 +3,7 @@ name = "proctor-cli"
 version = "0.1.0"
 edition = "2024"
 # The MSRV. CI builds and tests at this version and at stable (docs/foundations.md, Scope rule 9).
-rust-version = "1.88"
+rust-version = "1.90"
 description = "Programming rules as deterministic checks for code that coding agents and people write"
 license = "MIT"
 repository = "https://github.com/AlexanderNZ/proctor"

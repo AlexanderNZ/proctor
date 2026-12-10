@@ -8,7 +8,7 @@ It is unrelated to other projects called Proctor (for example the Java A/B testi
 
 ## Install
 
-With Cargo (Rust 1.88 or later), once a release exists on crates.io:
+With Cargo (Rust 1.90 or later):
 
 ```sh
 cargo install proctor-cli
@@ -25,7 +25,7 @@ nix build
 nix flake check
 ```
 
-With Cargo (Rust 1.88 or later):
+With Cargo (Rust 1.90 or later):
 
 ```sh
 cargo build --release

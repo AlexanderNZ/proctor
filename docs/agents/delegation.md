@@ -60,6 +60,7 @@ Fixing a red `main` is coordinator work.
 No specialist changes these files. A task that needs one is a stop-and-report: name the file, the change and the reason.
 
 - `Cargo.toml` and `Cargo.lock`: a new dependency is permanent and needs a maintainer's approval with a written reason.
+  One exception: a ticket may add or remove a dependency that an accepted design in `docs/design/` names, pinned as the design says, with a one-line reason comment above it. Any other change to these two files is still a stop-and-report.
 - `flake.nix`, `flake.lock`, `deny.toml`, `clippy.toml`, `.envrc`.
 - `.github/workflows/`.
 - `docs/agents/delegation.md`, `docs/foundations.md`, `AGENTS.md`, `CLAUDE.md`, `LICENSE`.
