@@ -127,15 +127,7 @@ fn load_file(file: &Path, other_keys: &[&str]) -> Gates {
         Err(error) => return broken_file(file, &error.to_string()),
     };
     if let Some(key) = unknown_top_level_key(&table, other_keys) {
-        let holds = if other_keys.is_empty() {
-            "`[[gate]]` tables only"
-        } else {
-            "`[[gate]]` tables and the `[rules]` and `[check]` tables"
-        };
-        return broken_file(
-            file,
-            &format!("unknown top-level key `{key}`; the file holds {holds}"),
-        );
+        return broken_file(file, &unknown_key_message(key, other_keys));
     }
     let Some(entries) = table.get("gate") else {
         return Gates::default();
@@ -169,6 +161,21 @@ fn unknown_top_level_key<'a>(table: &'a toml::Table, other_keys: &[&str]) -> Opt
         .keys()
         .map(String::as_str)
         .find(|key| *key != "gate" && !other_keys.contains(key))
+}
+
+/// The message for a top-level key that the file may not hold. The tables that
+/// it lists come from `other_keys`, so the message cannot differ from the check.
+fn unknown_key_message(key: &str, other_keys: &[&str]) -> String {
+    let holds = if other_keys.is_empty() {
+        "`[[gate]]` tables only".to_owned()
+    } else {
+        let tables = other_keys
+            .iter()
+            .map(|name| format!("`[{name}]`"))
+            .collect::<Vec<_>>();
+        format!("`[[gate]]` tables and the {} tables", tables.join(" and "))
+    };
+    format!("unknown top-level key `{key}`; the file holds {holds}")
 }
 
 fn broken_file(file: &Path, message: &str) -> Gates {
@@ -282,9 +289,7 @@ pub fn check_config(repository_file: &Path) -> Result<CheckConfig, CheckConfigEr
         .parse()
         .map_err(|failure: toml::de::Error| error(failure.to_string()))?;
     if let Some(key) = unknown_top_level_key(&table, REPOSITORY_KEYS) {
-        return Err(error(format!(
-            "unknown top-level key `{key}`; the file holds `[[gate]]` tables and the `[rules]` and `[check]` tables"
-        )));
+        return Err(error(unknown_key_message(key, REPOSITORY_KEYS)));
     }
 
     let exclude = excluded_paths(table.get(CHECK_KEY)).map_err(error)?;

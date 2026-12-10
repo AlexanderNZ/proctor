@@ -293,6 +293,12 @@ fn a_configuration_with_an_unknown_top_level_key_exits_2() {
         message.contains("config.toml") && message.contains("surprise"),
         "{message}"
     );
+    assert!(
+        message.contains(
+            "unknown top-level key `surprise`; the file holds `[[gate]]` tables and the `[rules]` and `[check]` tables"
+        ),
+        "{message}"
+    );
 }
 
 #[test]

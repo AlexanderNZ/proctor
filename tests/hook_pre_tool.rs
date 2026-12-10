@@ -1977,6 +1977,30 @@ fn an_unknown_top_level_key_denies_so_a_typo_cannot_disable_a_gate() {
         "{reason}"
     );
     assert!(reason.contains("gates"), "{reason}");
+    assert!(
+        reason.contains("the file holds `[[gate]]` tables only"),
+        "{reason}"
+    );
+}
+
+#[test]
+fn an_unknown_top_level_key_in_the_repository_file_names_the_tables_that_file_may_hold() {
+    let world = World::bare();
+    let repo = world.repo("gated-repo");
+    fs::create_dir_all(repo.join("src")).unwrap();
+    write(
+        &repo.join(".proctor").join("config.toml"),
+        "[[gates]]\nid = \"typo\"\n",
+    );
+
+    let reason = reason_of(&world.run(&grep_call(&repo))).unwrap();
+
+    assert!(
+        reason.contains(
+            "unknown top-level key `gates`; the file holds `[[gate]]` tables and the `[rules]` and `[check]` tables"
+        ),
+        "{reason}"
+    );
 }
 
 #[test]
