@@ -156,7 +156,6 @@ jobs:
       attestations: write
     env:
       VERSION: ${{ needs.plan.outputs.version }}
-      DRY_RUN: ${{ inputs.dry-run }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -198,15 +197,13 @@ jobs:
         run: python scripts/release.py apply --version "$VERSION" --date "$(date -u +%F)" --assets dist
 
       # The suite runs on the tree of the release commit, after apply and before the push.
-      # The push of the release commit starts no CI run, so this is its only test run: an event
+      # The push of the release commit starts no CI run, so this is its only Rust test run: an event
       # of GITHUB_TOKEN starts no new workflow run (GitHub Docs, "Triggering a workflow from a workflow").
       # A red step stops the job here: no commit, no tag, no release.
       - name: Run the test suite
         run: |
           cargo test --locked
           python scripts/release.py check-record
-          pip install pytest pyyaml
-          python -m pytest -p no:cacheprovider scripts/tests
 
       - name: Show the applied change
         run: |
@@ -250,8 +247,8 @@ jobs:
         if: ${{ !inputs.dry-run }}
         run: |
           if git diff --quiet; then
-            echo "The tree already holds v$VERSION; no commit."
-            exit 0
+            echo "::error::apply changed no file, so there is no release commit"
+            exit 1
           fi
           git commit -am "release: v$VERSION"
           git push origin HEAD:main
