@@ -14,8 +14,6 @@ use serde::Deserialize;
 #[derive(Debug, Clone, Deserialize)]
 #[serde(try_from = "RawPathSet")]
 pub struct PathSet {
-    paths: Vec<String>,
-    except: Vec<String>,
     include: GlobSet,
     exclude: GlobSet,
 }
@@ -37,23 +35,9 @@ impl TryFrom<RawPathSet> for PathSet {
         }
         let include = compile("source-edit.paths", &raw.paths)?;
         let exclude = compile("source-edit.except", &raw.except)?;
-        Ok(Self {
-            paths: raw.paths,
-            except: raw.except,
-            include,
-            exclude,
-        })
+        Ok(Self { include, exclude })
     }
 }
-
-/// Two sets are equal when they hold the same globs in the same order.
-impl PartialEq for PathSet {
-    fn eq(&self, other: &Self) -> bool {
-        self.paths == other.paths && self.except == other.except
-    }
-}
-
-impl Eq for PathSet {}
 
 fn compile(field: &str, patterns: &[String]) -> Result<GlobSet, String> {
     let mut set = GlobSetBuilder::new();
@@ -77,18 +61,13 @@ fn compile(field: &str, patterns: &[String]) -> Result<GlobSet, String> {
 }
 
 /// True for a glob that is absolute (a leading separator or a drive prefix) or
-/// holds a `..` folder name.
+/// holds a `..` folder name. A `\` counts as a separator, so the rule holds on
+/// every OS.
 fn leaves_the_repository(pattern: &str) -> bool {
     let separators = ['/', '\\'];
-    let mut chars = pattern.chars();
-    let drive = matches!(
-        (chars.next(), chars.next()),
-        (Some(letter), Some(':')) if letter.is_ascii_alphabetic()
-    );
-    pattern.starts_with(separators)
-        || drive
-        || Path::new(pattern).is_absolute()
-        || pattern.split(separators).any(|name| name == "..")
+    // A colon as the second character is a drive prefix, such as `C:`.
+    let drive = pattern.chars().nth(1) == Some(':');
+    pattern.starts_with(separators) || drive || pattern.split(separators).any(|name| name == "..")
 }
 
 impl PathSet {

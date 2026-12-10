@@ -2374,6 +2374,13 @@ fn an_edit_tool_with_no_path_is_not_an_edit_of_a_guarded_path() {
     assert!(silent(&world.run(&call(
         &repo,
         "Edit",
+        &json!({"file_path": ""}),
+        "s-1",
+        None
+    ))));
+    assert!(silent(&world.run(&call(
+        &repo,
+        "Edit",
         &json!({"file_path": 7}),
         "s-1",
         None
@@ -2463,6 +2470,18 @@ fn a_bad_glob_an_absolute_path_a_parent_path_or_no_paths_make_the_gate_broken_an
         (
             "parent path",
             r#"{ source-edit = { paths = ["src/../lib/**"] } }"#,
+        ),
+        (
+            "drive prefix",
+            r#"{ source-edit = { paths = ["C:/src/**"] } }"#,
+        ),
+        (
+            "leading backslash",
+            r#"{ source-edit = { paths = ["\\src"] } }"#,
+        ),
+        (
+            "backslash parent",
+            r#"{ source-edit = { paths = ["src\\..\\lib"] } }"#,
         ),
         (
             "leading parent path",
@@ -2576,4 +2595,48 @@ fn a_gate_that_guards_edits_and_a_gate_that_guards_search_each_guard_only_their_
         Some(CODE_INDEX_REASON),
         "the edit gate does not guard a search"
     );
+}
+
+#[test]
+fn dot_and_parent_names_in_the_edit_path_and_the_working_directory_are_resolved() {
+    let world = World::bare();
+    let repo = repo_with_gate(&world, "example-repo", EDIT_GATE);
+    fs::create_dir_all(repo.join("docs")).unwrap();
+    fs::create_dir_all(repo.join("src")).unwrap();
+
+    assert!(edit_gate_denies(&world, &edit_of(&repo, "./src/./lib.rs")));
+    let roundabout_file = repo.join("docs").join("..").join("src").join("lib.rs");
+    assert!(edit_gate_denies(
+        &world,
+        &edit_of(&repo, path_text(&roundabout_file))
+    ));
+    // A working directory that holds a `..` name has the same top level.
+    let roundabout = repo.join("docs").join("..");
+    assert!(edit_gate_denies(
+        &world,
+        &edit_of(&roundabout, "src/lib.rs")
+    ));
+    assert!(!edit_gate_denies(
+        &world,
+        &edit_of(&roundabout, "docs/lib.rs")
+    ));
+}
+
+#[test]
+fn a_user_gate_with_no_when_applies_in_every_repository_and_not_outside_one() {
+    let world = World::bare();
+    world.write_user_config(
+        "[[gate]]\nid = \"search-first\"\nguards = \"code-search\"\nopens-on = { command = [\"prepare\", \"session\"] }\nreason = \"Prepare first.\"\n",
+    );
+    let first = world.repo("first-repo");
+    let second = world.repo("second-repo");
+    let no_repo = world.path("repos");
+
+    for repo in [&first, &second] {
+        assert_eq!(
+            reason_of(&world.run(&grep_call(repo))).as_deref(),
+            Some("Prepare first.")
+        );
+    }
+    assert!(silent(&world.run(&grep_call(&no_repo))), "no git top level");
 }

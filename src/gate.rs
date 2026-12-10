@@ -103,7 +103,7 @@ pub enum Fit {
 }
 
 /// A class of tool calls that a gate refuses while it is closed.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum ActionClass {
     /// The Grep or Glob tool, or a shell command that runs a search program.
@@ -205,7 +205,7 @@ impl UnparsableCommand {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct Gate {
     pub id: GateId,
@@ -228,7 +228,7 @@ fn applies_at(when: Option<&Condition>, top_level: Option<&Path>) -> bool {
 /// when the call fits the gate's `guards`, there is a git top level and the
 /// gate's `when` holds there. A part that could not be read does not limit the
 /// gate: no `guards` means any action class, no `when` means the gate has no condition.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct BrokenGate {
     pub file: PathBuf,
     pub message: String,
@@ -259,7 +259,7 @@ impl BrokenGate {
 
 /// The gates that apply to a call, and the configuration that could not be
 /// loaded.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default)]
 pub struct Gates {
     pub gates: Vec<Gate>,
     pub broken: Vec<BrokenGate>,
