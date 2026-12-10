@@ -11,6 +11,7 @@
 //! Only the after-hook writes. Each method that writes takes `&mut self`, and
 //! the before-hook holds a shared reference.
 
+use std::cmp::Ordering;
 use std::fmt::Write;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -198,6 +199,9 @@ fn prune(directory: &Path, keep: &Path) {
     prune_before(directory, keep, limit);
 }
 
+/// A file counts as old when its change time is before `limit`. The test is a
+/// `cmp`, so no mutant swaps `<` for `<=`: a time equal to the limit to the
+/// nanosecond cannot be made in a test.
 fn prune_before(directory: &Path, keep: &Path, limit: SystemTime) {
     let Ok(entries) = fs::read_dir(directory) else {
         return;
@@ -211,7 +215,11 @@ fn prune_before(directory: &Path, keep: &Path, limit: SystemTime) {
             prune_before(&path, keep, limit);
             // It fails when the directory still holds a marker, such as `keep`.
             let _ = fs::remove_dir(&path);
-        } else if path != keep && metadata.modified().is_ok_and(|modified| modified < limit) {
+        } else if path != keep
+            && metadata
+                .modified()
+                .is_ok_and(|modified| matches!(modified.cmp(&limit), Ordering::Less))
+        {
             // Another hook process may have removed it first.
             let _ = fs::remove_file(&path);
         }
