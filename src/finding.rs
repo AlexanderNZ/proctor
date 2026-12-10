@@ -14,13 +14,23 @@ pub enum Level {
 }
 
 impl Level {
-    /// The word of the level in the configuration and in the output.
+    /// Every level, in the order that messages list them.
+    pub const ALL: [Self; 2] = [Self::Required, Self::Flagged];
+
+    /// The word of the level in the configuration and in the output. This is
+    /// the one place that spells the words.
     #[must_use]
     pub fn word(self) -> &'static str {
         match self {
             Self::Required => "required",
             Self::Flagged => "flagged",
         }
+    }
+
+    /// The level that `word` names, or `None` when it names none.
+    #[must_use]
+    pub fn from_word(word: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|level| level.word() == word)
     }
 }
 

@@ -165,6 +165,10 @@ fn an_unknown_level_exits_2_and_names_the_file_and_the_key() {
     assert!(message.contains("config.toml"), "{message}");
     assert!(message.contains("no-swallowed-error"), "{message}");
     assert!(message.contains("strict"), "{message}");
+    assert!(
+        message.contains("the levels are \"required\", \"flagged\" and \"off\""),
+        "{message}"
+    );
 }
 
 #[test]

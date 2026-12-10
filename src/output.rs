@@ -42,11 +42,12 @@ pub fn summary(findings: &[Finding<'_>], files: usize, elapsed: Duration) -> Str
             format!("{number} {word}s")
         }
     };
+    let by_level = Level::ALL
+        .map(|level| format!("{} {}", count(level), level.word()))
+        .join(", ");
     format!(
-        "{} ({} required, {} flagged) in {}, {:.2}s\n",
+        "{} ({by_level}) in {}, {:.2}s\n",
         plural(findings.len(), "finding"),
-        count(Level::Required),
-        count(Level::Flagged),
         plural(files, "file"),
         elapsed.as_secs_f64()
     )

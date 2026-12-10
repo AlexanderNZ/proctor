@@ -320,6 +320,18 @@ fn excluded_paths(table: Option<&toml::Value>) -> Result<ExcludedPaths, String> 
     ExcludedPaths::try_from(globs)
 }
 
+/// The level word that turns a rule off. `off` is not a [`Level`]: a rule that
+/// is off never runs, so a finding never has it.
+const OFF: &str = "off";
+
+/// The permitted level words for an error message: `"required", "flagged" and "off"`.
+fn level_words() -> String {
+    let levels = Level::ALL
+        .map(|level| format!("\"{}\"", level.word()))
+        .join(", ");
+    format!("{levels} and \"{OFF}\"")
+}
+
 /// The rules that the `[rules]` table turns on.
 fn enabled_rules(table: Option<&toml::Value>) -> Result<Vec<EnabledRule>, String> {
     let Some(table) = table else {
@@ -343,23 +355,19 @@ fn enabled_rules(table: Option<&toml::Value>) -> Result<Vec<EnabledRule>, String
         let Some(value) = table.get(rule.id) else {
             continue;
         };
-        match value.as_str() {
-            Some("required") => enabled.push(EnabledRule {
-                rule,
-                level: Level::Required,
-            }),
-            Some("flagged") => enabled.push(EnabledRule {
-                rule,
-                level: Level::Flagged,
-            }),
-            Some("off") => {}
-            _ => {
-                return Err(format!(
-                    "rules.{}: unknown level {value}; the levels are \"required\", \"flagged\" and \"off\"",
-                    rule.id
-                ));
-            }
-        }
+        let level = match value.as_str() {
+            Some(OFF) => continue,
+            Some(word) => Level::from_word(word),
+            None => None,
+        };
+        let Some(level) = level else {
+            return Err(format!(
+                "rules.{}: unknown level {value}; the levels are {}",
+                rule.id,
+                level_words()
+            ));
+        };
+        enabled.push(EnabledRule { rule, level });
     }
     Ok(enabled)
 }
