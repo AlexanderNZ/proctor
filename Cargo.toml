@@ -39,6 +39,12 @@ sha2 = "0.10"
 toml = "0.9"
 # Match the path globs of a source-edit gate; std has no glob matcher (docs/design/read-first-gate.md).
 globset = { version = "0.4", default-features = false }
+# Pattern rules: the syntax tree and its matcher, pinned to one exact version (docs/design/pattern-rules.md).
+ast-grep-core = "=0.51.3"
+# Pattern rules: parse each rule's YAML, pinned to one exact version (docs/design/pattern-rules.md).
+ast-grep-config = "=0.51.3"
+# Pattern rules: the grammars of the languages proctor checks, only Rust so far (docs/design/pattern-rules.md).
+ast-grep-language = { version = "=0.51.3", default-features = false, features = ["tree-sitter-rust"] }
 
 [dev-dependencies]
 # Black-box tests: run the built binary, feed stdin, read stdout, stderr and the exit code.

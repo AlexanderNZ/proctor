@@ -1,0 +1,63 @@
+# R1 no-swallowed-error, in Rust: an error handler that drops the error.
+# The words of a finding are in rule.rs. The examples are the tests.
+rule:
+  any:
+    # `Err(..) => <drops>` in a match.
+    - kind: match_arm
+      all:
+        - has:
+            field: pattern
+            has:
+              matches: err-pattern
+        - has:
+            field: value
+            matches: drops-the-error
+    # `if let Err(..) = … <drops>`, with or without an else.
+    - kind: if_expression
+      all:
+        - has:
+            field: condition
+            kind: let_condition
+            has:
+              field: pattern
+              matches: err-pattern
+        - has:
+            field: consequence
+            matches: drops-the-error
+    # `….ok();` as a statement of its own.
+    - kind: expression_statement
+      has:
+        pattern: $RESULT.ok()
+
+utils:
+  # `Err(..)`, also written as `Result::Err(..)`.
+  err-pattern:
+    kind: tuple_struct_pattern
+    has:
+      field: type
+      regex: '(^|::)Err$'
+  # `println!`, `eprintln!`, `log::…!` or `tracing::…!`.
+  log-macro:
+    kind: macro_invocation
+    has:
+      field: macro
+      regex: '^(println|eprintln|(::)?(log|tracing)::\w+)$'
+  # A handler that does nothing with the error: `()`, `{}`, or a block that
+  # holds only logging and comments. A comment is not handling.
+  drops-the-error:
+    any:
+      - kind: unit_expression
+      - matches: log-macro
+      - kind: block
+        not:
+          has:
+            # A child that does something. `{` and `}` are children too.
+            not:
+              any:
+                - regex: '^[{}]$'
+                - kind: line_comment
+                - kind: block_comment
+                - matches: log-macro
+                - kind: expression_statement
+                  has:
+                    matches: log-macro

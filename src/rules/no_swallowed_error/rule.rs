@@ -1,0 +1,18 @@
+//! The name, words and patterns of R1 `no-swallowed-error`.
+
+use crate::language::Language;
+use crate::pattern::LanguagePattern;
+use crate::rules::{RuleKind, RuleSpec};
+
+pub const RULE: RuleSpec = RuleSpec {
+    id: "no-swallowed-error",
+    code: "R1",
+    summary: "an error is caught and then dropped, so nobody learns that it happened",
+    message: "the error is matched and dropped",
+    fix: "handle the error, return it with `?`, or say in code why it's safe to ignore",
+    explain: include_str!("explain.md"),
+    kind: RuleKind::Pattern(&[LanguagePattern {
+        language: Language::Rust,
+        yaml: include_str!("rust.yml"),
+    }]),
+};
