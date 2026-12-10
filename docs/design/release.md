@@ -1,6 +1,6 @@
 # Design: the release flow
 
-Status: **proposed**, waiting for maintainer approval.
+Status: **accepted** 2026-12-10. A crates.io publish step is a separate, later change before the first real release.
 
 ## Goals
 
