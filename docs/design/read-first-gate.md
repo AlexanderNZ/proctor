@@ -24,9 +24,39 @@ Not read yet: AGENTS.md, docs/foundations.md
 Read each file in full with the Read tool (no offset or limit).
 ```
 
-The agent reads those two files with its normal Read tool. proctor notices each full read. Once both are read, the next edit goes through, and so does every edit after it in that session.
+The agent reads those two files with its normal Read tool. After each read finishes, the harness tells proctor what came back, and proctor records the file as read if the whole file arrived. Once both are recorded, the next edit goes through, and so does every edit after it in that session.
 
 Nothing else changes. The agent can still read, search and run commands. Only edits to the guarded paths wait.
+
+Be clear about what this proves. It proves the agent was shown the whole document. It doesn't prove the agent understood it, or that the document survives the next context compaction. No hook can prove that. A gate guarantees exposure, and that's all it promises.
+
+## Two hooks: one decides, one records
+
+A harness can call proctor at two moments: just before a tool runs, and just after it finishes. This design uses both, and gives each one job.
+
+- **Before a tool runs, proctor decides.** It reads its markers and answers allow or refuse. It writes nothing.
+- **After a tool finishes, proctor records.** If the tool was a read that succeeded and returned the whole file, it writes a marker. It never refuses anything, because the tool has already run.
+
+Why not record before? Because before the tool runs, proctor only sees the request. A read of a file that doesn't exist, a read you deny, or a read the harness cuts short would all count. After the tool runs, proctor sees the result.
+
+The same flaw sits in the gate we already have: it opens when proctor sees a `codegraph explore` request, even if the command then fails. This design moves that opener to the after-hook too, so every gate follows one rule. The before-hook decides, and the after-hook records.
+
+Every harness proctor supports has both moments:
+
+| Harness | Before | After | Failed calls |
+|---|---|---|---|
+| Claude Code | `PreToolUse` | `PostToolUse` | go to a separate `PostToolUseFailure` event, which proctor doesn't listen to |
+| Codex | `PreToolUse` | `PostToolUse` | a shell command that exits non-zero still fires `PostToolUse`, so proctor checks the exit status |
+| OpenCode | `tool.execute.before` | `tool.execute.after` | to confirm from the OpenCode source |
+
+Sources: the Claude Code hooks reference (code.claude.com/docs/en/hooks), the Codex hooks reference (developers.openai.com/codex/hooks), and the OpenCode plugin docs, all read on 2026-12-10.
+
+The record hook prints nothing. That matters on Codex, where a `PostToolUse` answer of "block" replaces the tool's output with the hook's message. A recording hook must leave the agent's view of the result alone.
+
+Two consequences need handling:
+
+- **Only one hook installed.** If someone wires the before-hook and not the after-hook, nothing is ever recorded, and every guarded edit is refused for good. That's the worst way to fail, so proctor makes it visible. The after-hook leaves a per-session note that it has run at least once. When the before-hook refuses an edit in a session where the after-hook has never run, the refusal says so: "proctor's post-tool hook isn't installed, so reads can't be recorded. See the setup docs."
+- **A read and an edit sent together.** An agent can send both in one batch, and the harness may check the edit before the read has been recorded. The edit is refused once, and the refusal says to retry. The retry goes through. That's annoying, but it's safe.
 
 ## How it works: gates, guards and openers
 
@@ -42,7 +72,7 @@ The first gate we built guards *code search* and opens when the agent runs `code
 | Guards | `code-search`: Grep, Glob, or a shell `grep`/`rg`/`find` | `source-edit`: an edit to a file whose path matches globs you choose |
 | Opens on | `command`: the agent runs a named command (`codegraph explore`) | `read`: the agent reads each named file, all the way through |
 
-**Is the read opener a tool? No.** It isn't something the agent calls. It's a line in proctor's configuration that says "this gate opens once these files have been read". The agent uses the Read tool it already has, and proctor, which sees every tool call through the harness hook, keeps count.
+**Is the read opener a tool? No.** It isn't something the agent calls. It's a line in proctor's configuration that says "this gate opens once these files have been read". The agent uses the Read tool it already has, and proctor's after-hook, which sees every finished tool call, keeps count.
 
 ## The configuration
 
@@ -76,11 +106,11 @@ There's one hole, and it's worth naming. An agent can change a file through the 
 
 ## What counts as reading a file
 
-The point is to read the whole document, not to skim the first screen, so the rules are strict:
+The point is to read the whole document, not to skim the first screen, so the rules are strict. proctor checks them in the after-hook, on the result:
 
-- **The Read tool with no `offset` and no `limit`** counts. So does a Read whose range starts at the top and covers every line. proctor counts the file's lines to check.
-- **A shell `cat` of the file, on its own,** counts, for harnesses that have no Read tool. `cat AGENTS.md | head` doesn't.
-- A partial read, or a read of some other file, changes nothing.
+- **A Read that succeeded and returned every line of the file** counts. Asking for the whole file isn't enough: Claude Code's Read tool stops at about 2,000 lines even with no `offset` or `limit`, and a document that long doesn't count from one read. The ticket confirms the shape of Claude Code's Read result from a captured event. If the result reports the file's total line count, proctor compares it with the lines returned. If it doesn't, proctor counts the line-numbered lines in the result and compares them with the file on disk.
+- **A shell `cat` of the file, on its own, that exits 0** counts, for harnesses that have no Read tool, such as Codex. `cat AGENTS.md | head` doesn't. proctor compares the output with the file on disk, so output the harness shortened doesn't count either.
+- A partial read, a failed read, or a read of some other file changes nothing.
 
 proctor remembers each full read for that session and agent, so the agent can read the files in any order. When the last one is read, the gate opens. A subagent has its own count: it reads the files itself, just as it runs its own `codegraph explore` today.
 
@@ -90,12 +120,16 @@ A Read is never refused. An agent can always read its way out of the gate.
 
 ```diff
  src
- ├── harness.rs   # ~ new tool kinds: Read { path, range } and Edit { path }, from the table above
+ ├── cli.rs       # ~ a second hook command: `proctor hook post-tool`
+ ├── hook.rs      # ~ pre-tool only decides; post-tool only records
+ ├── harness.rs   # ~ new tool kinds: Read { path, range } and Edit { path }, and the after-event: the tool plus its result
  ├── gate.rs      # ~ ActionClass::SourceEdit(PathSet), Opener::Read(Vec<RepoPath>), `when` optional
 +├── paths.rs     # RepoPath (a checked, repository-relative path) and PathSet (include and except globs)
- ├── marker.rs    # ~ remembers each full read, then opens the gate on the last one
+ ├── marker.rs    # ~ records each full read and each finished opener command, then opens the gate on the last one
  └── config.rs    # ~ the table form of `guards`, the `read` list, the optional `when`
 ```
+
+The harness setup gains one entry: `proctor hook post-tool` on the after-event, with no matcher, beside the existing `proctor hook pre-tool`.
 
 ```rust
 pub enum Tool { Grep, Glob, Shell { command: String }, Read { path: PathBuf, range: ReadRange }, Edit { path: PathBuf }, Other { name: String } }
@@ -114,14 +148,19 @@ Black-box tests, run against the built binary, like the precondition gate's:
 1. Edit, Write, MultiEdit and NotebookEdit on a guarded path are refused before the reads, and allowed after.
 2. An edit that matches `except`, matches no `paths` glob, or sits outside the repository goes through.
 3. Reading every listed file opens the gate. Reading only some keeps it closed, and the refusal lists exactly the files still unread.
-4. A Read with an `offset` above 1, or a `limit` short of the file's length, doesn't count. A Read whose `limit` covers the whole file does.
-5. `cat AGENTS.md` counts. `cat AGENTS.md | head` and `head AGENTS.md` don't.
-6. Reads count per session and agent, and per gate.
-7. A Read and a `cat` are never refused.
-8. A gate with no `when` applies in its own repository, and never in another one.
-9. A bad glob, an absolute path, a `..` path or an empty list makes the gate broken, and it denies visibly.
-10. The OpenCode and Codex edit inputs, in the shapes confirmed from their source, count as edits.
-11. The 95 existing tests stay green.
+4. A read counts only in the after-hook. The before-hook sees a Read and records nothing, and the after-hook records it.
+5. A Read result that holds fewer lines than the file doesn't count, whatever the `offset` and `limit` were. A complete result does.
+6. `cat AGENTS.md` that exits 0 with the whole file counts. A non-zero exit, shortened output, `cat AGENTS.md | head` and `head AGENTS.md` don't.
+7. `codegraph explore` opens the code-index gate only in the after-hook, and only when it exits 0.
+8. The before-hook writes no file, ever.
+9. The after-hook prints nothing and exits 0 on every input, including input it can't parse.
+10. In a session where the after-hook has never run, a refused edit says the post-tool hook isn't installed.
+11. Reads count per session and agent, and per gate.
+12. A Read and a `cat` are never refused.
+13. A gate with no `when` applies in its own repository, and never in another one.
+14. A bad glob, an absolute path, a `..` path or an empty list makes the gate broken, and it denies visibly.
+15. The OpenCode and Codex edit inputs and after-events, in the shapes confirmed from their source, are read correctly.
+16. The existing tests stay green, apart from the ones that expect the code-index gate to open in the before-hook. Those move to the after-hook.
 
 ## The one new dependency
 
