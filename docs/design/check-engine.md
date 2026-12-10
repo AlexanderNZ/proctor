@@ -1,6 +1,6 @@
 # Design: the check engine
 
-Status: **proposed**, waiting for maintainer approval.
+Status: **accepted** 2026-12-10, with the `annotate-snippets` (pinned to 0.12), `anstream` and `anstyle` dependencies, which arrive with the `full` format. A change to the design is a change to this document first.
 
 proctor needs a command that reads a repository's code and says, plainly and repeatably, where it breaks the rules. This design is that command.
 
@@ -64,6 +64,7 @@ proctor check [PATH ...] [--format concise|full|jsonl|agent|sarif] [--strict] [-
 - **Which files.** With no paths, every file git would commit: tracked files, plus new files that `.gitignore` doesn't exclude. A file in a language proctor doesn't support is skipped.
 - **Exit codes.** 0 means no required finding. 1 means at least one. 2 means proctor itself couldn't do its job: a bad argument, a bad configuration, or a bug.
 - **Where output goes.** Findings go to stdout and nothing else does, so a tool can pipe them. Everything else (the opt-in notice, errors) goes to stderr.
+- **Seeing report-only findings.** `--include-report-only` prints the report-only findings as well, each marked `report-only`, and still writes them to the log. It never changes the exit code: a report-only finding can't fail a build, whatever the flags.
 - **It never changes your files.** `proctor check` reads. That's all it does.
 - **The same answer every time.** Findings are sorted by file, line and rule, so two runs on the same code give the same output, byte for byte, apart from the timing.
 
@@ -79,6 +80,8 @@ proctor check [PATH ...] [--format concise|full|jsonl|agent|sarif] [--strict] [-
 ## Report-only, and why it exists
 
 We agreed that no rule goes straight to failing builds. A new rule first runs in report-only mode: its findings go quietly into a log in proctor's state folder, one line each. After a week or so, a person looks at them grouped by pattern and decides whether the rule is catching real problems or crying wolf. Only then does it move to flagged or required. (The command for that review is a later design.)
+
+The log lives on the machine that ran the check, and in CI that machine is thrown away after the run. So CI keeps its findings another way. It runs `proctor check --format jsonl --include-report-only > findings.jsonl` and uploads the file as a build artifact. Every line carries its level, so the review can pick out the report-only ones. No new flag is needed, and the log and the artifact hold the same JSON lines.
 
 ## Explaining a rule
 
@@ -123,6 +126,7 @@ pub enum RuleKind { Pattern(&'static [LanguagePattern]) }   // docs/design/patte
 4. The output order is stable, and a finding keeps its fingerprint when lines are added above it.
 5. The `concise` output matches its saved example output.
 6. `check` leaves every tracked file untouched.
+7. `--include-report-only` prints the report-only findings, marked as such, and the exit code is the same as without it.
 
 Each later format and rule brings its own tests.
 
@@ -131,4 +135,11 @@ Each later format and rule brings its own tests.
 - **`annotate-snippets`**, pinned to 0.12, draws the compiler-style underlined code for the `full` format. rustc and cargo use it. ruff keeps its own copy because a new release changed its look once, so we pin it and test its output.
 - **`anstream` and `anstyle`** handle colour properly: off when the output isn't a terminal, off when `NO_COLOR` is set, right on Windows. clap already uses `anstyle`.
 
-Both arrive with the ticket that adds the `full` format. Each is your call.
+Both arrive with the ticket that adds the `full` format.
+
+## Not in this design
+
+- **Checking as the agent works.** The after-hook from the read-first gate (`proctor hook post-tool`) is the natural place: after an edit, run the enabled rules on the file just edited and hand the agent its findings in the `agent` format. The tool has already run, so the hook can't refuse the edit, only tell the agent what it broke. On Codex it must pass the findings as added context, never as "block", because a block there replaces the tool's output. Pre-commit and CI remain where a required finding actually fails. That needs its own design, because it adds a time budget per edit.
+- **Running at commit time.** Wiring `proctor check` into a git pre-commit hook.
+- **Reviewing report-only findings.** The command that groups the log by pattern for a person to judge.
+- **Remembering findings across commits.** Baselines and ratchets, built on the fingerprint.
