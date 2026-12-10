@@ -150,12 +150,10 @@
           };
 
           # The release record parses, and each asset belongs to the release that the record names. No download.
-          release-record =
-            pkgs.runCommand "release-record" { nativeBuildInputs = [ pkgs.python3 ]; }
-              ''
-                python3 ${releaseSource}/scripts/release.py --repo ${releaseSource} check-record
-                touch $out
-              '';
+          release-record = pkgs.runCommand "release-record" { nativeBuildInputs = [ pkgs.python3 ]; } ''
+            python3 ${releaseSource}/scripts/release.py --repo ${releaseSource} check-record
+            touch $out
+          '';
 
           # The tests of scripts/release.py, and of the release workflow's order of steps.
           release-script =
