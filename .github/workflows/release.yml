@@ -1,0 +1,267 @@
+name: Release
+
+# Run by hand from the Actions tab on main. `plan` picks the version. `build` makes one archive for
+# each target. `release` writes the notes, the CHANGELOG entry and the release record, runs the
+# tests on that tree, and then commits, tags and creates the GitHub release. With `dry-run` set, it
+# stops before the commit. The design is in docs/design/release.md.
+on:
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: "The part of the version to raise (the first release ignores it)"
+        type: choice
+        options:
+          - patch
+          - minor
+          - major
+        default: patch
+      dry-run:
+        description: "Build and check everything, then stop before the commit, the tag and the release"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+# Two releases at once would race for the same tag.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+
+      - name: Work out the version
+        id: version
+        env:
+          BUMP: ${{ inputs.bump }}
+        run: |
+          version="$(python scripts/release.py next-version --bump "$BUMP")"
+          if git rev-parse -q --verify "refs/tags/v$version" >/dev/null; then
+            echo "::error::the tag v$version exists already"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "Releasing v$version"
+
+  build:
+    needs: plan
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - target: aarch64-apple-darwin
+            runner: macos-latest
+            archive: tar.gz
+            smoke: true
+          # Cross-compiled on an arm runner. The runner may lack Rosetta, so the binary is not run.
+          - target: x86_64-apple-darwin
+            runner: macos-latest
+            archive: tar.gz
+            smoke: false
+          - target: x86_64-unknown-linux-musl
+            runner: ubuntu-latest
+            archive: tar.gz
+            smoke: true
+          - target: aarch64-unknown-linux-musl
+            runner: ubuntu-24.04-arm
+            archive: tar.gz
+            smoke: true
+          - target: x86_64-pc-windows-msvc
+            runner: windows-latest
+            archive: zip
+            smoke: true
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+      TARGET: ${{ matrix.target }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: stable
+          targets: ${{ matrix.target }}
+
+      # The version changes in this job's copy only. The release job makes the real change.
+      - name: Set the version
+        run: python scripts/release.py set-version --version "$VERSION"
+
+      - name: Build
+        run: cargo build --release --locked --target "$TARGET"
+
+      - name: Check that the binary names the version
+        if: matrix.smoke
+        run: |
+          output="$("target/$TARGET/release/proctor" --version)"
+          echo "$output"
+          test "$output" = "proctor $VERSION"
+
+      - name: Pack the archive and its checksum
+        env:
+          ARCHIVE: ${{ matrix.archive }}
+        run: |
+          name="proctor-v$VERSION-$TARGET"
+          mkdir -p "stage/$name" dist
+          cp LICENSE README.md "stage/$name/"
+          if [ "$ARCHIVE" = zip ]; then
+            cp "target/$TARGET/release/proctor.exe" "stage/$name/"
+            (cd stage && python -m zipfile -c "../dist/$name.zip" "$name")
+          else
+            cp "target/$TARGET/release/proctor" "stage/$name/"
+            tar -czf "dist/$name.tar.gz" -C stage "$name"
+          fi
+          cd dist
+          if command -v sha256sum >/dev/null; then
+            sha256sum "$name.$ARCHIVE" > "$name.$ARCHIVE.sha256"
+          else
+            shasum -a 256 "$name.$ARCHIVE" > "$name.$ARCHIVE.sha256"
+          fi
+          cat "$name.$ARCHIVE.sha256"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: archive-${{ matrix.target }}
+          path: dist/*
+          if-no-files-found: error
+
+  release:
+    needs: [plan, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+      DRY_RUN: ${{ inputs.dry-run }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: stable
+
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: archive-*
+          merge-multiple: true
+          path: dist
+
+      # The same denylist step as ci.yml, so the neutrality test runs before a release.
+      - name: Write the neutrality denylist
+        env:
+          NEUTRALITY_DENYLIST: ${{ secrets.NEUTRALITY_DENYLIST }}
+        run: |
+          if [ -n "$NEUTRALITY_DENYLIST" ]; then
+            path="$RUNNER_TEMP/neutrality-denylist.txt"
+            printf '%s\n' "$NEUTRALITY_DENYLIST" > "$path"
+            echo "PROCTOR_NEUTRALITY_DENYLIST=$path" >> "$GITHUB_ENV"
+          else
+            echo "::notice::NEUTRALITY_DENYLIST is empty, so the neutrality test does not scan."
+          fi
+
+      # The notes come before the release commit, so that commit is not in its own notes.
+      - name: Write the release notes
+        run: python scripts/release.py notes --version "$VERSION" > "$RUNNER_TEMP/notes.md"
+
+      - name: Set the version, the CHANGELOG entry and the release record
+        run: python scripts/release.py apply --version "$VERSION" --date "$(date -u +%F)" --assets dist
+
+      # The suite runs on the tree of the release commit, after apply and before the push.
+      # The push of the release commit starts no CI run, so this is its only test run: an event
+      # of GITHUB_TOKEN starts no new workflow run (GitHub Docs, "Triggering a workflow from a workflow").
+      # A red step stops the job here: no commit, no tag, no release.
+      - name: Run the test suite
+        run: |
+          cargo test --locked
+          python scripts/release.py check-record
+          pip install pytest pyyaml
+          python -m pytest -p no:cacheprovider scripts/tests
+
+      - name: Show the applied change
+        run: |
+          git diff --stat
+          git diff > "$RUNNER_TEMP/applied.diff"
+          cat "$RUNNER_TEMP/notes.md"
+
+      # A dry run stops after this step. Every later step has the same condition.
+      - name: Keep the notes and the applied diff of a dry run
+        if: ${{ inputs.dry-run }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: dry-run-release
+          path: |
+            ${{ runner.temp }}/notes.md
+            ${{ runner.temp }}/applied.diff
+          if-no-files-found: error
+
+      - name: Write the checksum list
+        if: ${{ !inputs.dry-run }}
+        run: cat dist/*.sha256 > dist/SHA256SUMS
+
+      # The attestation comes before the commit, so a failure here leaves no commit and no tag.
+      - name: Attest the build provenance of the archives
+        if: ${{ !inputs.dry-run }}
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: |
+            dist/*.tar.gz
+            dist/*.zip
+
+      # The annotated tag needs the identity too, also when the commit step makes no commit.
+      - name: Set the git identity
+        if: ${{ !inputs.dry-run }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+      # If main moved while the workflow ran, this push fails (non-fast-forward) and no tag exists.
+      - name: Commit the release
+        if: ${{ !inputs.dry-run }}
+        run: |
+          if git diff --quiet; then
+            echo "The tree already holds v$VERSION; no commit."
+            exit 0
+          fi
+          git commit -am "release: v$VERSION"
+          git push origin HEAD:main
+
+      - name: Tag and create the release
+        if: ${{ !inputs.dry-run }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git tag -a "v$VERSION" -m "v$VERSION"
+          git push origin "v$VERSION"
+          gh release create "v$VERSION" --title "v$VERSION" --notes-file "$RUNNER_TEMP/notes.md" --verify-tag \
+            dist/*.tar.gz dist/*.zip dist/SHA256SUMS
