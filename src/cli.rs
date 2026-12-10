@@ -23,7 +23,7 @@ struct Cli {
 
 #[derive(Debug, Subcommand)]
 enum Command {
-    /// Commands that a coding harness runs as a hook.
+    /// Commands that a coding harness runs as a hook: pre-tool.
     Hook {
         #[command(subcommand)]
         hook: Hook,

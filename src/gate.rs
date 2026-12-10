@@ -2,7 +2,7 @@
 //! session and agent did something first (docs/design/precondition-gate.md).
 
 use std::fmt;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use serde::Deserialize;
 
@@ -53,6 +53,33 @@ pub enum Condition {
 }
 
 impl Condition {
+    /// A `path-exists` value is about the repository: it must be a relative
+    /// path with no `..` component.
+    ///
+    /// # Errors
+    ///
+    /// Returns a message that says what is wrong with the path.
+    pub fn validate(&self) -> Result<(), String> {
+        match self {
+            Self::PathExists(path) => {
+                let outside = path.components().any(|component| {
+                    matches!(
+                        component,
+                        Component::RootDir | Component::Prefix(_) | Component::ParentDir
+                    )
+                });
+                if outside {
+                    Err(format!(
+                        "`path-exists` must be a relative path with no `..`: {}",
+                        path.display()
+                    ))
+                } else {
+                    Ok(())
+                }
+            }
+        }
+    }
+
     #[must_use]
     pub fn holds(&self, top_level: Option<&Path>) -> bool {
         match self {
@@ -78,13 +105,24 @@ pub enum ActionClass {
     CodeSearch,
 }
 
-/// Every action class. A broken gate guards all of them, because its own
-/// `guards` field cannot be read.
-const ALL_ACTION_CLASSES: [ActionClass; 1] = [ActionClass::CodeSearch];
-
 const SEARCH_PROGRAMS: [&str; 5] = ["grep", "rg", "ag", "ack", "find"];
 
 impl ActionClass {
+    const FIRST: Self = Self::CodeSearch;
+
+    /// The class after this one. The match is exhaustive, so a new class is a
+    /// compile error here until it has its place in the chain.
+    fn following(self) -> Option<Self> {
+        match self {
+            Self::CodeSearch => None,
+        }
+    }
+
+    /// Every action class, derived from the chain of `following`.
+    fn all() -> impl Iterator<Item = Self> {
+        std::iter::successors(Some(Self::FIRST), |class| class.following())
+    }
+
     #[must_use]
     pub fn matches(self, call: &ToolCall) -> Fit {
         match self {
@@ -140,17 +178,17 @@ impl Opener {
     }
 }
 
-/// What a gate does when its configuration is broken or a shell command cannot
-/// be classified.
+/// What a gate does with a shell command that cannot be classified. It does
+/// not govern configuration errors.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "kebab-case")]
-pub enum OnError {
+pub enum UnparsableCommand {
     #[default]
     Deny,
     Allow,
 }
 
-impl OnError {
+impl UnparsableCommand {
     fn denies(self) -> bool {
         match self {
             Self::Deny => true,
@@ -168,16 +206,23 @@ pub struct Gate {
     pub opens_on: Opener,
     pub reason: String,
     #[serde(default)]
-    pub on_error: OnError,
+    pub unparsable_command: UnparsableCommand,
 }
 
-/// A gate, or a whole file, that could not be loaded. It is always visible:
-/// it denies every call that an action class guards, whatever `on-error` says,
-/// so a typo cannot silently disable a gate.
+/// A gate, or a whole file, that could not be loaded. It is never silent, and
+/// it never reaches beyond where the gate could apply: it denies a call only
+/// when the call fits the gate's `guards`, there is a git top level and the
+/// gate's `when` holds there. A part that could not be read does not limit the
+/// gate: no `guards` means any action class, no `when` means it always holds.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BrokenGate {
     pub file: PathBuf,
     pub message: String,
+    /// The `id`, if it could be read. A broken repository gate replaces the
+    /// user gate with the same id.
+    pub id: Option<GateId>,
+    pub guards: Option<ActionClass>,
+    pub when: Option<Condition>,
 }
 
 impl BrokenGate {
@@ -187,6 +232,16 @@ impl BrokenGate {
             self.file.display(),
             self.message
         )
+    }
+
+    fn denies(&self, call: &ToolCall, top_level: Option<&Path>) -> bool {
+        let guarded = match self.guards {
+            Some(class) => class.matches(call) != Fit::No,
+            None => ActionClass::all().any(|class| class.matches(call) != Fit::No),
+        };
+        guarded
+            && top_level.is_some()
+            && self.when.as_ref().is_none_or(|when| when.holds(top_level))
     }
 }
 
@@ -231,21 +286,21 @@ pub fn decide(
         let guarded = match gate.guards.matches(call) {
             Fit::Yes => true,
             Fit::No => false,
-            Fit::Unknown => gate.on_error.denies(),
+            Fit::Unknown => gate.unparsable_command.denies(),
         };
+        // The probe for a writable marker directory may write, so it comes last:
+        // only a call that would be denied reaches it.
         if !opened_here
             && guarded
             && gate.when.holds(top_level)
             && !markers.is_open(gate, &call.session)
+            && markers.can_write_marker(gate)
         {
             reasons.push(gate.reason.clone());
         }
     }
     for broken in &gates.broken {
-        let guarded = ALL_ACTION_CLASSES
-            .iter()
-            .any(|class| class.matches(call) != Fit::No);
-        if guarded {
+        if broken.denies(call, top_level) {
             reasons.push(broken.reason());
         }
     }

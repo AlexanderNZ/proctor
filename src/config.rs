@@ -7,7 +7,7 @@ use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
-use crate::gate::{BrokenGate, Gate, Gates, Opener};
+use crate::gate::{ActionClass, BrokenGate, Condition, Gate, GateId, Gates, Opener};
 
 /// The environment variables that name a directory. Each is `None` when it is
 /// unset or empty.
@@ -73,16 +73,24 @@ pub fn repository_file(top_level: &Path) -> PathBuf {
 
 /// Read the user file and the repository file. A file that does not exist is
 /// no error. A gate of the repository file with the same `id` as a gate of the
-/// user file replaces it.
+/// user file replaces it, also when the repository gate is broken.
 #[must_use]
 pub fn load(user_file: Option<&Path>, repository_file: Option<&Path>) -> Gates {
     let user = user_file.map(load_file).unwrap_or_default();
     let repository = repository_file.map(load_file).unwrap_or_default();
 
+    let replaced = |id: &GateId| {
+        repository.gates.iter().any(|gate| gate.id == *id)
+            || repository
+                .broken
+                .iter()
+                .any(|broken| broken.id.as_ref() == Some(id))
+    };
     let mut gates = user.gates;
-    gates.retain(|gate| repository.gates.iter().all(|other| other.id != gate.id));
-    gates.extend(repository.gates);
+    gates.retain(|gate| !replaced(&gate.id));
     let mut broken = user.broken;
+    broken.retain(|gate| !gate.id.as_ref().is_some_and(replaced));
+    gates.extend(repository.gates);
     broken.extend(repository.broken);
     Gates { gates, broken }
 }
@@ -117,13 +125,13 @@ fn load_file(file: &Path) -> Gates {
                 loaded.broken.push(BrokenGate {
                     file: file.to_path_buf(),
                     message: format!("the gate id `{}` is used twice", gate.id),
+                    id: Some(gate.id),
+                    guards: Some(gate.guards),
+                    when: Some(gate.when),
                 });
             }
             Ok(gate) => loaded.gates.push(gate),
-            Err(message) => loaded.broken.push(BrokenGate {
-                file: file.to_path_buf(),
-                message,
-            }),
+            Err(message) => loaded.broken.push(broken_gate(file, entry, message)),
         }
     }
     loaded
@@ -135,7 +143,25 @@ fn broken_file(file: &Path, message: &str) -> Gates {
         broken: vec![BrokenGate {
             file: file.to_path_buf(),
             message: message.to_owned(),
+            id: None,
+            guards: None,
+            when: None,
         }],
+    }
+}
+
+/// A `[[gate]]` table that could not be used. It keeps the parts that can still
+/// be read, so the broken gate does not reach beyond where the gate could apply.
+fn broken_gate(file: &Path, entry: &toml::Value, message: String) -> BrokenGate {
+    let part = |key: &str| entry.get(key).cloned();
+    BrokenGate {
+        file: file.to_path_buf(),
+        message,
+        id: part("id").and_then(|id| id.try_into::<GateId>().ok()),
+        guards: part("guards").and_then(|guards| guards.try_into::<ActionClass>().ok()),
+        when: part("when")
+            .and_then(|when| when.try_into::<Condition>().ok())
+            .filter(|when| when.validate().is_ok()),
     }
 }
 
@@ -149,6 +175,9 @@ fn gate_from(entry: &toml::Value) -> Result<Gate, String> {
         .clone()
         .try_into()
         .map_err(|error: toml::de::Error| format!("{name}: {}", error.message()))?;
+    gate.when
+        .validate()
+        .map_err(|message| format!("{name}: {message}"))?;
     match &gate.opens_on {
         Opener::Command(words) if words.is_empty() => Err(format!(
             "{name}: `opens-on.command` must hold at least one word"

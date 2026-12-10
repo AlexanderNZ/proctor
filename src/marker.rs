@@ -57,19 +57,23 @@ impl MarkerStore {
         }
     }
 
-    /// True when a search goes on: the marker exists, or no marker can be
-    /// written. The hook denies only when an opener can open the gate: with
-    /// nowhere to write the marker, a deny would refuse each search of the
-    /// session for ever.
+    /// True when the marker of `session` for `gate` exists. This only reads.
     #[must_use]
     pub fn is_open(&self, gate: &Gate, session: &SessionKey) -> bool {
-        let Some(directory) = self.gate_dir(gate) else {
-            return true;
-        };
-        if directory.join(key(session)).exists() {
-            return true;
-        }
-        !is_writable(&directory)
+        self.gate_dir(gate)
+            .is_some_and(|directory| directory.join(key(session)).exists())
+    }
+
+    /// True when a marker can be written for `gate`. This may write: it makes
+    /// the marker directory and creates, then removes, a probe file in it.
+    ///
+    /// The hook denies only when an opener can open the gate: with nowhere to
+    /// write the marker, a deny would refuse each search of the session for
+    /// ever.
+    #[must_use]
+    pub fn can_write_marker(&self, gate: &Gate) -> bool {
+        self.gate_dir(gate)
+            .is_some_and(|directory| is_writable(&directory))
     }
 }
 

@@ -28,7 +28,7 @@ id = "code-index-first"
 when = { path-exists = ".codegraph" }
 guards = "code-search"
 opens-on = { command = ["codegraph", "explore"] }
-on-error = "allow"
+unparsable-command = "allow"
 reason = """
 This repository is indexed by CodeGraph. Run `codegraph explore "<symbols or question>"` first \
 to find code and follow call paths. After one codegraph explore in this session or agent, \
@@ -49,10 +49,16 @@ fn write(path: &Path, text: &str) {
 }
 
 /// A gate with its own id, opener and reason, for the tests of several gates.
-fn gate_toml(id: &str, when: &str, opener: &[&str], reason: &str, on_error: &str) -> String {
+fn gate_toml(
+    id: &str,
+    when: &str,
+    opener: &[&str],
+    reason: &str,
+    unparsable_command: &str,
+) -> String {
     let opener: Vec<String> = opener.iter().map(|word| format!("{word:?}")).collect();
     format!(
-        "[[gate]]\nid = {id:?}\nwhen = {{ path-exists = {when:?} }}\nguards = \"code-search\"\nopens-on = {{ command = [{}] }}\non-error = {on_error:?}\nreason = {reason:?}\n",
+        "[[gate]]\nid = {id:?}\nwhen = {{ path-exists = {when:?} }}\nguards = \"code-search\"\nopens-on = {{ command = [{}] }}\nunparsable-command = {unparsable_command:?}\nreason = {reason:?}\n",
         opener.join(", ")
     )
 }
@@ -275,6 +281,10 @@ fn help_lists_the_hook_command() {
     assert_eq!(output.status.code(), Some(0));
     let text = String::from_utf8(output.stdout).unwrap();
     assert!(text.contains("hook"), "{text}");
+    assert!(
+        text.contains("Commands that a coding harness runs as a hook: pre-tool"),
+        "{text}"
+    );
 }
 
 #[test]
@@ -957,7 +967,7 @@ fn a_config_path_that_cannot_be_read_denies() {
 }
 
 #[test]
-fn a_shell_command_that_does_not_parse_prints_nothing_with_on_error_allow() {
+fn a_shell_command_that_does_not_parse_prints_nothing_with_unparsable_command_allow() {
     let world = World::new();
     let repo = world.indexed_repo("example-repo");
     assert!(silent(&world.run(&bash_call(&repo, "grep 'main"))));
@@ -1439,6 +1449,23 @@ fn a_user_file_that_is_not_toml_denies_and_names_the_file_and_the_error() {
 }
 
 #[test]
+fn a_broken_file_gives_nothing_outside_a_git_repository_and_with_no_cwd() {
+    let world = World::new();
+    let repo = world.indexed_repo("example-repo");
+    world.write_user_config("[[gate\nid = ");
+    let outside = world.path("repos").join("not-a-repo");
+    fs::create_dir_all(&outside).unwrap();
+
+    assert!(silent(&world.run(&grep_call(&outside))));
+    assert!(silent(&world.run(&bash_call(&outside, "rg main"))));
+    let mut payload = grep_call(&repo);
+    let _ = payload.as_object_mut().unwrap().remove("cwd");
+    assert!(silent(&world.run(&payload)));
+    // In a repository, the same file is visible at once.
+    assert!(reason_of(&world.run(&grep_call(&repo))).is_some());
+}
+
+#[test]
 fn a_repository_file_that_is_not_toml_denies_only_in_that_repository() {
     let world = World::new();
     let broken = world.indexed_repo("broken-repo");
@@ -1470,10 +1497,11 @@ fn a_gate_with_an_unknown_action_class_denies_and_names_the_file_and_the_error()
 }
 
 #[test]
-fn a_gate_with_an_unknown_field_denies_and_names_the_file_and_the_error() {
+fn a_gate_with_an_unknown_field_denies_also_with_unparsable_command_allow() {
     let world = World::new();
     let repo = world.indexed_repo("example-repo");
-    world.write_user_config(&CODE_INDEX_GATE.replace("opens-on", "opens_on"));
+    // The code-index gate sets `unparsable-command = "allow"`: that does not hide the typo.
+    world.write_user_config(&CODE_INDEX_GATE.replace("reason =", "reasn ="));
 
     let reason = reason_of(&world.run(&grep_call(&repo))).unwrap();
 
@@ -1481,7 +1509,40 @@ fn a_gate_with_an_unknown_field_denies_and_names_the_file_and_the_error() {
         reason.contains(path_text(&world.user_config_file())),
         "{reason}"
     );
-    assert!(reason.contains("opens_on"), "{reason}");
+    assert!(reason.contains("reasn"), "{reason}");
+}
+
+#[test]
+fn a_broken_gate_whose_when_was_read_and_does_not_hold_gives_nothing() {
+    let world = World::new();
+    let plain = world.repo("plain-repo");
+    for (name, config) in [
+        (
+            "unknown field",
+            CODE_INDEX_GATE.replace("reason =", "reasn ="),
+        ),
+        (
+            "unknown action class",
+            CODE_INDEX_GATE.replace("code-search", "code-serach"),
+        ),
+    ] {
+        world.write_user_config(&config);
+        assert!(silent(&world.run(&grep_call(&plain))), "{name}");
+        assert!(silent(&world.run(&bash_call(&plain, "rg main"))), "{name}");
+        let indexed = world.indexed_repo(&format!("indexed-{}", name.replace(' ', "-")));
+        assert!(
+            reason_of(&world.run(&grep_call(&indexed))).is_some(),
+            "{name}: the gate still denies where its `when` holds"
+        );
+    }
+}
+
+#[test]
+fn a_broken_gate_with_an_unclassifiable_command_denies_where_it_could_apply() {
+    let world = World::new();
+    let repo = world.indexed_repo("example-repo");
+    world.write_user_config(&CODE_INDEX_GATE.replace("reason =", "reasn ="));
+    assert!(reason_of(&world.run(&bash_call(&repo, "rg 'main"))).is_some());
 }
 
 #[test]
@@ -1500,7 +1561,7 @@ fn an_unknown_top_level_key_denies_so_a_typo_cannot_disable_a_gate() {
 }
 
 #[test]
-fn a_broken_gate_denies_even_with_on_error_allow_and_a_good_gate_still_works() {
+fn a_broken_gate_denies_even_with_unparsable_command_allow_and_a_good_gate_still_works() {
     let world = World::new();
     let repo = world.indexed_repo("example-repo");
     let mut config = gate_toml(
@@ -1532,7 +1593,10 @@ fn a_broken_gate_denies_even_with_on_error_allow_and_a_good_gate_still_works() {
 fn a_gate_with_no_opener_word_or_an_unsafe_or_repeated_id_denies() {
     let world = World::new();
     let repo = world.indexed_repo("example-repo");
-    let strict = CODE_INDEX_GATE.replace("on-error = \"allow\"", "on-error = \"deny\"");
+    let strict = CODE_INDEX_GATE.replace(
+        "unparsable-command = \"allow\"",
+        "unparsable-command = \"deny\"",
+    );
     for (name, config) in [
         (
             "empty opener",
@@ -1576,7 +1640,7 @@ fn a_gate_with_no_opener_word_or_an_unsafe_or_repeated_id_denies() {
 }
 
 #[test]
-fn an_unclosed_quote_is_decided_by_on_error() {
+fn an_unclosed_quote_is_decided_by_unparsable_command() {
     // Allow: nothing (the code-index gate).
     let world = World::new();
     let repo = world.indexed_repo("example-repo");
@@ -1585,11 +1649,13 @@ fn an_unclosed_quote_is_decided_by_on_error() {
     // Deny: a deny with the gate's reason.
     let world = World::new();
     let repo = world.indexed_repo("example-repo");
-    world
-        .write_user_config(&CODE_INDEX_GATE.replace("on-error = \"allow\"", "on-error = \"deny\""));
+    world.write_user_config(&CODE_INDEX_GATE.replace(
+        "unparsable-command = \"allow\"",
+        "unparsable-command = \"deny\"",
+    ));
     assert!(denied(&world.run(&bash_call(&repo, "rg 'main"))));
     // The default is deny.
-    world.write_user_config(&CODE_INDEX_GATE.replace("on-error = \"allow\"\n", ""));
+    world.write_user_config(&CODE_INDEX_GATE.replace("unparsable-command = \"allow\"\n", ""));
     assert!(denied(&world.run(&bash_call(&repo, "rg 'main"))));
 
     // A repository where the gate does not apply is not touched.
@@ -1631,4 +1697,59 @@ fn a_gate_with_a_one_word_opener_and_its_own_path_works() {
     );
     assert!(reason_of(&world.run(&bash_call(&repo, "tool"))).is_none());
     assert!(reason_of(&world.run(&bash_call(&repo, "grep x"))).is_none());
+}
+
+#[test]
+fn a_broken_repository_gate_replaces_the_user_gate_with_its_id() {
+    let world = World::new();
+    let repo = world.indexed_repo("example-repo");
+    let file = repo.join(".proctor").join("config.toml");
+    write(
+        &file,
+        &CODE_INDEX_GATE
+            .replace("reason =", "reasn =")
+            .replace("Run `codegraph", "Run `other-tool"),
+    );
+
+    let reason = reason_of(&world.run(&grep_call(&repo))).unwrap();
+
+    assert!(reason.contains(path_text(&file)), "{reason}");
+    assert!(reason.contains("reasn"), "{reason}");
+    assert!(
+        !reason.contains(CODE_INDEX_REASON),
+        "the user gate is replaced: {reason}"
+    );
+    assert!(
+        !reason.contains("codegraph explore"),
+        "the user gate's reason does not appear: {reason}"
+    );
+}
+
+#[test]
+fn a_path_exists_value_that_is_absolute_or_has_a_parent_component_makes_the_gate_broken() {
+    let world = World::new();
+    let repo = world.indexed_repo("example-repo");
+    for (name, path) in [
+        ("absolute", "/"),
+        ("parent", "../example-repo/.codegraph"),
+        ("inner parent", "src/../.codegraph"),
+    ] {
+        world.write_user_config(&CODE_INDEX_GATE.replace(
+            "path-exists = \".codegraph\"",
+            &format!("path-exists = {path:?}"),
+        ));
+
+        let reason =
+            reason_of(&world.run(&grep_call(&repo))).unwrap_or_else(|| panic!("{name}: no deny"));
+
+        assert!(reason.contains("path-exists"), "{name}: {reason}");
+        assert!(
+            reason.contains(path_text(&world.user_config_file())),
+            "{name}: {reason}"
+        );
+        assert!(
+            !reason.contains(CODE_INDEX_REASON),
+            "{name}: the gate is broken, not used: {reason}"
+        );
+    }
 }
