@@ -1,12 +1,16 @@
 //! Precondition gates: a gate refuses a class of tool calls until the same
 //! session and agent did something first (docs/design/precondition-gate.md).
+//!
+//! The before-hook only decides (`decide`) and the after-hook only records
+//! (`record`): see docs/design/read-first-gate.md, "Two hooks: one decides,
+//! one records".
 
 use std::fmt;
 use std::path::{Component, Path, PathBuf};
 
 use serde::Deserialize;
 
-use crate::harness::{Tool, ToolCall};
+use crate::harness::{FinishedCall, Tool, ToolCall};
 use crate::marker::MarkerStore;
 use crate::shell;
 
@@ -259,46 +263,41 @@ pub enum Decision {
     Deny { reasons: Vec<String> },
 }
 
-/// Decide one tool call: open the gates the call opens, then deny when a
-/// closed gate guards the call.
+/// What every refusal ends with. The agent can send a call in one batch with
+/// the step that the call needs: the refusal then comes before the step is
+/// recorded, and the same call goes through when the agent sends it again.
+const RETRY_NOTE: &str = "When you have done this, send the same tool call again. A call that you sent in one batch with the step it needs is refused once: sending it again after the step has finished works.";
+
+/// What a refusal of a gate holds when the after-hook never ran in the session:
+/// with no after-hook, no gate can open.
+const NOT_INSTALLED_NOTE: &str = "proctor's post-tool hook has not run in this session. If it is not installed, proctor cannot see what you did, and this call stays refused. Ask a maintainer to add `proctor hook post-tool` to the harness hooks: see \"Harness setup\" in the proctor README.";
+
+/// Decide one tool call: deny it when a closed gate guards it. This reads the
+/// markers and writes nothing.
+#[must_use]
 pub fn decide(
     gates: &Gates,
     call: &ToolCall,
     top_level: Option<&Path>,
-    markers: &mut MarkerStore,
+    markers: &MarkerStore,
 ) -> Decision {
-    // A call that opens a gate is never denied by that gate. The marker comes
-    // before the command runs, so a refused or failed opener also opens it.
-    let opened: Vec<bool> = gates
-        .gates
-        .iter()
-        .map(|gate| {
-            let opens = gate.opens_on.matches(call);
-            if opens {
-                markers.open(gate, &call.session);
-            }
-            opens
-        })
-        .collect();
-
     let mut reasons = Vec::new();
-    for (gate, opened_here) in gates.gates.iter().zip(opened) {
+    for gate in &gates.gates {
         let guarded = match gate.guards.matches(call) {
             Fit::Yes => true,
             Fit::No => false,
             Fit::Unknown => gate.unparsable_command.denies(),
         };
-        // The probe for a writable marker directory may write, so it comes last:
-        // only a call that would be denied reaches it.
-        if !opened_here
-            && guarded
+        // With nowhere to record the opener, a refusal would stand for ever.
+        if guarded
             && gate.when.holds(top_level)
             && !markers.is_open(gate, &call.session)
-            && markers.can_write_marker(gate)
+            && markers.can_record(gate)
         {
             reasons.push(gate.reason.clone());
         }
     }
+    let gate_denies = !reasons.is_empty();
     for broken in &gates.broken {
         if broken.denies(call, top_level) {
             reasons.push(broken.reason());
@@ -306,8 +305,32 @@ pub fn decide(
     }
 
     if reasons.is_empty() {
-        Decision::Allow
-    } else {
-        Decision::Deny { reasons }
+        return Decision::Allow;
+    }
+    if gate_denies && !markers.post_tool_has_run(&call.session) {
+        reasons.push(NOT_INSTALLED_NOTE.to_owned());
+    }
+    reasons.push(RETRY_NOTE.to_owned());
+    Decision::Deny { reasons }
+}
+
+/// Record one tool call that finished: leave the note that the after-hook ran,
+/// then open each gate that the call opens, when the call succeeded. This
+/// happens whatever `when` says: an opener outside the guarded repository also
+/// opens the gate.
+pub fn record(gates: &Gates, finished: &FinishedCall, markers: &mut MarkerStore) {
+    // With no gate, no refusal can say that the hook is missing.
+    if gates.gates.is_empty() {
+        return;
+    }
+    let session = &finished.call.session;
+    markers.note_post_tool_ran(session);
+    if !finished.succeeded() {
+        return;
+    }
+    for gate in &gates.gates {
+        if gate.opens_on.matches(&finished.call) {
+            markers.open(gate, session);
+        }
     }
 }

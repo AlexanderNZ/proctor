@@ -3,6 +3,13 @@
 //!
 //! The path of a marker is `<state>/proctor/gates/<gate id>/<key>`, where the
 //! key is the SHA-256 of the session id, a zero byte and the agent id.
+//!
+//! A second kind of file, a note, means "the after-hook ran in this session".
+//! Its path is `<state>/proctor/post-tool-ran/<key>`, where the key is the same
+//! hash with an empty agent id: the hook is installed for the whole session.
+//!
+//! Only the after-hook writes. Each method that writes takes `&mut self`, and
+//! the before-hook holds a shared reference.
 
 use std::fmt::Write;
 use std::fs;
@@ -36,25 +43,32 @@ impl MarkerStore {
         Some(state.join("proctor").join("gates").join(gate.id.as_str()))
     }
 
+    fn note_dir(&self) -> Option<PathBuf> {
+        let state = self.state_dir.as_ref()?;
+        Some(state.join("proctor").join("post-tool-ran"))
+    }
+
     /// Write the marker of `session` for `gate`. A marker that exists stays as
     /// it is. A failure to write is ignored: the call must go on.
     pub fn open(&mut self, gate: &Gate, session: &SessionKey) {
-        let Some(directory) = self.gate_dir(gate) else {
-            return;
-        };
-        if create_dir(&directory).is_err() {
-            return;
+        if let Some(directory) = self.gate_dir(gate) {
+            create_file(&directory, &key(session));
         }
-        let marker = directory.join(key(session));
-        // An error means the marker exists already, or the directory is not writable.
-        if fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&marker)
-            .is_ok()
-        {
-            prune(&directory, &marker);
+    }
+
+    /// Write the note that the after-hook ran in the session of `session`. A
+    /// note that exists stays as it is. A failure to write is ignored.
+    pub fn note_post_tool_ran(&mut self, session: &SessionKey) {
+        if let Some(directory) = self.note_dir() {
+            create_file(&directory, &key(&session.without_agent()));
         }
+    }
+
+    /// True when the after-hook ran in the session of `session`. This only reads.
+    #[must_use]
+    pub fn post_tool_has_run(&self, session: &SessionKey) -> bool {
+        self.note_dir()
+            .is_some_and(|directory| directory.join(key(&session.without_agent())).exists())
     }
 
     /// True when the marker of `session` for `gate` exists. This only reads.
@@ -64,16 +78,22 @@ impl MarkerStore {
             .is_some_and(|directory| directory.join(key(session)).exists())
     }
 
-    /// True when a marker can be written for `gate`. This may write: it makes
-    /// the marker directory and creates, then removes, a probe file in it.
+    /// True when a marker for `gate` can probably be written. This only reads:
+    /// the nearest part of the marker directory that exists must be a
+    /// directory that is not read-only. It is a check of the kind and the
+    /// mode of the directory, so a full disk or an access list can still make
+    /// a write fail.
     ///
-    /// The hook denies only when an opener can open the gate: with nowhere to
-    /// write the marker, a deny would refuse each search of the session for
-    /// ever.
+    /// The before-hook refuses only when the after-hook can open the gate:
+    /// with nowhere to write the marker, a refusal would stand for ever.
     #[must_use]
-    pub fn can_write_marker(&self, gate: &Gate) -> bool {
-        self.gate_dir(gate)
-            .is_some_and(|directory| is_writable(&directory))
+    pub fn can_record(&self, gate: &Gate) -> bool {
+        self.gate_dir(gate).is_some_and(|directory| {
+            directory
+                .ancestors()
+                .find_map(|part| fs::metadata(part).ok())
+                .is_some_and(|metadata| metadata.is_dir() && !metadata.permissions().readonly())
+        })
     }
 }
 
@@ -103,21 +123,24 @@ fn create_dir(directory: &Path) -> std::io::Result<()> {
     builder.create(directory)
 }
 
-/// Make the directory if it is missing, then try to create a file in it.
-fn is_writable(directory: &Path) -> bool {
+/// Make `directory` if it is missing, and create the empty file `name` in it.
+/// A file that exists stays as it is. A new file removes the files of the
+/// directory that are older than seven days. An error is ignored: the hook
+/// must go on.
+fn create_file(directory: &Path, name: &str) {
     if create_dir(directory).is_err() {
-        return false;
+        return;
     }
-    let probe = directory.join(format!(".probe-{}", std::process::id()));
-    let created = fs::OpenOptions::new()
+    let path = directory.join(name);
+    // An error means the file exists already, or the directory is not writable.
+    if fs::OpenOptions::new()
         .write(true)
         .create_new(true)
-        .open(&probe)
-        .is_ok();
-    if created {
-        let _ = fs::remove_file(&probe);
+        .open(&path)
+        .is_ok()
+    {
+        prune(directory, &path);
     }
-    created
 }
 
 /// Remove the markers older than seven days, except `keep`.

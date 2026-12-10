@@ -1,10 +1,10 @@
-//! The harness side of a hook: the `PreToolUse` input that Claude Code and
-//! Codex send, and the deny output they accept.
+//! The harness side of a hook: the `PreToolUse` and `PostToolUse` input that
+//! Claude Code and Codex send, and the deny output they accept.
 
 use std::path::PathBuf;
 
 use serde::Serialize;
-use serde_json::Value;
+use serde_json::{Map, Value};
 
 /// The identity of one agent in one session. A main session has an empty
 /// `agent_id`; each subagent has its own.
@@ -21,6 +21,12 @@ impl SessionKey {
             session_id: session_id.into(),
             agent_id: agent_id.into(),
         }
+    }
+
+    /// The key of the main session that this agent belongs to.
+    #[must_use]
+    pub fn without_agent(&self) -> Self {
+        Self::new(self.session_id.clone(), "")
     }
 
     #[must_use]
@@ -49,7 +55,7 @@ pub enum Tool {
     },
 }
 
-/// One tool call that the harness is about to run.
+/// One tool call, as the harness reports it before or after it runs.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ToolCall {
     pub session: SessionKey,
@@ -65,6 +71,10 @@ impl ToolCall {
         let Value::Object(input) = serde_json::from_slice(stdin).ok()? else {
             return None;
         };
+        Self::from_object(&input)
+    }
+
+    fn from_object(input: &Map<String, Value>) -> Option<Self> {
         let session_id = input
             .get("session_id")?
             .as_str()
@@ -98,6 +108,53 @@ impl ToolCall {
             cwd,
             tool,
         })
+    }
+}
+
+/// One tool call that finished, as the `PostToolUse` input reports it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FinishedCall {
+    pub call: ToolCall,
+    /// The exit status of a shell command, when the harness reports one.
+    /// Claude Code runs `PostToolUse` for a call that succeeded only, and
+    /// reports no status. Codex also runs it for a command that exited with a
+    /// non-zero status.
+    pub exit_code: Option<i64>,
+}
+
+impl FinishedCall {
+    /// Read a `PostToolUse` input. Returns `None` when `ToolCall::parse` does.
+    #[must_use]
+    pub fn parse(stdin: &[u8]) -> Option<Self> {
+        let Value::Object(input) = serde_json::from_slice(stdin).ok()? else {
+            return None;
+        };
+        let call = ToolCall::from_object(&input)?;
+        let exit_code = input.get("tool_response").and_then(exit_code_of);
+        Some(Self { call, exit_code })
+    }
+
+    /// False when the harness reported a non-zero exit status.
+    #[must_use]
+    pub fn succeeded(&self) -> bool {
+        self.exit_code.is_none_or(|code| code == 0)
+    }
+}
+
+/// The exit status in a `tool_response`: the `exit_code` field of an object,
+/// or the field `metadata.exit_code` of it. A text that holds such an object
+/// as JSON counts as the object. Any other response has no status.
+fn exit_code_of(response: &Value) -> Option<i64> {
+    match response {
+        Value::Object(fields) => fields
+            .get("exit_code")
+            .or_else(|| fields.get("metadata")?.get("exit_code"))?
+            .as_i64(),
+        Value::String(text) => match serde_json::from_str::<Value>(text).ok()? {
+            object @ Value::Object(_) => exit_code_of(&object),
+            _ => None,
+        },
+        _ => None,
     }
 }
 

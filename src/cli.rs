@@ -23,7 +23,7 @@ struct Cli {
 
 #[derive(Debug, Subcommand)]
 enum Command {
-    /// Commands that a coding harness runs as a hook: pre-tool.
+    /// Commands that a coding harness runs as a hook: pre-tool and post-tool.
     Hook {
         #[command(subcommand)]
         hook: Hook,
@@ -37,6 +37,11 @@ enum Hook {
     /// Reads one `PreToolUse` hook input as JSON on stdin. Prints nothing to
     /// allow the call, or one JSON object to deny it. Always exits 0.
     PreTool,
+    /// Record what a finished tool call did, so a gate can open.
+    ///
+    /// Reads one `PostToolUse` hook input as JSON on stdin. Prints nothing,
+    /// whatever the input. Always exits 0.
+    PostTool,
 }
 
 /// Parse the arguments and run the command. Returns the process exit code.
@@ -47,13 +52,16 @@ where
 {
     match Cli::try_parse_from(args) {
         Ok(Cli {
-            command: Command::Hook {
-                hook: Hook::PreTool,
-            },
+            command: Command::Hook { hook },
         }) => {
-            if let Some(output) = hook::pre_tool() {
-                // A closed stdout leaves nothing to report to.
-                let _ = std::io::stdout().write_all(output.as_bytes());
+            match hook {
+                Hook::PreTool => {
+                    if let Some(output) = hook::pre_tool() {
+                        // A closed stdout leaves nothing to report to.
+                        let _ = std::io::stdout().write_all(output.as_bytes());
+                    }
+                }
+                Hook::PostTool => hook::post_tool(),
             }
             ExitCode::SUCCESS
         }

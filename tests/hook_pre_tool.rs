@@ -1,5 +1,7 @@
-//! Black-box tests of `proctor hook pre-tool`: run the built binary, give it a
-//! hook input on stdin, read stdout, the exit code and the marker files.
+//! Black-box tests of `proctor hook pre-tool` and `proctor hook post-tool`: run
+//! the built binary, give it a hook input on stdin, read stdout, the exit code
+//! and the marker files. The before-hook decides and writes nothing. The
+//! after-hook records, so the tests that open a gate drive the after-hook.
 //!
 //! Each test has its own temporary directories for the user configuration, the
 //! state and the home directory, and its own repositories. A repository is a
@@ -37,6 +39,12 @@ config key or a policy name."""
 "#;
 
 const CODE_INDEX_REASON: &str = "This repository is indexed by CodeGraph. Run `codegraph explore \"<symbols or question>\"` first to find code and follow call paths. After one codegraph explore in this session or agent, Grep, Glob, grep, rg and find run as usual. Use them for literal strings, for example a config key or a policy name.";
+
+/// What every refusal ends with: the agent retries after it did what was asked.
+const RETRY_NOTE: &str = "When you have done this, send the same tool call again. A call that you sent in one batch with the step it needs is refused once: sending it again after the step has finished works.";
+
+/// What a refusal of a gate holds when the after-hook never ran in the session.
+const NOT_INSTALLED_NOTE: &str = "proctor's post-tool hook has not run in this session. If it is not installed, proctor cannot see what you did, and this call stays refused. Ask a maintainer to add `proctor hook post-tool` to the harness hooks: see \"Harness setup\" in the proctor README.";
 
 /// `printf 's-1\0' | shasum -a 256`: the marker name of session `s-1`, no agent.
 const KEY_S1: &str = "7c88e79c97c51ae6e7f8c5bd31d5491f1d687eb5a4db07e617961010c86abdea";
@@ -125,8 +133,17 @@ impl World {
         repo
     }
 
-    /// The hook command with the environment of this world.
+    /// The before-hook command with the environment of this world.
     fn command(&self) -> Command {
+        self.hook_command("pre-tool")
+    }
+
+    /// The after-hook command with the environment of this world.
+    fn post_command(&self) -> Command {
+        self.hook_command("post-tool")
+    }
+
+    fn hook_command(&self, hook: &str) -> Command {
         let mut command = Command::cargo_bin("proctor").unwrap();
         for name in [
             "XDG_CONFIG_HOME",
@@ -141,7 +158,7 @@ impl World {
             .env("XDG_CONFIG_HOME", self.path("config"))
             .env("XDG_STATE_HOME", self.state())
             .env("HOME", self.path("home"))
-            .args(["hook", "pre-tool"]);
+            .args(["hook", hook]);
         command
     }
 
@@ -152,10 +169,57 @@ impl World {
     fn run(&self, payload: &Value) -> Output {
         run(self.command(), payload.to_string().as_bytes())
     }
+
+    /// Run the after-hook on a call that finished with the Claude Code
+    /// result of a shell command, and check that it printed nothing.
+    fn after(&self, call: &Value) {
+        self.after_with(call, &claude_response());
+    }
+
+    /// Run the after-hook on a finished call with the given `tool_response`.
+    fn after_with(&self, call: &Value, response: &Value) {
+        let output = self.post_run(&finished(call, response));
+        assert_post_silent(&output);
+    }
+
+    fn post_run(&self, payload: &Value) -> Output {
+        run(self.post_command(), payload.to_string().as_bytes())
+    }
+}
+
+/// The `tool_response` of a Claude Code shell command. `PostToolUse` fires on
+/// success only, so it holds no exit status.
+fn claude_response() -> Value {
+    json!({"stdout": "found 3 symbols", "stderr": "", "interrupted": false, "isImage": false})
+}
+
+/// The `PostToolUse` input of a call: the call's own fields and its result.
+fn finished(call: &Value, response: &Value) -> Value {
+    let mut payload = call.clone();
+    payload["hook_event_name"] = json!("PostToolUse");
+    payload["tool_response"] = response.clone();
+    payload
+}
+
+/// The after-hook prints nothing on stdout and stderr, and exits 0.
+fn assert_post_silent(output: &Output) {
+    assert_eq!(output.status.code(), Some(0), "the after-hook exits 0");
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "",
+        "the after-hook prints nothing"
+    );
+    assert_eq!(String::from_utf8_lossy(&output.stderr), "");
 }
 
 fn run(mut command: Command, stdin: &[u8]) -> Output {
     command.write_stdin(stdin).output().unwrap()
+}
+
+/// Run the after-hook command as given, on a call that finished.
+fn run_after(command: Command, call: &Value) {
+    let payload = finished(call, &claude_response());
+    assert_post_silent(&run(command, payload.to_string().as_bytes()));
 }
 
 fn markers_in(directory: &Path) -> Vec<String> {
@@ -169,9 +233,9 @@ fn markers_in(directory: &Path) -> Vec<String> {
     names
 }
 
-/// The reason of a deny, or `None` when the hook printed nothing. A deny must
-/// be exactly one JSON object of the harness shape, and the exit code is 0.
-fn reason_of(output: &Output) -> Option<String> {
+/// The whole reason of a deny, or `None` when the hook printed nothing. A deny
+/// must be exactly one JSON object of the harness shape, and the exit code is 0.
+fn raw_reason_of(output: &Output) -> Option<String> {
     assert_eq!(output.status.code(), Some(0), "the hook exits 0");
     if output.stdout.is_empty() {
         return None;
@@ -188,6 +252,23 @@ fn reason_of(output: &Output) -> Option<String> {
             .unwrap()
             .to_owned(),
     )
+}
+
+/// The reasons of the gates in a deny, or `None` when the hook printed
+/// nothing. Every refusal ends with the retry note: this checks that, and
+/// leaves it out, with the not-installed note.
+fn reason_of(output: &Output) -> Option<String> {
+    let raw = raw_reason_of(output)?;
+    let retry = format!("\n\n{RETRY_NOTE}");
+    assert!(
+        raw.ends_with(&retry),
+        "a refusal ends with the retry note: {raw}"
+    );
+    let without_retry = &raw[..raw.len() - retry.len()];
+    let reasons = without_retry
+        .strip_suffix(&format!("\n\n{NOT_INSTALLED_NOTE}"))
+        .unwrap_or(without_retry);
+    Some(reasons.to_owned())
 }
 
 /// True when the hook denied with the reason of the code-index gate.
@@ -282,7 +363,7 @@ fn help_lists_the_hook_command() {
     let text = String::from_utf8(output.stdout).unwrap();
     assert!(text.contains("hook"), "{text}");
     assert!(
-        text.contains("Commands that a coding harness runs as a hook: pre-tool"),
+        text.contains("Commands that a coding harness runs as a hook: pre-tool and post-tool"),
         "{text}"
     );
 }
@@ -301,6 +382,36 @@ fn hook_help_describes_pre_tool() {
         text.contains("Refuse a tool call until the agent did what a gate requires first"),
         "{text}"
     );
+}
+
+#[test]
+fn hook_help_describes_post_tool() {
+    let output = Command::cargo_bin("proctor")
+        .unwrap()
+        .args(["hook", "--help"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0));
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert!(text.contains("post-tool"), "{text}");
+    assert!(
+        text.contains("Record what a finished tool call did"),
+        "{text}"
+    );
+}
+
+#[test]
+fn post_tool_help_says_what_the_hook_reads_and_prints() {
+    let output = Command::cargo_bin("proctor")
+        .unwrap()
+        .args(["hook", "post-tool", "--help"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0));
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert!(text.contains("PostToolUse"), "{text}");
+    assert!(text.contains("Prints nothing"), "{text}");
+    assert!(text.contains("Always exits 0"), "{text}");
 }
 
 #[test]
@@ -480,7 +591,9 @@ fn the_deny_has_the_exact_json_shape_and_the_configured_reason() {
         "hookSpecificOutput": {
             "hookEventName": "PreToolUse",
             "permissionDecision": "deny",
-            "permissionDecisionReason": CODE_INDEX_REASON,
+            "permissionDecisionReason": format!(
+                "{CODE_INDEX_REASON}\n\n{NOT_INSTALLED_NOTE}\n\n{RETRY_NOTE}"
+            ),
         }
     });
     assert_eq!(
@@ -513,6 +626,7 @@ fn a_search_after_an_explore_gets_nothing() {
     assert!(denied(&world.run(&grep_call(&repo))));
 
     assert!(silent(&world.run(&explore_call(&repo))));
+    world.after(&explore_call(&repo));
 
     assert!(silent(&world.run(&grep_call(&repo))));
     assert!(silent(&world.run(&call(
@@ -537,17 +651,14 @@ fn each_form_of_the_opener_opens_the_gate() {
         let repo = world.indexed_repo("example-repo");
         assert!(denied(&world.run(&grep_call(&repo))), "{command:?}");
 
-        assert!(
-            silent(&world.run(&bash_call(&repo, command))),
-            "{command:?}"
-        );
+        world.after(&bash_call(&repo, command));
 
         assert!(silent(&world.run(&grep_call(&repo))), "{command:?}");
     }
 }
 
 #[test]
-fn an_opener_and_a_search_in_one_command_get_nothing_and_write_one_marker() {
+fn an_opener_and_a_search_in_one_command_are_refused_once_and_the_retry_goes_through() {
     for command in [
         "codegraph explore \"main\" && grep -rn main .",
         "rg -l main; codegraph explore main",
@@ -556,13 +667,20 @@ fn an_opener_and_a_search_in_one_command_get_nothing_and_write_one_marker() {
         let world = World::new();
         let repo = world.indexed_repo("example-repo");
 
+        // The before-hook cannot know that the explore will finish.
+        assert!(
+            denied(&world.run(&bash_call(&repo, command))),
+            "{command:?}"
+        );
+        assert_eq!(world.markers("code-index-first"), Vec::<String>::new());
+
+        world.after(&bash_call(&repo, command));
+
+        assert_eq!(world.markers("code-index-first"), [KEY_S1], "{command:?}");
         assert!(
             silent(&world.run(&bash_call(&repo, command))),
             "{command:?}"
         );
-
-        assert_eq!(world.markers("code-index-first"), [KEY_S1], "{command:?}");
-        assert!(silent(&world.run(&grep_call(&repo))), "{command:?}");
     }
 }
 
@@ -576,10 +694,7 @@ fn a_codegraph_command_that_is_no_opener_does_not_open_the_gate() {
         let world = World::new();
         let repo = world.indexed_repo("example-repo");
 
-        assert!(
-            silent(&world.run(&bash_call(&repo, command))),
-            "{command:?}"
-        );
+        world.after(&bash_call(&repo, command));
 
         assert!(denied(&world.run(&grep_call(&repo))), "{command:?}");
         assert_eq!(world.markers("code-index-first"), Vec::<String>::new());
@@ -591,7 +706,7 @@ fn an_opener_outside_the_indexed_repo_also_opens_the_gate() {
     let world = World::new();
     let plain = world.repo("plain-repo");
     let indexed = world.indexed_repo("example-repo");
-    assert!(silent(&world.run(&explore_call(&plain))));
+    world.after(&explore_call(&plain));
     assert!(silent(&world.run(&grep_call(&indexed))));
 }
 
@@ -601,7 +716,7 @@ fn an_opener_with_no_working_directory_opens_the_gate() {
     let repo = world.indexed_repo("example-repo");
     let mut opener = explore_call(&repo);
     let _ = opener.as_object_mut().unwrap().remove("cwd");
-    assert!(silent(&world.run(&opener)));
+    world.after(&opener);
     assert!(silent(&world.run(&grep_call(&repo))));
 }
 
@@ -611,7 +726,7 @@ fn an_opener_with_no_working_directory_opens_the_gate() {
 fn an_opener_of_one_session_does_not_open_another_session() {
     let world = World::new();
     let repo = world.indexed_repo("example-repo");
-    assert!(silent(&world.run(&explore_call_of(&repo, "s-1", None))));
+    world.after(&explore_call_of(&repo, "s-1", None));
 
     assert!(silent(&world.run(&grep_call_of(&repo, "s-1", None))));
     assert!(denied(&world.run(&grep_call_of(&repo, "s-2", None))));
@@ -621,7 +736,7 @@ fn an_opener_of_one_session_does_not_open_another_session() {
 fn a_subagent_with_no_opener_is_denied_after_the_parent_opened() {
     let world = World::new();
     let repo = world.indexed_repo("example-repo");
-    assert!(silent(&world.run(&explore_call_of(&repo, "s-1", None))));
+    world.after(&explore_call_of(&repo, "s-1", None));
 
     assert!(silent(&world.run(&grep_call_of(&repo, "s-1", None))));
     assert!(denied(&world.run(&grep_call_of(
@@ -641,11 +756,7 @@ fn a_subagent_with_no_opener_is_denied_after_the_parent_opened() {
 fn an_opener_of_a_subagent_opens_only_that_subagent() {
     let world = World::new();
     let repo = world.indexed_repo("example-repo");
-    assert!(silent(&world.run(&explore_call_of(
-        &repo,
-        "s-1",
-        Some("agent-a")
-    ))));
+    world.after(&explore_call_of(&repo, "s-1", Some("agent-a")));
 
     assert!(silent(&world.run(&grep_call_of(
         &repo,
@@ -664,15 +775,316 @@ fn an_opener_of_a_subagent_opens_only_that_subagent() {
 fn the_marker_is_named_by_the_sha256_of_session_zero_byte_agent() {
     let world = World::new();
     let repo = world.indexed_repo("example-repo");
-    assert!(silent(&world.run(&explore_call_of(&repo, "s-1", None))));
+    world.after(&explore_call_of(&repo, "s-1", None));
     assert_eq!(world.markers("code-index-first"), [KEY_S1]);
 
-    assert!(silent(&world.run(&explore_call_of(
-        &repo,
-        "s-1",
-        Some("agent-a")
-    ))));
+    world.after(&explore_call_of(&repo, "s-1", Some("agent-a")));
     assert_eq!(world.markers("code-index-first"), [KEY_S1_AGENT_A, KEY_S1]);
+}
+
+// --- the after-hook records, the before-hook only decides ---------------------
+
+/// The path and the bytes of every file under `root`, for a before-and-after
+/// comparison. A directory counts too, so an empty directory is a difference.
+fn tree(root: &Path) -> Vec<(PathBuf, Option<Vec<u8>>)> {
+    let mut found = Vec::new();
+    let mut pending = vec![root.to_path_buf()];
+    while let Some(directory) = pending.pop() {
+        for entry in fs::read_dir(&directory).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                pending.push(path.clone());
+                found.push((path, None));
+            } else {
+                let bytes = fs::read(&path).unwrap();
+                found.push((path, Some(bytes)));
+            }
+        }
+    }
+    found.sort();
+    found
+}
+
+#[test]
+fn the_before_hook_writes_no_file_on_any_path() {
+    let world = World::new();
+    let repo = world.indexed_repo("example-repo");
+    // A marker that is old enough for a write to remove it.
+    let old = world.gate_dir("code-index-first").join("old-marker");
+    write(&old, "");
+    fs::File::options()
+        .write(true)
+        .open(&old)
+        .unwrap()
+        .set_modified(SystemTime::now() - Duration::from_secs(8 * 24 * 60 * 60))
+        .unwrap();
+    let state_before = tree(&world.state());
+    let repo_before = tree(&repo);
+
+    // A deny, the call that used to open the gate, a call of no gate, a call
+    // with an unclosed quote, a Read, a call of a second session and agent.
+    for payload in [
+        grep_call(&repo),
+        bash_call(&repo, "rg main"),
+        explore_call(&repo),
+        bash_call(&repo, "codegraph explore \"main\" && rg main"),
+        bash_call(&repo, "codegraph explore 'main"),
+        bash_call(&repo, "ls"),
+        call(&repo, "Read", &json!({"file_path": "a.md"}), "s-1", None),
+        grep_call_of(&repo, "s-2", Some("agent-a")),
+    ] {
+        let _ = world.run(&payload);
+    }
+
+    assert_eq!(tree(&world.state()), state_before);
+    assert_eq!(tree(&repo), repo_before);
+}
+
+#[test]
+fn the_before_hook_makes_no_state_directory() {
+    let world = World::new();
+    let repo = world.indexed_repo("example-repo");
+    assert!(denied(&world.run(&grep_call(&repo))));
+    assert!(silent(&world.run(&explore_call(&repo))));
+    assert!(
+        !world.state().join("proctor").exists(),
+        "the before-hook made a directory"
+    );
+}
+
+#[test]
+fn an_explore_in_the_before_hook_does_not_open_the_gate() {
+    let world = World::new();
+    let repo = world.indexed_repo("example-repo");
+    assert!(silent(&world.run(&explore_call(&repo))));
+    assert!(denied(&world.run(&grep_call(&repo))));
+    assert_eq!(world.markers("code-index-first"), Vec::<String>::new());
+}
+
+#[test]
+fn a_failed_explore_does_not_open_the_gate() {
+    // Codex runs the after-hook also for a command that exits non-zero.
+    // The exit status is in the response as a field, or as the JSON text of one.
+    let failed_responses = [
+        json!({"exit_code": 1, "output": "no index"}),
+        json!({"output": "no index", "metadata": {"exit_code": 1, "duration_seconds": 0.1}}),
+        json!(r#"{"output":"no index","metadata":{"exit_code":2,"duration_seconds":0.1}}"#),
+        json!({"exit_code": 137, "output": "killed"}),
+        json!({"exit_code": -1, "output": "killed"}),
+    ];
+    for response in failed_responses {
+        let world = World::new();
+        let repo = world.indexed_repo("example-repo");
+
+        world.after_with(
+            &codex_bash(&repo, "codegraph explore \"main\"", CODEX_SESSION, None),
+            &response,
+        );
+
+        assert_eq!(
+            world.markers("code-index-first"),
+            Vec::<String>::new(),
+            "{response}"
+        );
+        assert!(
+            denied(&world.run(&codex_bash(&repo, "rg main", CODEX_SESSION, None))),
+            "{response}"
+        );
+    }
+}
+
+#[test]
+fn an_explore_that_exited_0_opens_the_gate() {
+    let succeeded_responses = [
+        json!({"exit_code": 0, "output": "found 3 symbols"}),
+        json!({"output": "found 3 symbols", "metadata": {"exit_code": 0, "duration_seconds": 0.1}}),
+        json!(r#"{"output":"found 3 symbols","metadata":{"exit_code":0,"duration_seconds":0.1}}"#),
+        // No exit status in the response: a Claude Code `PostToolUse` fires on success only.
+        claude_response(),
+        // The Codex shell tool sends the output text and no status.
+        codex_response("found 3 symbols"),
+        json!("a text that is not JSON {"),
+        json!(null),
+    ];
+    for response in succeeded_responses {
+        let world = World::new();
+        let repo = world.indexed_repo("example-repo");
+
+        world.after_with(
+            &codex_bash(&repo, "codegraph explore \"main\"", CODEX_SESSION, None),
+            &response,
+        );
+
+        assert_eq!(world.markers("code-index-first").len(), 1, "{response}");
+        assert!(
+            silent(&world.run(&codex_bash(&repo, "rg main", CODEX_SESSION, None))),
+            "{response}"
+        );
+    }
+}
+
+#[test]
+fn the_after_hook_prints_nothing_and_exits_0_on_every_input() {
+    let world = World::new();
+    let repo = world.indexed_repo("example-repo");
+    let good = finished(&explore_call(&repo), &claude_response());
+    let mut no_response = good.clone();
+    let _ = no_response.as_object_mut().unwrap().remove("tool_response");
+    let mut no_session = good.clone();
+    let _ = no_session.as_object_mut().unwrap().remove("session_id");
+    let blocker = world.path("state-is-a-file");
+    fs::write(&blocker, "").unwrap();
+
+    let mut inputs: Vec<Vec<u8>> = vec![
+        b"".to_vec(),
+        b"not json".to_vec(),
+        b"[1, 2]".to_vec(),
+        b"null".to_vec(),
+        b"\xff\xfe".to_vec(),
+        br#"{"session_id":"","tool_name":"Bash"}"#.to_vec(),
+        br#"{"session_id":"s-1"}"#.to_vec(),
+        br#"{"session_id":"s-1","tool_name":"Bash","tool_response":7}"#.to_vec(),
+        no_response.to_string().into_bytes(),
+        no_session.to_string().into_bytes(),
+        good.to_string().into_bytes(),
+    ];
+    // A broken configuration file is no reason to print anything.
+    world.write_user_config("[[gate\nid = ");
+    inputs.push(good.to_string().into_bytes());
+
+    for stdin in &inputs {
+        assert_post_silent(&run(world.post_command(), stdin));
+    }
+    // A state directory that cannot be made.
+    let mut command = world.post_command();
+    let _ = command.env("XDG_STATE_HOME", &blocker);
+    assert_post_silent(&run(command, good.to_string().as_bytes()));
+}
+
+#[test]
+fn a_refusal_before_any_after_hook_says_the_post_tool_hook_is_not_installed() {
+    let world = World::new();
+    let repo = world.indexed_repo("example-repo");
+
+    let raw = raw_reason_of(&world.run(&grep_call(&repo))).unwrap();
+
+    assert_eq!(
+        raw,
+        format!("{CODE_INDEX_REASON}\n\n{NOT_INSTALLED_NOTE}\n\n{RETRY_NOTE}")
+    );
+}
+
+#[test]
+fn a_refusal_after_the_after_hook_ran_does_not_say_it_is_not_installed() {
+    let world = World::new();
+    let repo = world.indexed_repo("example-repo");
+    // Any call that finished shows the hook is installed: not only an opener.
+    world.after(&bash_call(&repo, "ls"));
+
+    let raw = raw_reason_of(&world.run(&grep_call(&repo))).unwrap();
+
+    assert_eq!(raw, format!("{CODE_INDEX_REASON}\n\n{RETRY_NOTE}"));
+}
+
+#[test]
+fn the_note_that_the_after_hook_ran_is_of_one_session_and_covers_its_subagents() {
+    let world = World::new();
+    let repo = world.indexed_repo("example-repo");
+    world.after(&bash_call_of(&repo, "ls", "s-1", None));
+
+    // Another session: the hook has not run there.
+    let other = raw_reason_of(&world.run(&grep_call_of(&repo, "s-2", None))).unwrap();
+    assert!(other.contains(NOT_INSTALLED_NOTE), "{other}");
+    // A subagent of the session: the hook is installed for the whole session.
+    let agent = raw_reason_of(&world.run(&grep_call_of(&repo, "s-1", Some("agent-a")))).unwrap();
+    assert_eq!(agent, format!("{CODE_INDEX_REASON}\n\n{RETRY_NOTE}"));
+}
+
+#[test]
+fn a_failed_call_also_shows_that_the_after_hook_ran() {
+    let world = World::new();
+    let repo = world.indexed_repo("example-repo");
+    world.after_with(
+        &codex_bash(&repo, "codegraph explore \"main\"", CODEX_SESSION, None),
+        &json!({"exit_code": 1, "output": "no index"}),
+    );
+
+    let raw =
+        raw_reason_of(&world.run(&codex_bash(&repo, "rg main", CODEX_SESSION, None))).unwrap();
+
+    assert_eq!(raw, format!("{CODE_INDEX_REASON}\n\n{RETRY_NOTE}"));
+}
+
+#[test]
+fn every_refusal_tells_the_agent_to_retry_after_it_did_what_was_asked() {
+    let world = World::new();
+    let repo = world.indexed_repo("example-repo");
+    world.after(&bash_call(&repo, "ls"));
+    // A refusal of a gate, with the not-installed note left out.
+    let gate = raw_reason_of(&world.run(&grep_call(&repo))).unwrap();
+    assert!(gate.ends_with(RETRY_NOTE), "{gate}");
+    // A refusal of a broken gate.
+    world.write_user_config("[[gate\nid = ");
+    let broken = raw_reason_of(&world.run(&grep_call(&repo))).unwrap();
+    assert!(broken.contains("TOML parse error"), "{broken}");
+    assert!(broken.ends_with(&format!("\n\n{RETRY_NOTE}")), "{broken}");
+    assert!(
+        !broken.contains(NOT_INSTALLED_NOTE),
+        "a broken file is no sign of a missing hook: {broken}"
+    );
+}
+
+#[test]
+fn two_refusals_in_one_output_have_one_retry_note() {
+    let world = World::new();
+    let repo = world.indexed_repo("example-repo");
+    let mut config = CODE_INDEX_GATE.to_owned();
+    config.push('\n');
+    config.push_str(&gate_toml(
+        "second-gate",
+        ".codegraph",
+        &["second-opener"],
+        "Second reason.",
+        "deny",
+    ));
+    world.write_user_config(&config);
+    world.after(&bash_call(&repo, "ls"));
+
+    let raw = raw_reason_of(&world.run(&grep_call(&repo))).unwrap();
+
+    assert_eq!(
+        raw,
+        format!("{CODE_INDEX_REASON}\n\nSecond reason.\n\n{RETRY_NOTE}")
+    );
+}
+
+#[test]
+fn an_explore_that_finishes_after_it_was_sent_with_a_search_lets_the_retry_through() {
+    // The agent sends the opener and the search in one batch: the before-hook
+    // refuses the search once, the explore finishes, and the retry goes through.
+    let world = World::new();
+    let repo = world.indexed_repo("example-repo");
+    assert!(denied(&world.run(&grep_call(&repo))));
+    world.after(&explore_call(&repo));
+    assert!(silent(&world.run(&grep_call(&repo))));
+}
+
+#[test]
+fn an_old_note_is_removed_when_a_new_note_is_written() {
+    let world = World::new();
+    let repo = world.indexed_repo("example-repo");
+    let directory = world.state().join("proctor").join("post-tool-ran");
+    write(&directory.join("old-note"), "");
+    fs::File::options()
+        .write(true)
+        .open(directory.join("old-note"))
+        .unwrap()
+        .set_modified(SystemTime::now() - Duration::from_secs(8 * 24 * 60 * 60))
+        .unwrap();
+
+    world.after(&bash_call(&repo, "ls"));
+
+    assert_eq!(markers_in(&directory), [KEY_S1]);
 }
 
 // --- state: where the markers are --------------------------------------------
@@ -698,7 +1110,7 @@ fn the_marker_is_under_proctor_gates_in_the_state_directory_and_not_in_the_repo(
     };
     let before = list(&repo);
 
-    assert!(silent(&world.run(&explore_call(&repo))));
+    world.after(&explore_call(&repo));
 
     assert_eq!(list(&repo), before);
     assert!(
@@ -716,14 +1128,22 @@ fn the_marker_is_under_proctor_gates_in_the_state_directory_and_not_in_the_repo(
 fn with_no_xdg_state_home_the_marker_is_under_home_local_state() {
     let world = World::new();
     let repo = world.indexed_repo("example-repo");
-    let run = |payload: &Value| {
-        let mut command = world.command();
+    let without_state_home = |mut command: Command| {
         let _ = command.env_remove("XDG_STATE_HOME");
-        run(command, payload.to_string().as_bytes())
+        command
+    };
+    let run = |payload: &Value| {
+        run(
+            without_state_home(world.command()),
+            payload.to_string().as_bytes(),
+        )
     };
 
     assert!(denied(&run(&grep_call(&repo))));
-    assert!(silent(&run(&explore_call(&repo))));
+    run_after(
+        without_state_home(world.post_command()),
+        &explore_call(&repo),
+    );
     assert!(silent(&run(&grep_call(&repo))));
 
     let marker_dir = world
@@ -741,12 +1161,9 @@ fn with_no_xdg_state_home_the_marker_is_under_home_local_state() {
 fn a_relative_xdg_state_home_is_ignored() {
     let world = World::new();
     let repo = world.indexed_repo("example-repo");
-    let mut command = world.command();
+    let mut command = world.post_command();
     let _ = command.env("XDG_STATE_HOME", "relative-state");
-    assert!(silent(&run(
-        command,
-        explore_call(&repo).to_string().as_bytes()
-    )));
+    run_after(command, &explore_call(&repo));
     let marker_dir = world
         .path("home")
         .join(".local")
@@ -765,19 +1182,19 @@ fn with_no_xdg_variable_and_no_home_the_windows_directories_are_used() {
         &world.path("appdata").join("proctor").join("config.toml"),
         CODE_INDEX_GATE,
     );
-    let run = |payload: &Value| {
-        let mut command = world.command();
+    let on_windows = |mut command: Command| {
         let _ = command
             .env_remove("XDG_CONFIG_HOME")
             .env_remove("XDG_STATE_HOME")
             .env_remove("HOME")
             .env("APPDATA", world.path("appdata"))
             .env("LOCALAPPDATA", world.path("localappdata"));
-        run(command, payload.to_string().as_bytes())
+        command
     };
+    let run = |payload: &Value| run(on_windows(world.command()), payload.to_string().as_bytes());
 
     assert!(denied(&run(&grep_call(&repo))));
-    assert!(silent(&run(&explore_call(&repo))));
+    run_after(on_windows(world.post_command()), &explore_call(&repo));
     assert!(silent(&run(&grep_call(&repo))));
 
     let marker_dir = world
@@ -832,7 +1249,7 @@ fn a_new_marker_removes_the_markers_older_than_seven_days() {
     age(&old, 8);
     age(&almost_old, 6);
 
-    assert!(silent(&world.run(&explore_call(&repo))));
+    world.after(&explore_call(&repo));
 
     assert_eq!(
         markers_in(&directory),
@@ -859,7 +1276,7 @@ fn old_markers_of_another_gate_stay() {
         .set_modified(SystemTime::now() - Duration::from_secs(8 * 24 * 60 * 60))
         .unwrap();
 
-    assert!(silent(&world.run(&explore_call(&repo))));
+    world.after(&explore_call(&repo));
 
     assert_eq!(markers_in(&other), ["old-marker"]);
 }
@@ -888,14 +1305,23 @@ fn the_hook_never_runs_codegraph() {
         &std::env::var_os("PATH").unwrap_or_default(),
     ));
     let path: OsString = std::env::join_paths(paths).unwrap();
-    let run_with_stub = |payload: &Value| {
-        let mut command = world.command();
+    let with_stub = |mut command: Command| {
         let _ = command.env("PATH", &path);
-        run(command, payload.to_string().as_bytes())
+        command
     };
 
-    assert!(denied(&run_with_stub(&grep_call(&repo))));
-    assert!(silent(&run_with_stub(&explore_call_of(&repo, "s-2", None))));
+    assert!(denied(&run(
+        with_stub(world.command()),
+        grep_call(&repo).to_string().as_bytes()
+    )));
+    assert!(silent(&run(
+        with_stub(world.command()),
+        explore_call_of(&repo, "s-2", None).to_string().as_bytes()
+    )));
+    run_after(
+        with_stub(world.post_command()),
+        &explore_call_of(&repo, "s-2", None),
+    );
 
     assert!(!log.exists(), "the hook ran the stub codegraph");
 }
@@ -982,14 +1408,19 @@ fn a_state_directory_that_cannot_be_made_gives_no_deny() {
     let repo = world.indexed_repo("example-repo");
     let blocker = world.path("state-is-a-file");
     fs::write(&blocker, "").unwrap();
-    let run_blocked = |payload: &Value| {
-        let mut command = world.command();
+    let on_blocked_state = |mut command: Command| {
         let _ = command.env("XDG_STATE_HOME", &blocker);
-        run(command, payload.to_string().as_bytes())
+        command
+    };
+    let run_blocked = |payload: &Value| {
+        run(
+            on_blocked_state(world.command()),
+            payload.to_string().as_bytes(),
+        )
     };
 
     assert!(silent(&run_blocked(&grep_call(&repo))));
-    assert!(silent(&run_blocked(&explore_call(&repo))));
+    run_after(on_blocked_state(world.post_command()), &explore_call(&repo));
     assert!(silent(&run_blocked(&grep_call(&repo))));
 }
 
@@ -1026,7 +1457,7 @@ fn a_marker_directory_that_is_not_writable_gives_no_deny() {
         fs::remove_file(directory.join(".mode-check")).unwrap();
         eprintln!("skipped: the user can write to a directory with mode 0500");
     } else {
-        assert!(silent(&world.run(&explore_call(&repo))));
+        world.after(&explore_call(&repo));
         assert!(silent(&world.run(&grep_call(&repo))));
         assert_eq!(markers_in(&directory), Vec::<String>::new());
     }
@@ -1072,6 +1503,12 @@ fn codex_bash(cwd: &Path, command: &str, session: &str, agent: Option<&str>) -> 
     payload
 }
 
+/// The `tool_response` of a Codex shell command: the output text. Codex runs
+/// the after-hook also for a command that exits non-zero.
+fn codex_response(output: &str) -> Value {
+    json!(output)
+}
+
 fn opencode_call(cwd: &Path, tool_name: &str, tool_input: &Value, session: &str) -> Value {
     json!({
         "session_id": session,
@@ -1114,12 +1551,10 @@ fn a_codex_explore_opens_the_gate_of_that_codex_session_only() {
         None
     ))));
 
-    assert!(silent(&world.run(&codex_bash(
-        &repo,
-        "codegraph explore \"main\"",
-        CODEX_SESSION,
-        None
-    ))));
+    world.after_with(
+        &codex_bash(&repo, "codegraph explore \"main\"", CODEX_SESSION, None),
+        &codex_response("found 3 symbols"),
+    );
 
     assert!(silent(&world.run(&codex_bash(
         &repo,
@@ -1139,12 +1574,10 @@ fn a_codex_explore_opens_the_gate_of_that_codex_session_only() {
 fn a_codex_subagent_with_no_explore_is_denied_after_the_parent_explored() {
     let world = World::new();
     let repo = world.indexed_repo("example-repo");
-    assert!(silent(&world.run(&codex_bash(
-        &repo,
-        "codegraph explore \"main\"",
-        CODEX_SESSION,
-        None
-    ))));
+    world.after_with(
+        &codex_bash(&repo, "codegraph explore \"main\"", CODEX_SESSION, None),
+        &codex_response("found 3 symbols"),
+    );
 
     assert!(silent(&world.run(&codex_bash(
         &repo,
@@ -1205,11 +1638,11 @@ fn an_opencode_explore_opens_the_gate_of_that_opencode_session_only() {
     let grep = |session: &str| opencode_call(&repo, "Grep", &json!({"pattern": "main"}), session);
     assert!(denied(&world.run(&grep(OPENCODE_SESSION))));
 
-    assert!(silent(&world.run(&opencode_bash(
+    world.after(&opencode_bash(
         &repo,
         "codegraph explore \"main\"",
-        OPENCODE_SESSION
-    ))));
+        OPENCODE_SESSION,
+    ));
 
     assert!(silent(&world.run(&grep(OPENCODE_SESSION))));
     assert!(silent(&world.run(&opencode_bash(
@@ -1233,9 +1666,10 @@ fn with_no_configuration_every_call_prints_nothing() {
     assert!(silent(&world.run(&grep_call(&repo))));
     assert!(silent(&world.run(&bash_call(&repo, "rg main"))));
     assert!(silent(&world.run(&explore_call(&repo))));
+    world.after(&explore_call(&repo));
     assert!(
         !world.state().join("proctor").exists(),
-        "no gate, no marker"
+        "no gate, no marker, no note"
     );
 }
 
@@ -1269,10 +1703,7 @@ fn a_repository_gate_applies_only_in_that_repository() {
     );
     assert_eq!(reason_of(&world.run(&grep_call(&other))), None);
 
-    assert_eq!(
-        reason_of(&world.run(&bash_call(&gated, "prepare session now"))),
-        None
-    );
+    world.after(&bash_call(&gated, "prepare session now"));
     assert_eq!(reason_of(&world.run(&grep_call(&gated))), None);
     assert_eq!(
         world.markers("read-glossary-first"),
@@ -1322,19 +1753,17 @@ fn a_repository_gate_with_the_id_of_a_user_gate_replaces_it() {
         reason_of(&world.run(&grep_call(&replaced))).as_deref(),
         Some("The repository reason.")
     );
+    world.after(&explore_call(&replaced));
     assert_eq!(
-        reason_of(&world.run(&explore_call(&replaced))),
-        None,
+        world.markers("code-index-first"),
+        Vec::<String>::new(),
         "the user opener is gone with the user gate"
     );
     assert_eq!(
         reason_of(&world.run(&grep_call(&replaced))).as_deref(),
         Some("The repository reason.")
     );
-    assert_eq!(
-        reason_of(&world.run(&bash_call(&replaced, "prepare"))),
-        None
-    );
+    world.after(&bash_call(&replaced, "prepare"));
     assert_eq!(reason_of(&world.run(&grep_call(&replaced))), None);
 
     // Another repository keeps the user gate. The marker of the replaced gate
@@ -1386,6 +1815,7 @@ fn opening_one_gate_does_not_open_another_gate_of_the_same_session() {
 
     // The opener holds no search, so the second gate does not guard it.
     assert!(reason_of(&world.run(&explore_call(&repo))).is_none());
+    world.after(&explore_call(&repo));
     assert_eq!(world.markers("code-index-first"), [KEY_S1]);
     assert_eq!(world.markers("second-gate"), Vec::<String>::new());
 
@@ -1394,13 +1824,13 @@ fn opening_one_gate_does_not_open_another_gate_of_the_same_session() {
         Some("Second reason.")
     );
 
-    assert!(reason_of(&world.run(&bash_call(&repo, "second-opener"))).is_none());
+    world.after(&bash_call(&repo, "second-opener"));
     assert_eq!(world.markers("second-gate"), [KEY_S1]);
     assert!(silent(&world.run(&grep_call(&repo))));
 }
 
 #[test]
-fn a_call_that_opens_one_gate_is_still_denied_by_another_gate_that_guards_it() {
+fn a_call_that_holds_an_opener_is_denied_by_a_closed_gate_that_guards_it() {
     let world = World::new();
     let repo = world.indexed_repo("example-repo");
     let mut config = CODE_INDEX_GATE.to_owned();
@@ -1413,6 +1843,8 @@ fn a_call_that_opens_one_gate_is_still_denied_by_another_gate_that_guards_it() {
         "deny",
     ));
     world.write_user_config(&config);
+
+    world.after(&explore_call(&repo));
 
     let output = world.run(&bash_call(&repo, "codegraph explore main && rg main"));
 
@@ -1583,7 +2015,7 @@ fn a_broken_gate_denies_even_with_unparsable_command_allow_and_a_good_gate_still
     assert!(reason.contains("no-such-class"), "{reason}");
 
     // The good gate opens; the broken gate keeps its deny until it is fixed.
-    assert!(reason_of(&world.run(&explore_call(&repo))).is_none());
+    world.after(&explore_call(&repo));
     let reason = reason_of(&world.run(&grep_call(&repo))).unwrap();
     assert!(reason.contains("broken-gate"), "{reason}");
     assert!(!reason.contains(CODE_INDEX_REASON), "{reason}");
@@ -1663,7 +2095,7 @@ fn an_unclosed_quote_is_decided_by_unparsable_command() {
     assert!(silent(&world.run(&bash_call(&plain, "rg 'main"))));
 
     // An open gate lets the unclosed command through.
-    assert!(silent(&world.run(&explore_call(&repo))));
+    world.after(&explore_call(&repo));
     assert!(silent(&world.run(&bash_call(&repo, "rg 'main"))));
 }
 
@@ -1695,7 +2127,7 @@ fn a_gate_with_a_one_word_opener_and_its_own_path_works() {
         reason_of(&world.run(&bash_call(&repo, "grep x"))).as_deref(),
         Some("Run tool first.")
     );
-    assert!(reason_of(&world.run(&bash_call(&repo, "tool"))).is_none());
+    world.after(&bash_call(&repo, "tool"));
     assert!(reason_of(&world.run(&bash_call(&repo, "grep x"))).is_none());
 }
 

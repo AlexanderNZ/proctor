@@ -6,6 +6,12 @@ An entry starts with the subsection `### Consumer impact` when the release needs
 
 ## [Unreleased]
 
+### Consumer impact
+
+- Add the `proctor hook post-tool` entry to your harness hooks in the same change that upgrades proctor. The after-hook, on `PostToolUse` with no matcher, now opens a gate: `codegraph explore` no longer opens the code-index gate in `proctor hook pre-tool`. With only the `pre-tool` entry, no gate ever opens, and every code search stays refused. See "Harness setup" in the README.
+- A failed `codegraph explore` no longer opens the code-index gate.
+- Every refusal now ends with a note to send the same call again after you did what it asks. A refusal in a session where the post-tool hook has not run also says that the hook may not be installed.
+
 ## [0.1.0] - 2026-12-10
 
 ### Features
