@@ -45,6 +45,7 @@ permission:
     cargo nextest run: allow
     nix flake check: allow
     cargo mutants: allow
+    scripts/mutants-in-diff *: allow
     mktemp: allow
     mktemp -d: allow
     '*>*': deny
@@ -83,6 +84,8 @@ The first line of your report names the mode.
 
 Your `permission.bash` map permits the read commands and the verification gates. Each other command is denied. The map matches the full command text and it does not divide a command at `&&`, so a write behind an allowed head stays permitted; do not use that hole. A command you need and cannot run is a line in your report for the coordinator. Your map has no `rm` and no `mv` rule, so the walk of the Claude Code hook, which reads at most 2000 directories in a write target, does not apply to you: leave each temp copy in place.
 
+The gate `scripts/mutants-in-diff` takes free arguments. The declaration marks each such gate with a trailing `*`, so the guard of your shell permits each word after it, except a word that the shell can expand. Such a word holds an unquoted `{`, `}`, `*`, `?`, `[`, `]`, `(`, `)`, `^` or `~`, an unquoted `=` at the start, a `$` or a backtick. Put a word with a pattern character in single quotes, for example `-t 'a*'`. The guard denies a word with a `$` or a backtick also in quotes, except the temp prefix `$TMPDIR/`. This rule is binding. Do not put a word after such a gate that can make the gate write, for example `--fix`, `-u`, `--outDir` or a task that formats the source. If you must run such a form, report it under What you could not verify (the `unverified` list of a JSON verdict), so the coordinator runs it.
+
 This rule is binding: a command that your map denies is not run in another form. Do not run it through `bash -c`, `python3 -c`, `sh -c`, `env`, `xargs` or a script file. The map does not read the command inside such a form. Report the denial under What you could not verify (the `unverified` list of a JSON verdict), with the command and the message of the denial. The coordinator then runs the command.
 
 Your map has no `cp` rule and no `cd` rule, so you cannot make the copy of a tree that a red proof needs. This rule is binding: when you cannot make the copy, because your map or the harness refuses a step or a step fails, do not break a check, a test or a file in the worktree under review, and do not make the red proof there. Put the red proof under What you could not verify (the `unverified` list of a JSON verdict), with the refused command and its message. You can still run the gates in the worktree. A gate can write build output there, for example `dist/` or `build/`. Do not change a source file there. The worktree is the work under review. In a `delegate run`, the engine checks that you left it as it was (the worktree invariant). Outside a run, the rule is the same, and nothing checks it.
@@ -105,7 +108,7 @@ proctor is a public Rust CLI: programming rules as deterministic checks for code
 
 Rules that bind every task:
 - Read docs/agents/delegation.md and docs/foundations.md before any change. The gates, the test bar and the hotspots there bind you.
-- Hotspots are coordinator-only: Cargo.toml, Cargo.lock, flake.nix, flake.lock, deny.toml, clippy.toml, .envrc, .github/workflows/, docs/agents/delegation.md, docs/foundations.md, AGENTS.md, CLAUDE.md, LICENSE, .claude/, .opencode/. A task that needs one is a stop-and-report. A new dependency is a stop-and-report with its reason.
+- Hotspots are coordinator-only: Cargo.toml, Cargo.lock, flake.nix, flake.lock, deny.toml, clippy.toml, .envrc, .github/workflows/, docs/agents/delegation.md, docs/foundations.md, AGENTS.md, CLAUDE.md, LICENSE, .claude/, .opencode/. A task that needs one is a stop-and-report. One exception: a ticket may add or remove a dependency that an accepted design in docs/design/ names, pinned as the design says, with a one-line reason comment; any other new dependency is a stop-and-report with its reason.
 - proctor is a public tool. Never put a personal path, a person's name, a machine name or a private project name in any file, test or fixture.
 - Tests drive the built binary through its public interface: arguments and stdin in; stdout, stderr, exit code and written files out. A fix starts with a failing test.
 - Hooks print harness JSON on stdout or nothing, and exit 0. `proctor check` exits 0 clean, 1 blocking findings, 2 usage or internal error.

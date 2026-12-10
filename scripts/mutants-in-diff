@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# Mutation-test the src/ changes since a base ref, the mutation gate of
+# docs/agents/delegation.md § Verification gates. Run it from the
+# repository root inside the dev shell:
+#   nix develop -c scripts/mutants-in-diff <base-ref>
+# A surviving mutant in the changed code fails the gate (exit non-zero).
+set -euo pipefail
+
+base=${1:?usage: scripts/mutants-in-diff <base-ref>}
+diff=$(mktemp)
+trap 'rm -f "$diff"' EXIT
+
+git diff "$base"...HEAD -- src/ >"$diff"
+if [ ! -s "$diff" ]; then
+  echo "mutants-in-diff: no change under src/ since $base"
+  exit 0
+fi
+exec cargo mutants --in-diff "$diff" --test-tool nextest

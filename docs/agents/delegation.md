@@ -20,7 +20,7 @@ nix flake check
 All four must pass. The specialist runs them before it reports. The coordinator runs them again after a rebase.
 
 - `nix flake check` builds the package and runs the clippy, fmt, nextest, doc, cargo-deny and cargo-audit checks. It only sees files that git tracks: `git add` each new file before it runs, or the build misses the file and still passes.
-- Mutation testing is a gate for a change to `src/`. Write the diff to a temporary file, then run `nix develop -c cargo mutants --in-diff <diff file> --test-tool nextest`. A mutant that survives in the changed code fails the change. Kill it with a test, or list it in the report with a reason; a maintainer decides.
+- Mutation testing is a gate for a change to `src/`. Run `nix develop -c scripts/mutants-in-diff <base-ref>`, with the branch the change starts from as `<base-ref>` (for example `main`). It mutation-tests the `src/` changes since that ref with `cargo mutants --in-diff`, and passes when nothing under `src/` changed. A mutant that survives in the changed code fails the change. Kill it with a test, or list it in the report with a reason; a maintainer decides.
 - The neutrality test scans for personal terms only when `PROCTOR_NEUTRALITY_DENYLIST` names a denylist file. Without it the test passes and prints that it skipped.
 
 ## Test quality bar

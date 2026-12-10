@@ -1,0 +1,156 @@
+# The first delegate run of proctor: the accepted designs
+# docs/design/read-first-gate.md, check-engine.md and pattern-rules.md,
+# as GitHub issues #8-#20. One sequential run in assure mode: both
+# chains change Cargo.toml and src/cli.rs, so one run avoids conflicts.
+# Reference: delegate docs/reference/workflow.md (v1.22.0). Gates and
+# hotspots: docs/agents/delegation.md.
+
+base-branch = "main"
+run-branch = "delegate/run-1"
+mode = "assure"
+adapter = "claude-code"
+ticket-start = "run-branch"
+
+# Sonnet builds; the verifier stays at its default tier (Opus).
+# #12 lays the base of every pattern rule, so it runs on strong.
+[tier-overrides]
+specialist = "standard"
+
+[stacks.rust]
+specialist = "proctor-specialist"
+verifier = "proctor-verifier"
+gate-timeout = 60
+agent-timeout = 120
+# The first command builds the dev shell; the second fetches the crates,
+# so no agent command timeout stops either.
+prepare = ["nix develop -c true", "nix develop -c cargo fetch --locked"]
+gates = [
+  { name = "fmt", command = "nix develop -c cargo fmt --check" },
+  { name = "clippy", command = "nix develop -c cargo clippy --all-targets -- -D warnings" },
+  # The neutrality denylist is private and not in the gate; the coordinator
+  # checks the run branch against it before the merge.
+  { name = "nextest", command = "nix develop -c cargo nextest run" },
+  { name = "flake", command = "nix flake check" },
+  # Mutation testing of this ticket's own src/ changes. In assure mode the
+  # ticket branch starts from the run tip, so run-branch...HEAD is the ticket.
+  { name = "mutants", command = "nix develop -c scripts/mutants-in-diff delegate/run-1" },
+]
+# docs/agents/delegation.md § Hotspots. Cargo.toml and Cargo.lock are not
+# listed: a ticket may add a dependency that an accepted design names
+# (the exception in that section). The verifier checks every change there.
+hotspots = [
+  "flake.nix",
+  "flake.lock",
+  "deny.toml",
+  "clippy.toml",
+  ".envrc",
+  ".github/",
+  "docs/agents/",
+  "docs/foundations.md",
+  "AGENTS.md",
+  "CLAUDE.md",
+  "LICENSE",
+  ".claude/",
+  ".opencode/",
+  ".delegate/",
+]
+specialist-notes = """
+Notes for each proctor ticket:
+- Your working directory is the run worktree. Run git there as plain `git ...`. Never run `git checkout`, `git switch` or `git commit` in another checkout.
+- Read AGENTS.md, docs/agents/delegation.md, docs/foundations.md, the design that the ticket names, and the ticket before you start. The design is the spec.
+- A behaviour change starts with a failing test. Show it red, then green, and put the red output in your report. Tests run the built `proctor` binary (assert_cmd) and check what a user or a harness sees.
+- Run only the tests that your change touches, for example `nix develop -c cargo nextest run --test hook_pre_tool`. The engine runs the full gates after you finish, including `cargo mutants` on your src/ changes: kill each surviving mutant with a test, or list it in your report with a reason.
+- `nix flake check` sees only files that git tracks. `git add` each new file.
+- Commit each green slice at once. The engine counts only committed work.
+- Cargo.toml and Cargo.lock: you may add or remove only a dependency that the accepted design names, pinned as the design says, with a one-line reason comment above it. Any other change there is a stop-and-report.
+- The hotspots are coordinator-only (docs/agents/delegation.md § Hotspots), including `.github/workflows/`, `deny.toml` and `flake.nix`. If the ticket needs one, do not edit it: say in your report the exact change it needs.
+- proctor is public. No file holds a personal path, a person's name, a machine name or a private project name, also in tests and fixtures. The coordinator checks every change against a private denylist before the merge.
+- Write reports, commit messages and code comments in ASD-STE100 Simplified Technical English. Help text, finding messages and docs are plain English for their reader.
+"""
+verifier-notes = """
+Notes for each proctor ticket:
+- Check each acceptance criterion of the ticket against the diff and the gate output, and answer the six questions in docs/agents/delegation.md § Review. A finding against one of them is as valid as a failing test.
+- The design that the ticket names is the spec. A departure from it that the design does not record is a finding.
+- Cargo.toml and Cargo.lock: each change must add or remove a dependency that an accepted design names, pinned as the design says, with a reason comment. Any other change there is a finding.
+- No file may hold a personal path, a person's name, a machine name or a private project name.
+- For each behaviour the ticket claims, make a red proof in your proof copy: break the behaviour and see a test fail.
+"""
+
+[[tickets]]
+id = "issue-8"
+text-file = "run-1/issue-8.md"
+stack = "rust"
+blocked-by = []
+
+[[tickets]]
+id = "issue-9"
+text-file = "run-1/issue-9.md"
+stack = "rust"
+blocked-by = ["issue-8"]
+
+[[tickets]]
+id = "issue-10"
+text-file = "run-1/issue-10.md"
+stack = "rust"
+blocked-by = ["issue-9"]
+
+[[tickets]]
+id = "issue-11"
+text-file = "run-1/issue-11.md"
+stack = "rust"
+blocked-by = ["issue-10"]
+
+[[tickets]]
+id = "issue-12"
+text-file = "run-1/issue-12.md"
+stack = "rust"
+blocked-by = []
+tier = "strong"
+
+[[tickets]]
+id = "issue-13"
+text-file = "run-1/issue-13.md"
+stack = "rust"
+blocked-by = ["issue-12"]
+
+[[tickets]]
+id = "issue-14"
+text-file = "run-1/issue-14.md"
+stack = "rust"
+blocked-by = ["issue-13"]
+
+[[tickets]]
+id = "issue-15"
+text-file = "run-1/issue-15.md"
+stack = "rust"
+blocked-by = ["issue-14"]
+
+[[tickets]]
+id = "issue-16"
+text-file = "run-1/issue-16.md"
+stack = "rust"
+blocked-by = ["issue-13"]
+
+[[tickets]]
+id = "issue-17"
+text-file = "run-1/issue-17.md"
+stack = "rust"
+blocked-by = ["issue-16"]
+
+[[tickets]]
+id = "issue-18"
+text-file = "run-1/issue-18.md"
+stack = "rust"
+blocked-by = ["issue-13"]
+
+[[tickets]]
+id = "issue-19"
+text-file = "run-1/issue-19.md"
+stack = "rust"
+blocked-by = ["issue-13"]
+
+[[tickets]]
+id = "issue-20"
+text-file = "run-1/issue-20.md"
+stack = "rust"
+blocked-by = ["issue-13"]
