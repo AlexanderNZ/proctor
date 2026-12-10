@@ -72,13 +72,22 @@ src/rules/no_swallowed_error/
     └── rust/good.rs # code the rule must leave alone
 ```
 
-The **examples are the specification**. One test runs over every rule and every language and checks three things:
+**The YAML is the rule. The example files are its tests.**
 
-1. The `bad` and `good` files exist. A rule can't claim a language it hasn't shown examples for.
-2. Every line marked `// proctor: expect` in `bad` gets a finding, and no other line does.
-3. `good` gets no findings at all.
+- `bad.rs` is code the rule must catch. Each line it must flag ends with the comment `// proctor: expect`.
+- `good.rs` is code the rule must leave alone.
 
-This matters more than it looks. Our mutation testing proves that Rust tests can fail by breaking the code and checking a test notices. It can't break a YAML file. So for pattern rules, the examples are what prove the rule works. A change to a pattern starts with a new example that fails.
+The marker doesn't teach proctor anything. Only the YAML finds problems, in the examples and in real code alike. The marker is the expected answer that the test checks the YAML against.
+
+One test runs every rule's YAML on its examples, in every language, and checks three things:
+
+1. The `bad` and `good` files exist. A rule can't claim a language it has no tests for.
+2. The lines the YAML flags in `bad` are exactly the marked lines. A marked line with no finding means the rule misses something. A finding on an unmarked line means the rule fires too widely.
+3. The YAML flags nothing in `good`.
+
+Put the marker on the line where the finding starts, outside the code being matched. A marker inside an empty handler would make the handler no longer empty.
+
+These tests matter more than they look. Our mutation testing proves that Rust tests can fail by breaking the Rust code and checking a test notices, but it can't break a YAML file. So for pattern rules, the example files are what prove the rule works. A change to a pattern starts with a new example that fails.
 
 The words of a finding live in `rule.rs`, not in the YAML, so each rule says things one way, in one place. A pattern can capture a name to slot into the message, for example "`get_current_profile` says *current* but takes any `person_id`".
 
