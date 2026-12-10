@@ -122,7 +122,7 @@ A Read is never refused. An agent can always read its way out of the gate.
  src
  ├── cli.rs       # ~ a second hook command: `proctor hook post-tool`
  ├── hook.rs      # ~ pre-tool only decides; post-tool only records
- ├── harness.rs   # ~ new tool kinds: Read { path, range } and Edit { path }, and the after-event: the tool plus its result
+ ├── harness.rs   # ~ new tool kinds: Read { path } and Edit { path }, and the after-event: the tool plus its result
  ├── gate.rs      # ~ ActionClass::SourceEdit(PathSet), Opener::Read(Vec<RepoPath>), `when` optional
 +├── paths.rs     # RepoPath (a checked, repository-relative path) and PathSet (include and except globs)
  ├── marker.rs    # ~ records each full read and each finished opener command, then opens the gate on the last one
