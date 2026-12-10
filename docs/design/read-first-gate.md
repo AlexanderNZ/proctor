@@ -1,6 +1,6 @@
 # Design: the read-first gate
 
-Status: **proposed**, waiting for maintainer approval.
+Status: **accepted** 2026-12-10, with the `globset` dependency. Reads count in the after-hook (`proctor hook post-tool`), and the code-index opener moves there too. A change to the design is a change to this document first.
 
 An agent should read the rules of a codebase before it changes the code. Today that's a polite request in a prompt. This design makes it a fact.
 
