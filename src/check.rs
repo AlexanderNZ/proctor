@@ -213,3 +213,63 @@ pub fn find<'a>(
     });
     Ok(findings)
 }
+
+#[cfg(test)]
+mod tests {
+    //! A unit test of a pure function: the order of findings cannot be seen through the
+    //! binary with one rule, because the files and the matches already arrive in order.
+
+    use super::*;
+    use crate::rules::{REGISTRY, RuleSpec};
+
+    /// R1 under another slug, so one file gives two rules that match the same lines.
+    const EARLIER_RULE: RuleSpec = RuleSpec {
+        id: "a-rule-that-sorts-first",
+        ..crate::rules::no_swallowed_error::rule::RULE
+    };
+
+    fn source(path: &str, text: &str) -> Source {
+        Source {
+            path: path.to_owned(),
+            language: Language::Rust,
+            text: text.to_owned(),
+        }
+    }
+
+    #[test]
+    fn findings_come_out_by_file_then_line_then_rule_whatever_the_order_of_the_input() {
+        let swallows = "fn f(r: Result<(), E>) {\n    r.ok();\n}\nfn g(r: Result<(), E>) {\n    r.ok();\n}\n";
+        // Not in path order, and the rules are not in the order of their slugs.
+        let sources = [source("src/z.rs", swallows), source("src/a.rs", swallows)];
+        let enabled = [
+            EnabledRule {
+                rule: &REGISTRY[0],
+                level: Level::Required,
+            },
+            EnabledRule {
+                rule: &EARLIER_RULE,
+                level: Level::Flagged,
+            },
+        ];
+
+        let found = find(&enabled, &sources).expect("the patterns parse");
+
+        let order: Vec<(&str, usize, &str)> = found
+            .iter()
+            .map(|finding| (finding.path, finding.line, finding.rule.id))
+            .collect();
+        assert_eq!(
+            order,
+            [
+                ("src/a.rs", 2, "a-rule-that-sorts-first"),
+                ("src/a.rs", 2, "no-swallowed-error"),
+                ("src/a.rs", 5, "a-rule-that-sorts-first"),
+                ("src/a.rs", 5, "no-swallowed-error"),
+                ("src/z.rs", 2, "a-rule-that-sorts-first"),
+                ("src/z.rs", 2, "no-swallowed-error"),
+                ("src/z.rs", 5, "a-rule-that-sorts-first"),
+                ("src/z.rs", 5, "no-swallowed-error"),
+            ]
+        );
+    }
+}
