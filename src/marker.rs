@@ -18,8 +18,9 @@ use std::time::{Duration, SystemTime};
 
 use sha2::{Digest, Sha256};
 
-use crate::gate::Gate;
+use crate::gate::{Gate, Opener};
 use crate::harness::SessionKey;
+use crate::paths::RepoPath;
 
 /// A marker older than this is removed when a new marker of the same gate is
 /// written, so the state directory does not grow without limit.
@@ -43,6 +44,12 @@ impl MarkerStore {
         Some(state.join("proctor").join("gates").join(gate.id.as_str()))
     }
 
+    /// The directory of the read markers of one session and agent, beside the
+    /// marker of the gate itself.
+    fn read_dir(&self, gate: &Gate, session: &SessionKey) -> Option<PathBuf> {
+        Some(self.gate_dir(gate)?.join(format!("{}.read", key(session))))
+    }
+
     fn note_dir(&self) -> Option<PathBuf> {
         let state = self.state_dir.as_ref()?;
         Some(state.join("proctor").join("post-tool-ran"))
@@ -53,6 +60,14 @@ impl MarkerStore {
     pub fn open(&mut self, gate: &Gate, session: &SessionKey) {
         if let Some(directory) = self.gate_dir(gate) {
             create_file(&directory, &key(session));
+        }
+    }
+
+    /// Write the marker that `session` read `file` in full, for `gate`. A marker
+    /// that exists stays as it is. A failure to write is ignored.
+    pub fn record_read(&mut self, gate: &Gate, session: &SessionKey, file: &RepoPath) {
+        if let Some(directory) = self.read_dir(gate, session) {
+            create_file(&directory, &digest(&[file.as_text().as_bytes()]));
         }
     }
 
@@ -78,6 +93,26 @@ impl MarkerStore {
             .is_some_and(|directory| directory.join(key(session)).exists())
     }
 
+    /// The files that `gate` opens on, and that `session` did not read in full
+    /// yet. A gate that opens on something else has none. This only reads.
+    #[must_use]
+    pub fn unread<'a>(&self, gate: &'a Gate, session: &SessionKey) -> Vec<&'a RepoPath> {
+        let Opener::Read(files) = &gate.opens_on else {
+            return Vec::new();
+        };
+        let directory = self.read_dir(gate, session);
+        files
+            .iter()
+            .filter(|file| {
+                !directory.as_ref().is_some_and(|directory| {
+                    directory
+                        .join(digest(&[file.as_text().as_bytes()]))
+                        .exists()
+                })
+            })
+            .collect()
+    }
+
     /// True when a marker for `gate` can probably be written. This only reads:
     /// the nearest part of the marker directory that exists must be a
     /// directory that is not read-only. It is a check of the kind and the
@@ -99,10 +134,19 @@ impl MarkerStore {
 
 /// The file name of the marker of one session and agent.
 fn key(session: &SessionKey) -> String {
+    digest(&[
+        session.session_id().as_bytes(),
+        &[0u8],
+        session.agent_id().as_bytes(),
+    ])
+}
+
+/// The SHA-256 of the parts one after the other, as lower-case hex.
+fn digest(parts: &[&[u8]]) -> String {
     let mut hasher = Sha256::new();
-    hasher.update(session.session_id().as_bytes());
-    hasher.update([0u8]);
-    hasher.update(session.agent_id().as_bytes());
+    for part in parts {
+        hasher.update(part);
+    }
     hasher
         .finalize()
         .iter()

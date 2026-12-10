@@ -1,5 +1,6 @@
-//! The paths that a gate guards: include and except globs, relative to the git
-//! top level (docs/design/read-first-gate.md, "The configuration").
+//! The paths that a gate guards or reads: include and except globs, and single
+//! files, relative to the git top level (docs/design/read-first-gate.md, "The
+//! configuration").
 
 use std::path::{Component, Path, PathBuf};
 
@@ -81,6 +82,55 @@ impl PathSet {
             return false;
         };
         self.include.is_match(&relative) && !self.exclude.is_match(&relative)
+    }
+}
+
+/// A file of a repository, named by a path relative to the git top level. A
+/// value of this type has no leading `/`, no drive prefix, no `..` and no `.`
+/// folder name, and is not empty: deserializing one checks this.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(try_from = "String")]
+pub struct RepoPath(PathBuf);
+
+impl TryFrom<String> for RepoPath {
+    type Error = String;
+
+    fn try_from(text: String) -> Result<Self, Self::Error> {
+        if text.is_empty() {
+            return Err("a file path is empty".to_owned());
+        }
+        if leaves_the_repository(&text) {
+            return Err(format!(
+                "the file path {text:?} must be relative to the repository, with no leading `/` and no `..`"
+            ));
+        }
+        let path = normalised(Path::new(&text));
+        if path.as_os_str().is_empty() {
+            return Err(format!("the file path {text:?} names no file"));
+        }
+        Ok(Self(path))
+    }
+}
+
+impl RepoPath {
+    /// The path of `file` in the repository at `top_level`, when it is inside
+    /// it. A relative `file` is relative to `cwd`. No file system is read.
+    #[must_use]
+    pub fn within(file: &Path, cwd: &Path, top_level: &Path) -> Option<Self> {
+        relative_to(file, cwd, top_level)
+            .filter(|relative| !relative.as_os_str().is_empty())
+            .map(Self)
+    }
+
+    /// The path with `/` between the folder names on every OS: the text that a
+    /// refusal shows and a marker name is made from.
+    #[must_use]
+    pub fn as_text(&self) -> String {
+        self.0
+            .components()
+            .map(|part| part.as_os_str().to_string_lossy())
+            .collect::<Vec<_>>()
+            .join("/")
     }
 }
 

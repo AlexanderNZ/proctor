@@ -11,4 +11,5 @@ pub mod harness;
 pub mod hook;
 pub mod marker;
 pub mod paths;
+pub mod reads;
 pub mod shell;

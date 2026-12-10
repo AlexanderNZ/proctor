@@ -2640,3 +2640,137 @@ fn a_user_gate_with_no_when_applies_in_every_repository_and_not_outside_one() {
     }
     assert!(silent(&world.run(&grep_call(&no_repo))), "no git top level");
 }
+
+// --- the read opener ----------------------------------------------------------
+//
+// docs/design/read-first-gate.md: a gate opens once the agent read each listed
+// file in full, and the after-hook records each read from the result.
+//
+// The Claude Code shapes below were captured on 2026-12-10 from Claude Code
+// 2.1.336, with a `PostToolUse` hook that wrote its stdin to a file, on two
+// small text files:
+//
+// - A Read of `three.txt` ("alpha\nbeta\ngamma\n") with no `offset` and no
+//   `limit` had `tool_response` =
+//   `{"type":"text","file":{"filePath":"<absolute path>","content":"alpha\nbeta\ngamma\n","numLines":4,"startLine":1,"totalLines":4}}`.
+//   So the result reports the total line count of the file, and it counts the
+//   empty line after the last newline.
+// - A Read of `five.txt` ("1\n2\n3\n4\n5\n") with `offset` 2 and `limit` 2 had
+//   `"content":"2\n3","numLines":2,"startLine":2,"totalLines":6`.
+// - The shell command `cat three.txt` had `tool_response` =
+//   `{"stdout":"alpha\nbeta\ngamma","stderr":"","interrupted":false,"isImage":false,"noOutputExpected":false}`:
+//   the stdout has no trailing newline.
+// - `cat missing.txt` (exit status 1) sent no `PostToolUse` event at all.
+
+/// A repository gate that guards edits of `src/**` and opens when the agent
+/// read `AGENTS.md` and `docs/foundations.md` in full.
+const READ_GATE: &str = r#"[[gate]]
+id = "read-first"
+guards = { source-edit = { paths = ["src/**"], except = ["tests/**", "**/*.md"] } }
+opens-on = { read = ["AGENTS.md", "docs/foundations.md"] }
+reason = "Read the agent instructions and the design decisions before you change the source."
+"#;
+
+const READ_REASON: &str =
+    "Read the agent instructions and the design decisions before you change the source.";
+
+/// What a refusal of the read gate says after the reason: the files that are
+/// still unread, and how to read them.
+fn read_refusal(unread: &str) -> String {
+    format!(
+        "{READ_REASON}\nNot read yet: {unread}\nRead each file in full with the Read tool (no offset or limit)."
+    )
+}
+
+const AGENTS_TEXT: &str = "one\ntwo\n";
+const FOUNDATIONS_TEXT: &str = "first\nsecond\nthird\n";
+
+/// A repository with the read gate and the two listed files on disk.
+fn read_repo(world: &World) -> PathBuf {
+    let repo = repo_with_gate(world, "example-repo", READ_GATE);
+    write(&repo.join("AGENTS.md"), AGENTS_TEXT);
+    write(&repo.join("docs").join("foundations.md"), FOUNDATIONS_TEXT);
+    repo
+}
+
+fn read_call_of(cwd: &Path, file: &Path, session: &str, agent: Option<&str>) -> Value {
+    call(
+        cwd,
+        "Read",
+        &json!({"file_path": path_text(file)}),
+        session,
+        agent,
+    )
+}
+
+/// The captured result of a Read: the numbers are the ones Claude Code
+/// reported for a file of that content.
+fn read_result(file: &Path, content: &str, lines: (u64, u64, u64)) -> Value {
+    let (num_lines, start_line, total_lines) = lines;
+    json!({"type": "text", "file": {
+        "filePath": path_text(file), "content": content,
+        "numLines": num_lines, "startLine": start_line, "totalLines": total_lines
+    }})
+}
+
+/// The result of a Read of `AGENTS.md`, which holds three lines in Claude Code's count.
+fn agents_whole(repo: &Path) -> Value {
+    read_result(&repo.join("AGENTS.md"), AGENTS_TEXT, (3, 1, 3))
+}
+
+fn foundations_whole(repo: &Path) -> Value {
+    read_result(
+        &repo.join("docs").join("foundations.md"),
+        FOUNDATIONS_TEXT,
+        (4, 1, 4),
+    )
+}
+
+fn edit_in(repo: &Path) -> Value {
+    edit_of(repo, path_text(&repo.join("src").join("lib.rs")))
+}
+
+#[test]
+fn reading_every_listed_file_opens_the_gate_and_reading_some_keeps_it_closed() {
+    let world = World::bare();
+    let repo = read_repo(&world);
+    let agents = repo.join("AGENTS.md");
+    let foundations = repo.join("docs").join("foundations.md");
+
+    assert_eq!(
+        reason_of(&world.run(&edit_in(&repo))),
+        Some(read_refusal("AGENTS.md, docs/foundations.md"))
+    );
+
+    world.after_with(&read_call_of(&repo, &agents, "s-1", None), &agents_whole(&repo));
+    assert_eq!(
+        reason_of(&world.run(&edit_in(&repo))),
+        Some(read_refusal("docs/foundations.md")),
+        "one of two files read: the refusal lists the other one only"
+    );
+
+    world.after_with(
+        &read_call_of(&repo, &foundations, "s-1", None),
+        &foundations_whole(&repo),
+    );
+    assert!(silent(&world.run(&edit_in(&repo))), "both files read");
+}
+
+#[test]
+fn the_files_can_be_read_in_any_order() {
+    let world = World::bare();
+    let repo = read_repo(&world);
+    let foundations = repo.join("docs").join("foundations.md");
+    let agents = repo.join("AGENTS.md");
+
+    world.after_with(
+        &read_call_of(&repo, &foundations, "s-1", None),
+        &foundations_whole(&repo),
+    );
+    assert_eq!(
+        reason_of(&world.run(&edit_in(&repo))),
+        Some(read_refusal("AGENTS.md"))
+    );
+    world.after_with(&read_call_of(&repo, &agents, "s-1", None), &agents_whole(&repo));
+    assert!(silent(&world.run(&edit_in(&repo))));
+}

@@ -70,7 +70,7 @@ fn record(stdin: &[u8], environment: &Environment) {
     let Some(finished) = FinishedCall::parse(stdin) else {
         return;
     };
-    let (gates, _) = load_gates(finished.call.cwd.as_deref(), environment);
+    let (gates, top_level) = load_gates(finished.call.cwd.as_deref(), environment);
     let mut markers = MarkerStore::new(environment.state_dir());
-    gate::record(&gates, &finished, &mut markers);
+    gate::record(&gates, &finished, top_level.as_deref(), &mut markers);
 }

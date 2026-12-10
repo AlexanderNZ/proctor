@@ -10,9 +10,10 @@ use std::path::{Component, Path, PathBuf};
 
 use serde::Deserialize;
 
-use crate::harness::{FinishedCall, Tool, ToolCall};
+use crate::harness::{FinishedCall, SessionKey, Tool, ToolCall};
 use crate::marker::MarkerStore;
-use crate::paths::PathSet;
+use crate::paths::{PathSet, RepoPath};
+use crate::reads;
 use crate::shell;
 
 /// The id of a gate. It names the gate's marker directory, so it holds only
@@ -131,7 +132,7 @@ impl ActionClass {
                     }
                     Err(shell::UnclosedQuote) => Fit::Unknown,
                 },
-                Tool::Edit { .. } | Tool::Other { .. } => Fit::No,
+                Tool::Edit { .. } | Tool::Read { .. } | Tool::Other { .. } => Fit::No,
             },
             Self::SourceEdit(paths) => match (&call.tool, &call.cwd, top_level) {
                 (Tool::Edit { path }, Some(cwd), Some(top_level))
@@ -168,20 +169,21 @@ pub enum Opener {
     /// A shell command with these words as the first words of a segment, after
     /// leading assignments, with the program as its base name.
     Command(Vec<String>),
+    /// A read, in full, of each of these files of the repository.
+    Read(Vec<RepoPath>),
 }
 
-impl Opener {
-    #[must_use]
-    pub fn matches(&self, call: &ToolCall) -> bool {
-        match self {
-            Self::Command(prefix) => match &call.tool {
-                Tool::Shell { command } => shell::segments(command).is_ok_and(|segments| {
-                    segments
-                        .iter()
-                        .any(|segment| shell::program_words(segment).starts_with(prefix))
-                }),
-                Tool::Grep | Tool::Glob | Tool::Edit { .. } | Tool::Other { .. } => false,
-            },
+/// True when `call` is a shell command with `prefix` as the first words of one
+/// of its segments.
+fn runs_command(prefix: &[String], call: &ToolCall) -> bool {
+    match &call.tool {
+        Tool::Shell { command } => shell::segments(command).is_ok_and(|segments| {
+            segments
+                .iter()
+                .any(|segment| shell::program_words(segment).starts_with(prefix))
+        }),
+        Tool::Grep | Tool::Glob | Tool::Edit { .. } | Tool::Read { .. } | Tool::Other { .. } => {
+            false
         }
     }
 }
@@ -280,6 +282,21 @@ const RETRY_NOTE: &str = "When you have done this, send the same tool call again
 /// with no after-hook, no gate can open.
 const NOT_INSTALLED_NOTE: &str = "proctor's post-tool hook has not run in this session. If it is not installed, proctor cannot see what you did, and this call stays refused. Ask a maintainer to add `proctor hook post-tool` to the harness hooks: see \"Harness setup\" in the proctor README.";
 
+/// The text a closed gate refuses with: its reason, and for a gate that opens
+/// on reads, the files that the session and agent did not read yet.
+fn refusal(gate: &Gate, session: &SessionKey, markers: &MarkerStore) -> String {
+    let unread = markers.unread(gate, session);
+    if unread.is_empty() {
+        return gate.reason.clone();
+    }
+    let names: Vec<String> = unread.iter().map(|file| file.as_text()).collect();
+    format!(
+        "{}\nNot read yet: {}\nRead each file in full with the Read tool (no offset or limit).",
+        gate.reason,
+        names.join(", ")
+    )
+}
+
 /// Decide one tool call: deny it when a closed gate guards it. This reads the
 /// markers and writes nothing.
 #[must_use]
@@ -302,7 +319,7 @@ pub fn decide(
             && !markers.is_open(gate, &call.session)
             && markers.can_record(gate)
         {
-            reasons.push(gate.reason.clone());
+            reasons.push(refusal(gate, &call.session, markers));
         }
     }
     let gate_denies = !reasons.is_empty();
@@ -325,8 +342,15 @@ pub fn decide(
 /// Record one tool call that finished: leave the note that the after-hook ran,
 /// then open each gate that the call opens, when the call succeeded. This
 /// happens whatever `when` says: an opener outside the guarded repository also
-/// opens the gate.
-pub fn record(gates: &Gates, finished: &FinishedCall, markers: &mut MarkerStore) {
+/// opens the gate. A full read of a file that a gate lists leaves a marker for
+/// that file, and the gate opens when its last listed file has one.
+/// `top_level` is the git top level of the working directory of the call.
+pub fn record(
+    gates: &Gates,
+    finished: &FinishedCall,
+    top_level: Option<&Path>,
+    markers: &mut MarkerStore,
+) {
     // With no gate, no refusal can say that the hook is missing.
     if gates.gates.is_empty() {
         return;
@@ -336,9 +360,29 @@ pub fn record(gates: &Gates, finished: &FinishedCall, markers: &mut MarkerStore)
     if !finished.succeeded() {
         return;
     }
+    let read = read_file(finished, top_level);
     for gate in &gates.gates {
-        if gate.opens_on.matches(&finished.call) {
-            markers.open(gate, session);
+        match &gate.opens_on {
+            Opener::Command(prefix) => {
+                if runs_command(prefix, &finished.call) {
+                    markers.open(gate, session);
+                }
+            }
+            Opener::Read(files) => {
+                if let Some(file) = read.as_ref().filter(|file| files.contains(file)) {
+                    markers.record_read(gate, session, file);
+                    if markers.unread(gate, session).is_empty() {
+                        markers.open(gate, session);
+                    }
+                }
+            }
         }
     }
+}
+
+/// The file of the repository that `finished` read in full.
+fn read_file(finished: &FinishedCall, top_level: Option<&Path>) -> Option<RepoPath> {
+    let cwd = finished.call.cwd.as_deref()?;
+    let file = reads::whole_file(finished)?;
+    RepoPath::within(&file, cwd, top_level?)
 }

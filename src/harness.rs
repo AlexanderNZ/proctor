@@ -54,7 +54,13 @@ pub enum Tool {
         /// The path the call gives: absolute, or relative to the working directory.
         path: PathBuf,
     },
-    /// Any other tool, such as Read or an MCP tool.
+    /// The Read tool, on one file. The request holds no more than the path: what
+    /// the read returned is in the result of the finished call.
+    Read {
+        /// The path the call gives: absolute, or relative to the working directory.
+        path: PathBuf,
+    },
+    /// Any other tool, such as an MCP tool.
     Other {
         name: String,
     },
@@ -115,6 +121,14 @@ impl ToolCall {
                 edit_or_other(tool_name, tool_input_text("file_path"))
             }
             ("NotebookEdit", _) => edit_or_other(tool_name, tool_input_text("notebook_path")),
+            ("Read", _) => match tool_input_text("file_path") {
+                Some(path) => Tool::Read {
+                    path: PathBuf::from(path),
+                },
+                None => Tool::Other {
+                    name: tool_name.to_owned(),
+                },
+            },
             _ => Tool::Other {
                 name: tool_name.to_owned(),
             },
@@ -149,6 +163,29 @@ pub struct FinishedCall {
     /// reports no status. Codex also runs it for a command that exited with a
     /// non-zero status.
     pub exit_code: Option<i64>,
+    /// What a Read returned, when the result holds it.
+    pub read: Option<ReadResult>,
+    /// The standard output of a shell command, when the result holds it.
+    pub stdout: Option<String>,
+}
+
+/// The line counts that Claude Code reports for a Read, in
+/// `tool_response.file`. `total_lines` is the number of lines of the file, and
+/// `num_lines` the number of lines the result holds, from `start_line`. The
+/// last newline of a file counts as the start of one more, empty line.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ReadResult {
+    pub start_line: u64,
+    pub num_lines: u64,
+    pub total_lines: u64,
+}
+
+impl ReadResult {
+    /// True when the result holds every line of the file, from the first one.
+    #[must_use]
+    pub fn is_whole(&self) -> bool {
+        self.start_line == 1 && self.num_lines == self.total_lines
+    }
 }
 
 impl FinishedCall {
@@ -159,8 +196,19 @@ impl FinishedCall {
             return None;
         };
         let call = ToolCall::from_object(&input)?;
-        let exit_code = input.get("tool_response").and_then(exit_code_of);
-        Some(Self { call, exit_code })
+        let response = input.get("tool_response");
+        let exit_code = response.and_then(exit_code_of);
+        let read = response.and_then(read_result_of);
+        let stdout = response
+            .and_then(|response| response.get("stdout"))
+            .and_then(Value::as_str)
+            .map(str::to_owned);
+        Some(Self {
+            call,
+            exit_code,
+            read,
+            stdout,
+        })
     }
 
     /// False when the harness reported a non-zero exit status.
@@ -168,6 +216,18 @@ impl FinishedCall {
     pub fn succeeded(&self) -> bool {
         self.exit_code.is_none_or(|code| code == 0)
     }
+}
+
+/// The line counts in the `file` of a Read result. A result with no such
+/// counts (an image, a PDF, a notebook) gives none.
+fn read_result_of(response: &Value) -> Option<ReadResult> {
+    let file = response.get("file")?;
+    let count = |field: &str| file.get(field)?.as_u64();
+    Some(ReadResult {
+        start_line: count("startLine")?,
+        num_lines: count("numLines")?,
+        total_lines: count("totalLines")?,
+    })
 }
 
 /// The exit status in a `tool_response`: the `exit_code` field of an object,
