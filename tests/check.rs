@@ -303,6 +303,31 @@ fn a_configuration_with_no_rules_checks_nothing_and_exits_0() {
 }
 
 #[test]
+fn a_proctor_folder_with_no_configuration_file_turns_no_rule_on() {
+    let repo = Repo::new();
+    repo.write(".proctor/notes.md", "no configuration yet\n");
+    repo.track("src/lib.rs", SWALLOWS);
+
+    let output = repo.check(&[]);
+
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(stdout(&output), "");
+    assert!(!stderr(&output).contains("not opted in"));
+}
+
+#[test]
+fn a_configuration_file_that_cannot_be_read_exits_2_and_names_the_file() {
+    let repo = Repo::new();
+    // A folder where the file belongs: reading it fails, and it is not "missing".
+    fs::create_dir_all(repo.path().join(".proctor/config.toml")).unwrap();
+
+    let output = repo.check(&[]);
+
+    assert_eq!(output.status.code(), Some(2));
+    assert!(stderr(&output).contains("config.toml"));
+}
+
+#[test]
 fn a_required_finding_exits_1_and_is_printed_on_stdout() {
     let repo = Repo::with_rules(R1_REQUIRED);
     repo.track("src/lib.rs", SWALLOWS);
