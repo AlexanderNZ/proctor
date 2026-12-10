@@ -128,4 +128,7 @@ proctor's own repository opts in with `.proctor/config.toml`, enabling each rule
 
 ## Dependencies
 
-None beyond those of `docs/design/pattern-rules.md`. Snapshot tests use plain expected-output files compared by the tests, not a new crate. A snapshot crate is a later decision if the files become hard to maintain.
+- **`annotate-snippets`** (pinned to its minor version, 0.12), for the rustc-style blocks of the `full` format. rustc and cargo use it; ruff vendors a fork because an upstream release changed its output, so the pin and the snapshot tests guard against that.
+- **`anstream` and `anstyle`**, for colour that honours `NO_COLOR`, `CLICOLOR` and non-terminal streams on every platform. clap already depends on `anstyle`.
+
+Both arrive with the ticket that adds the `full` format. The other formats need nothing new. Snapshot tests use plain expected-output files compared by the tests, not a new crate. Each dependency is a maintainer decision.
