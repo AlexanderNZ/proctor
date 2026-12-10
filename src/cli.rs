@@ -30,7 +30,7 @@ enum Command {
     },
     /// Check the files git would commit against the rules the repository turned on.
     ///
-    /// Reads `[rules]` in `.proctor/config.toml`. Prints each finding on stdout
+    /// Reads the `[rules]` and `[check]` tables of `.proctor/config.toml`. Prints each finding on stdout
     /// and everything else on stderr. Exits 0 when no required finding exists,
     /// 1 when at least one does, and 2 when proctor could not do its job.
     Check {

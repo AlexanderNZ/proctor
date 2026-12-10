@@ -110,25 +110,34 @@ The shape of the code. You can skip this section if you're not building it.
 
 ```diff
  src
- ├── cli.rs           # ~ the `check` and `explain` commands
-+├── check.rs         # find the files, work out their language, run the enabled rules, sort
-+├── finding.rs       # Finding, Location, Level, Fingerprint, RuleId
+ ├── cli.rs           # ~ the `check` command
++├── check.rs         # `run`; `sources` finds the files; `find` runs the enabled rules and sorts
++├── finding.rs       # Finding, Level
++├── output.rs        # `concise` and the summary line; one module per format when a second format arrives
 +├── rules/mod.rs     # REGISTRY: the one table of every rule
-+├── output/          # one module per format
- └── config.rs        # ~ the [rules] table
+ └── config.rs        # ~ the [rules] and [check] tables
 ```
 
 ```rust
-pub struct Finding { pub rule: RuleId, pub level: Level, pub location: Location, pub message: String, pub fix: String, pub fingerprint: Fingerprint }
-pub enum Level { Required, Flagged, ReportOnly }   // `off` rules never run
-pub struct RuleSpec { pub id: &'static str, pub code: &'static str, pub summary: &'static str, pub explain: &'static str, pub kind: RuleKind }
+pub struct Finding<'a> { pub rule: &'a RuleSpec, pub level: Level, pub path: &'a str, pub line: usize, pub column: usize }
+pub enum Level { Required, Flagged }   // `off` rules never run; `ReportOnly` comes with the log
+pub struct RuleSpec { pub id: &'static str, pub code: &'static str, pub summary: &'static str, pub message: &'static str, pub fix: &'static str, pub explain: &'static str, pub kind: RuleKind }
 pub enum RuleKind { Pattern(&'static [LanguagePattern]) }   // docs/design/pattern-rules.md; more kinds later
 ```
 
+The first slice differs from the first sketch of this design in these places:
+
+- **A `Finding` borrows its `RuleSpec`.** The rule's message and fix are in one place, and a finding holds only where it is. There is no `Location` type: the path, line and column are fields of the finding.
+- **No fingerprint and no `RuleId` yet.** The fingerprint comes with the ticket that remembers findings across commits (#14). The rule's slug is its `RuleSpec::id`.
+- **Only `--strict` exists.** `PATH`, `--format`, `--include-report-only` and `--no-color` come with the slices that need them, and so does the `Format` enum. The first slice prints the `concise` format only. The report-only level, its log and the fingerprint check (items 3, 4 and 7 of the list below) wait for those slices too.
+- **One output module, `output.rs`.** It holds `concise` and the summary line. It becomes a folder with one module per format when a second format arrives.
+- **The level words are spelled once,** in `Level::word`. The configuration, the error text and the summary line use it.
+- **The permitted top-level keys are one list** in `config.rs`, and the error for an unknown key is made from it.
+
 - **One table of rules.** Every rule has exactly one entry in `rules::REGISTRY`. A test checks that every rule folder has an entry and every entry has a folder, so the list and the files can't drift apart.
-- **The fingerprint.** Each finding gets an id that survives the code moving around: a hash of the rule, the file, the name of the enclosing function, and the offending code with its whitespace squashed. Insert ten lines above it and the fingerprint stays the same. Change the offending code and it changes. Later designs use this to remember findings across commits.
+- **The fingerprint** (not in the first slice: #14). Each finding gets an id that survives the code moving around: a hash of the rule, the file, the name of the enclosing function, and the offending code with its whitespace squashed. Insert ten lines above it and the fingerprint stays the same. Change the offending code and it changes. Later designs use this to remember findings across commits.
 - **The log.** Report-only findings are appended as `jsonl` to `<state>/proctor/findings/<repository hash>/<date>.jsonl`, using the same state folder as the gates.
-- **One place touches the outside world.** Only `check::files` runs a process (`git ls-files`) or walks the disk. Everything below it takes plain values, so it's easy to test.
+- **One place touches the outside world.** Only `check::sources` runs a process (`git ls-files`) or walks the disk. Everything below it takes plain values, so it's easy to test.
 - **Formats are a closed list.** `Format` is an enum matched in full, so adding a format is a compile error everywhere it needs handling.
 
 ## How we'll know it works (first slice)
