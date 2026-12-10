@@ -31,6 +31,17 @@ All four must pass. The specialist runs them before it reports. The coordinator 
 - **Mutation testing proves the tests can fail** (the gate above). No coverage percentage is used.
 - **Each output format has a snapshot test**, so a change to what a reader sees is a visible diff.
 
+## Review: design truth, not only behaviour
+
+A verifier checks the acceptance criteria and the gates, and also answers these questions for every diff. A finding against one of them is as valid as a failing test. The first review of the precondition gate found three such defects that every gate passed.
+
+1. **Names tell the truth.** Does each name, doc comment and help text promise only what the code enforces? A method named like a query must not write. A doc comment that states a guarantee must point to the type, check or test that enforces it.
+2. **One rule, one place.** Is each business rule or limit in exactly one place? A second copy of a rule (a hand-written list beside an enum, a check repeated in two layers) is a finding.
+3. **The design document and the code agree.** Where the diff departs from `docs/foundations.md` or a document in `docs/design/`, is the code or the document right? A departure that the document does not record is a finding, even when the code's choice is better.
+4. **Flows are modelled, not patched.** Is a state or a flow an explicit type, or a set of flags and special cases?
+5. **Errors are handled, never hidden.** No error is swallowed, and a fallback that hides a broken input is a finding.
+6. **Tests can fail.** For each behaviour the change claims, a test fails when the behaviour is removed. A red proof (break a copy, see the test fail) is the evidence.
+
 ## Output language
 
 All agent output follows ASD-STE100 Simplified Technical English, as the `agent-delegation` skill § Output language describes: reports, commit messages, code comments and doc updates. Text that people read in the product (help text, finding messages, docs pages) is written in plain English for its reader. `docs/foundations.md` § Interaction sets the rules for agent-facing finding messages.
