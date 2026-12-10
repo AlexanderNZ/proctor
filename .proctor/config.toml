@@ -1,0 +1,10 @@
+# proctor checks proctor (docs/design/check-engine.md, "Proctor checks proctor").
+# A rule is turned on here the moment it supports Rust.
+
+[rules]
+no-swallowed-error = "required"
+
+[check]
+# The example files of each rule are the rule's tests: `bad` files break the
+# rule on purpose (docs/design/pattern-rules.md).
+exclude = ["src/rules/*/examples/**"]

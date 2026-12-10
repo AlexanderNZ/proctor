@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 
 use crate::finding::Level;
 use crate::gate::{ActionClass, BrokenGate, Condition, Gate, GateId, Gates, Opener};
+use crate::paths::ExcludedPaths;
 use crate::rules::{REGISTRY, RuleSpec};
 
 /// The environment variables that name a directory. Each is `None` when it is
@@ -84,7 +85,7 @@ pub fn load(user_file: Option<&Path>, repository_file: Option<&Path>) -> Gates {
         .map(|file| load_file(file, &[]))
         .unwrap_or_default();
     let repository = repository_file
-        .map(|file| load_file(file, &[RULES_KEY]))
+        .map(|file| load_file(file, REPOSITORY_KEYS))
         .unwrap_or_default();
 
     let replaced = |id: &GateId| {
@@ -106,6 +107,13 @@ pub fn load(user_file: Option<&Path>, repository_file: Option<&Path>) -> Gates {
 /// The top-level key of the table that turns rules on.
 const RULES_KEY: &str = "rules";
 
+/// The top-level key of the table of `check` settings.
+const CHECK_KEY: &str = "check";
+
+/// The top-level keys of the repository file besides `gate`, which this reader
+/// does not own.
+const REPOSITORY_KEYS: &[&str] = &[RULES_KEY, CHECK_KEY];
+
 /// Read the gates of one file. `other_keys` are top-level keys, besides `gate`,
 /// that the file may hold: another reader owns them.
 fn load_file(file: &Path, other_keys: &[&str]) -> Gates {
@@ -122,7 +130,7 @@ fn load_file(file: &Path, other_keys: &[&str]) -> Gates {
         let holds = if other_keys.is_empty() {
             "`[[gate]]` tables only"
         } else {
-            "`[[gate]]` tables and the `[rules]` table"
+            "`[[gate]]` tables and the `[rules]` and `[check]` tables"
         };
         return broken_file(
             file,
@@ -223,64 +231,116 @@ pub struct EnabledRule {
     pub level: Level,
 }
 
-/// A repository file whose `[rules]` table proctor cannot use. The message
-/// names the file, and the key when one is at fault.
-#[derive(Debug, PartialEq, Eq)]
-pub struct RulesError(String);
+/// What the repository file says to `proctor check`.
+#[derive(Debug)]
+pub struct CheckConfig {
+    /// The rules that are on, in the order of the registry.
+    pub rules: Vec<EnabledRule>,
+    /// The files that `check` skips.
+    pub exclude: ExcludedPaths,
+}
 
-impl fmt::Display for RulesError {
+/// A repository file whose `[rules]` or `[check]` table proctor cannot use.
+/// The message names the file, and the key when one is at fault.
+#[derive(Debug, PartialEq, Eq)]
+pub struct CheckConfigError(String);
+
+impl fmt::Display for CheckConfigError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.0)
     }
 }
 
-impl std::error::Error for RulesError {}
+impl std::error::Error for CheckConfigError {}
 
-/// The rules that the repository file turns on, in the order of the registry.
-/// A rule that the file does not name, or names as `off`, is not in the result.
-/// A missing file turns nothing on. Every name and level is checked, so a typo
-/// never switches a rule off.
+/// Read the `[rules]` and `[check]` tables of the repository file. A rule that
+/// the file does not name, or names as `off`, is not in the result. A missing
+/// file turns nothing on. Every name and level is checked, so a typo never
+/// switches a rule off.
 ///
 /// # Errors
 ///
-/// A [`RulesError`] when the file cannot be read or is not TOML, when `rules`
-/// is not a table, when a key is not a rule, or when a level is not
-/// `required`, `flagged` or `off`.
-pub fn rules(repository_file: &Path) -> Result<Vec<EnabledRule>, RulesError> {
-    let error = |message: String| RulesError(format!("{}: {message}", repository_file.display()));
+/// A [`CheckConfigError`] when the file cannot be read or is not TOML, when it
+/// holds a top-level key besides `gate`, `rules` and `check`, when `rules` is
+/// not a table, when a key of `rules` is not a rule, when a level is not
+/// `required`, `flagged` or `off`, or when `check` holds a key or a value that
+/// proctor does not know.
+pub fn check_config(repository_file: &Path) -> Result<CheckConfig, CheckConfigError> {
+    let error =
+        |message: String| CheckConfigError(format!("{}: {message}", repository_file.display()));
     let text = match fs::read_to_string(repository_file) {
         Ok(text) => text,
-        Err(failure) if failure.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(failure) if failure.kind() == ErrorKind::NotFound => {
+            return Ok(CheckConfig {
+                rules: Vec::new(),
+                exclude: ExcludedPaths::none(),
+            });
+        }
         Err(failure) => return Err(error(format!("cannot read the file: {failure}"))),
     };
     let table: toml::Table = text
         .parse()
         .map_err(|failure: toml::de::Error| error(failure.to_string()))?;
-    if let Some(key) = unknown_top_level_key(&table, &[RULES_KEY]) {
+    if let Some(key) = unknown_top_level_key(&table, REPOSITORY_KEYS) {
         return Err(error(format!(
-            "unknown top-level key `{key}`; the file holds `[[gate]]` tables and the `[rules]` table"
+            "unknown top-level key `{key}`; the file holds `[[gate]]` tables and the `[rules]` and `[check]` tables"
         )));
     }
-    let Some(rules) = table.get(RULES_KEY) else {
+
+    let exclude = excluded_paths(table.get(CHECK_KEY)).map_err(error)?;
+    let rules = enabled_rules(table.get(RULES_KEY)).map_err(error)?;
+    Ok(CheckConfig { rules, exclude })
+}
+
+/// The files that the `[check]` table says to skip.
+fn excluded_paths(table: Option<&toml::Value>) -> Result<ExcludedPaths, String> {
+    let Some(table) = table else {
+        return Ok(ExcludedPaths::none());
+    };
+    let Some(table) = table.as_table() else {
+        return Err("`check` must be a table: write `[check]`".to_owned());
+    };
+    if let Some(key) = table.keys().find(|key| key.as_str() != "exclude") {
+        return Err(format!(
+            "check.{key}: unknown key; the table holds `exclude`"
+        ));
+    }
+    let Some(exclude) = table.get("exclude") else {
+        return Ok(ExcludedPaths::none());
+    };
+    let globs: Option<Vec<String>> = exclude.as_array().and_then(|globs| {
+        globs
+            .iter()
+            .map(|glob| glob.as_str().map(str::to_owned))
+            .collect()
+    });
+    let Some(globs) = globs else {
+        return Err("check.exclude: must be a list of globs, each one text".to_owned());
+    };
+    ExcludedPaths::try_from(globs)
+}
+
+/// The rules that the `[rules]` table turns on.
+fn enabled_rules(table: Option<&toml::Value>) -> Result<Vec<EnabledRule>, String> {
+    let Some(table) = table else {
         return Ok(Vec::new());
     };
-    let Some(rules) = rules.as_table() else {
-        return Err(error("`rules` must be a table: write `[rules]`".to_owned()));
+    let Some(table) = table.as_table() else {
+        return Err("`rules` must be a table: write `[rules]`".to_owned());
     };
-
-    if let Some(name) = rules
+    if let Some(name) = table
         .keys()
         .find(|name| !REGISTRY.iter().any(|rule| rule.id == name.as_str()))
     {
         let known: Vec<&str> = REGISTRY.iter().map(|rule| rule.id).collect();
-        return Err(error(format!(
+        return Err(format!(
             "rules.{name}: unknown rule; the rules are {}",
             known.join(", ")
-        )));
+        ));
     }
     let mut enabled = Vec::new();
     for rule in REGISTRY {
-        let Some(value) = rules.get(rule.id) else {
+        let Some(value) = table.get(rule.id) else {
             continue;
         };
         match value.as_str() {
@@ -294,10 +354,10 @@ pub fn rules(repository_file: &Path) -> Result<Vec<EnabledRule>, RulesError> {
             }),
             Some("off") => {}
             _ => {
-                return Err(error(format!(
+                return Err(format!(
                     "rules.{}: unknown level {value}; the levels are \"required\", \"flagged\" and \"off\"",
                     rule.id
-                )));
+                ));
             }
         }
     }

@@ -28,8 +28,6 @@ doc = false
 [dependencies]
 # Argument parsing, help and version output; default features off, as ruff uses it.
 clap = { version = "4", default-features = false, features = ["std", "derive", "help", "usage", "error-context"] }
-# Error context in the binary. Findings are data, never errors.
-anyhow = "1"
 # Hook input and output are JSON; std has no JSON parser.
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

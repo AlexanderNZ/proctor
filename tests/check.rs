@@ -16,15 +16,13 @@ use assert_fs::TempDir;
 use assert_fs::prelude::*;
 
 /// A source file that R1 flags once, on line 2.
-const SWALLOWS: &str =
-    "fn drop_it(r: Result<(), E>) {\n    if let Err(_) = r {}\n}\n";
+const SWALLOWS: &str = "fn drop_it(r: Result<(), E>) {\n    if let Err(_) = r {}\n}\n";
 
 const R1_BAD: &str = "src/rules/no_swallowed_error/examples/rust/bad.rs";
 const R1_GOOD: &str = "src/rules/no_swallowed_error/examples/rust/good.rs";
 
 const R1_MESSAGE: &str = "the error is matched and dropped";
-const R1_FIX: &str =
-    "handle the error, return it with `?`, or say in code why it's safe to ignore";
+const R1_FIX: &str = "handle the error, return it with `?`, or say in code why it's safe to ignore";
 
 /// The concise output for a copy of R1's `bad.rs` at `src/bad.rs`. Each line
 /// was worked out by hand from the marked lines of the example: the line of the
@@ -78,14 +76,13 @@ impl Repo {
         self.dir.path()
     }
 
-    fn git(&self, args: &[&str]) -> Output {
+    fn git(&self, args: &[&str]) {
         let output = Process::new("git")
             .args(args)
             .current_dir(self.path())
             .output()
             .unwrap();
         assert!(output.status.success(), "git {args:?} failed: {output:?}");
-        output
     }
 
     fn write(&self, file: &str, text: &str) {
@@ -225,6 +222,62 @@ fn a_configuration_with_a_gate_and_rules_is_valid() {
 }
 
 #[test]
+fn files_that_match_an_exclude_glob_are_not_checked() {
+    let repo = Repo::with_config(&format!(
+        "[rules]\n{R1_REQUIRED}\n\n[check]\nexclude = [\"fixtures/**\", \"*.generated.rs\"]\n"
+    ));
+    repo.track("fixtures/deep/bad.rs", SWALLOWS);
+    repo.track("api.generated.rs", SWALLOWS);
+    repo.track("src/kept.rs", SWALLOWS);
+
+    let output = repo.check(&[]);
+
+    assert_eq!(output.status.code(), Some(1));
+    let findings = stdout(&output);
+    assert!(findings.starts_with("src/kept.rs:2:5: "), "{findings}");
+    assert_eq!(findings.lines().count(), 1, "{findings}");
+    assert!(
+        stderr(&output).contains(" in 1 file, "),
+        "an excluded file is not counted: {}",
+        stderr(&output)
+    );
+}
+
+#[test]
+fn an_exclude_glob_that_does_not_parse_exits_2_and_names_the_key() {
+    let repo = Repo::with_config("[check]\nexclude = [\"src/[\"]\n");
+
+    let output = repo.check(&[]);
+
+    assert_eq!(output.status.code(), Some(2));
+    let message = stderr(&output);
+    assert!(
+        message.contains("config.toml") && message.contains("check.exclude"),
+        "{message}"
+    );
+}
+
+#[test]
+fn an_exclude_that_is_not_a_list_of_text_exits_2_and_names_the_key() {
+    let repo = Repo::with_config("[check]\nexclude = \"src/**\"\n");
+
+    let output = repo.check(&[]);
+
+    assert_eq!(output.status.code(), Some(2));
+    assert!(stderr(&output).contains("check.exclude"));
+}
+
+#[test]
+fn an_unknown_key_in_the_check_table_exits_2_and_names_it() {
+    let repo = Repo::with_config("[check]\nexlude = [\"src/**\"]\n");
+
+    let output = repo.check(&[]);
+
+    assert_eq!(output.status.code(), Some(2));
+    assert!(stderr(&output).contains("exlude"));
+}
+
+#[test]
 fn a_configuration_with_an_unknown_top_level_key_exits_2() {
     let repo = Repo::with_config("[surprise]\nkey = 1\n");
 
@@ -259,9 +312,7 @@ fn a_required_finding_exits_1_and_is_printed_on_stdout() {
     assert_eq!(output.status.code(), Some(1));
     assert_eq!(
         stdout(&output),
-        format!(
-            "src/lib.rs:2:5: required R1[no-swallowed-error] {R1_MESSAGE}; fix: {R1_FIX}\n"
-        )
+        format!("src/lib.rs:2:5: required R1[no-swallowed-error] {R1_MESSAGE}; fix: {R1_FIX}\n")
     );
 }
 
@@ -363,7 +414,12 @@ fn findings_are_sorted_by_file_then_line_and_the_same_on_every_run() {
         .collect();
     assert_eq!(
         locations,
-        ["lib/m.rs:2:5:", "src/a.rs:2:5:", "src/a.rs:5:5:", "src/z.rs:2:5:"]
+        [
+            "lib/m.rs:2:5:",
+            "src/a.rs:2:5:",
+            "src/a.rs:5:5:",
+            "src/z.rs:2:5:"
+        ]
     );
     assert_eq!(stdout(&first), stdout(&second));
 }

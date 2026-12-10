@@ -85,6 +85,35 @@ impl PathSet {
     }
 }
 
+/// The `check.exclude` globs: files of a repository that `check` skips, each relative to the top level,
+/// with `/` between folder names. A `*` matches within one folder name, and
+/// `**` matches across folders. A value of this type holds valid globs only:
+/// [`TryFrom`] checks them.
+#[derive(Debug, Clone)]
+pub struct ExcludedPaths(GlobSet);
+
+impl TryFrom<Vec<String>> for ExcludedPaths {
+    type Error = String;
+
+    fn try_from(patterns: Vec<String>) -> Result<Self, Self::Error> {
+        compile("check.exclude", &patterns).map(Self)
+    }
+}
+
+impl ExcludedPaths {
+    /// No glob: nothing matches.
+    #[must_use]
+    pub fn none() -> Self {
+        Self(GlobSet::empty())
+    }
+
+    /// True when `path`, from the top of the repository, matches a glob.
+    #[must_use]
+    pub fn matches(&self, path: &str) -> bool {
+        self.0.is_match(path)
+    }
+}
+
 /// A file of a repository, named by a path relative to the git top level. A
 /// value of this type has no leading `/`, no drive prefix, no `..` and no `.`
 /// folder name, and is not empty: deserializing one checks this.

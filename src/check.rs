@@ -15,6 +15,7 @@ use crate::config::{self, EnabledRule};
 use crate::finding::{Finding, Level};
 use crate::language::Language;
 use crate::output;
+use crate::paths::ExcludedPaths;
 use crate::pattern::{LanguagePattern, Pattern, PatternError};
 use crate::rules::RuleKind;
 
@@ -83,15 +84,15 @@ pub fn run(cwd: &Path, strict: bool) -> Report {
             exit_code: 0,
         };
     }
-    let enabled = match config::rules(&config::repository_file(&top_level)) {
-        Ok(enabled) => enabled,
+    let settings = match config::check_config(&config::repository_file(&top_level)) {
+        Ok(settings) => settings,
         Err(error) => return Report::failed(&error),
     };
-    let sources = match sources(&top_level) {
+    let sources = match sources(&top_level, &settings.exclude) {
         Ok(sources) => sources,
         Err(error) => return Report::failed(&error),
     };
-    let findings = match find(&enabled, &sources) {
+    let findings = match find(&settings.rules, &sources) {
         Ok(findings) => findings,
         Err(error) => return Report::failed(&error),
     };
@@ -106,14 +107,15 @@ pub fn run(cwd: &Path, strict: bool) -> Report {
 }
 
 /// Every file that git would commit and that a rule can check: tracked files,
-/// and new files that `.gitignore` does not exclude. A tracked file that is
-/// gone from the working tree is skipped. The result is sorted by path.
+/// and new files that `.gitignore` does not exclude, less the files that match
+/// `exclude`. A tracked file that is gone from the working tree is skipped. The
+/// result is sorted by path.
 ///
 /// # Errors
 ///
 /// A [`CheckError`] when git cannot list the files, or when a source file
 /// cannot be read as UTF-8 text.
-pub fn sources(top_level: &Path) -> Result<Vec<Source>, CheckError> {
+pub fn sources(top_level: &Path, exclude: &ExcludedPaths) -> Result<Vec<Source>, CheckError> {
     let listing = Command::new("git")
         .args([
             "ls-files",
@@ -148,6 +150,9 @@ pub fn sources(top_level: &Path) -> Result<Vec<Source>, CheckError> {
         let Some(language) = Language::of_path(path) else {
             continue;
         };
+        if exclude.matches(path) {
+            continue;
+        }
         let file = top_level.join(path);
         // A deleted file, a submodule folder and a broken link are not sources.
         if !file.is_file() {

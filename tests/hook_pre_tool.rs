@@ -3818,11 +3818,13 @@ fn a_codex_cat_that_printed_an_error_or_less_than_the_file_does_not_count() {
 }
 
 #[test]
-fn a_rules_table_in_the_repository_file_does_not_break_its_gates() {
+fn the_rules_and_check_tables_in_the_repository_file_do_not_break_its_gates() {
     let world = World::bare();
     let repo = world.repo("gated-repo");
     fs::create_dir_all(repo.join("src")).unwrap();
-    let mut config = String::from("[rules]\nno-swallowed-error = \"required\"\n\n");
+    let mut config = String::from(
+        "[rules]\nno-swallowed-error = \"required\"\n\n[check]\nexclude = [\"fixtures/**\"]\n\n",
+    );
     config.push_str(&gate_toml(
         "read-glossary-first",
         "src",
@@ -3832,7 +3834,7 @@ fn a_rules_table_in_the_repository_file_does_not_break_its_gates() {
     ));
     write(&repo.join(".proctor").join("config.toml"), &config);
 
-    // The gate holds, and no deny names the `rules` key.
+    // The gate holds, and no deny names the `rules` or `check` key.
     assert_eq!(
         reason_of(&world.run(&grep_call(&repo))).as_deref(),
         Some("Run prepare session first.")

@@ -136,6 +136,12 @@ So the first slice, with Rust alone, measures three things on the release build,
 
 The results go in this document, one row per ticket, so a jump shows which language caused it. The budget for a hook call is 50 milliseconds. If we blow it, the hook gets split from the parsers in a later design.
 
+| Ticket | Languages | Release binary | `proctor --version` | One hook call |
+|---|---|---|---|---|
+| #13 `proctor check` reports R1 | Rust | 6.5 MiB (6,783,168 bytes) | 29.8 ms ± 4.3 ms | 27.2 ms ± 18.3 ms |
+
+How the row was measured: `cargo build --release` on macOS (arm64) with the default release profile, then `hyperfine -N --warmup 10 --runs 200` (mean ± standard deviation). The hook call is `proctor hook pre-tool` with a code-search call on stdin, in a repository whose `.proctor/config.toml` holds one gate that denies the call, so the call reads the configuration and prints a refusal. Both times are inside the 50 millisecond budget. A start-up time on macOS includes the system's check of a new binary, so a Linux time can be lower.
+
 ## For the implementer
 
 ```diff

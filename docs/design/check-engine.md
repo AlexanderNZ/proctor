@@ -53,7 +53,20 @@ complexity-ratchet = "report-only"
 
 Every rule is `off` until a repository names it. Adopting proctor should never turn your build red on day one with rules you didn't choose.
 
-A rule name or level that proctor doesn't recognise is an error, and the command stops and says which line is wrong. A typo must never quietly switch a rule off. A repository with no `.proctor/` folder at all gets one line saying it hasn't opted in, and a pass.
+A rule name or level that proctor doesn't recognise is an error, and the command stops and says which file and key are wrong. A typo must never quietly switch a rule off. For the same reason, any other top-level key in the file, besides `[[gate]]`, `[rules]` and `[check]`, is an error. A repository with no `.proctor/` folder at all gets one line saying it hasn't opted in, and a pass.
+
+The first slice knows the levels `required`, `flagged` and `off`. `report-only` is an unknown level until the slice that writes the log arrives.
+
+### Files that break a rule on purpose
+
+Some files break a rule on purpose: the `bad` example of each rule is the rule's own test. A repository lists such files in the `[check]` table:
+
+```toml
+[check]
+exclude = ["src/rules/*/examples/**"]
+```
+
+Each entry is a glob, relative to the top of the repository, with `/` between folder names. A `*` matches within one folder name and `**` across folders. `check` skips a file that matches, and doesn't count it. An entry that isn't a valid glob is an error. proctor's own repository uses this for its rule examples, so it can pass its own rules.
 
 ## The command
 
@@ -63,7 +76,7 @@ proctor check [PATH ...] [--format concise|full|jsonl|agent|sarif] [--strict] [-
 
 - **Which files.** With no paths, every file git would commit: tracked files, plus new files that `.gitignore` doesn't exclude. A file in a language proctor doesn't support is skipped.
 - **Exit codes.** 0 means no required finding. 1 means at least one. 2 means proctor itself couldn't do its job: a bad argument, a bad configuration, or a bug.
-- **Where output goes.** Findings go to stdout and nothing else does, so a tool can pipe them. Everything else (the opt-in notice, errors) goes to stderr.
+- **Where output goes.** Findings go to stdout and nothing else does, so a tool can pipe them. Everything else (the summary line, the opt-in notice, errors) goes to stderr, so stdout is the same, byte for byte, on every run, and only the timing in the summary changes.
 - **Seeing report-only findings.** `--include-report-only` prints the report-only findings as well, each marked `report-only`, and still writes them to the log. It never changes the exit code: a report-only finding can't fail a build, whatever the flags.
 - **It never changes your files.** `proctor check` reads. That's all it does.
 - **The same answer every time.** Findings are sorted by file, line and rule, so two runs on the same code give the same output, byte for byte, apart from the timing.
@@ -73,7 +86,7 @@ proctor check [PATH ...] [--format concise|full|jsonl|agent|sarif] [--strict] [-
 | Reader | Format | What it looks like |
 |---|---|---|
 | A person at a terminal | `full` (the default at a terminal) | Like a Rust compiler error: the file and line, the code with the problem underlined, the reason, a `help:` line with the fix, and `see: proctor explain no-swallowed-error` |
-| CI logs, scripts | `concise` (the default when piped) | One line per finding, then a one-line summary |
+| CI logs, scripts | `concise` (the default when piped) | One line per finding: `path:line:column: level code[rule] message; fix: fix`. The one-line summary goes to stderr. |
 | A coding agent, inside a hook | `agent` | Short and direct: rule, place, fact, fix, with the offending line quoted. At most 700 characters per finding and 4,000 per message, because every word lands in the agent's limited context. It never tells the agent how to switch a rule off. |
 | Other tools, and the review log | `jsonl` and `sarif` | `jsonl` is one JSON object per finding, with a versioned schema that only ever grows. `sarif` is the standard that GitHub code scanning reads. |
 
