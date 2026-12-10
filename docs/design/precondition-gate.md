@@ -1,6 +1,6 @@
 # Design: the precondition gate
 
-Status: **accepted** 2026-12-10, with the `toml` dependency. The first implementation ticket builds exactly this; a change to the design is a change to this document first.
+Status: **accepted** 2026-12-10, with the `toml` dependency. Revised 2026-12-10 after the first blind review: the maintainer ruled how a broken configuration behaves (rule 2), and `on-error` became `unparsable-command`. The first implementation ticket builds exactly this; a change to the design is a change to this document first.
 
 ## The problem
 
@@ -50,21 +50,26 @@ A gate has four parts:
 | `opens-on` | the action that opens the gate for this session and agent | `command = ["codegraph", "explore"]` |
 | `reason` | the text the agent reads in the deny | free text, written for an agent |
 
-Two more fields: `id` (unique; it names the gate's marker directory and appears in logs) and `on-error` (`deny` or `allow`, default `deny`: what the hook does when the gate's configuration cannot be read or a shell command cannot be classified).
+Two more fields: `id` (unique; it names the gate's marker directory and appears in logs; ASCII letters, digits, `-`, `_` and `.`, not starting with `.`) and `unparsable-command` (`deny` or `allow`, default `deny`: what the gate does with a shell command that cannot be classified). `unparsable-command` does not govern configuration errors; rule 2 does.
 
 **Action classes** are built in and harness-neutral. Each is a fixed rule, so its tests define it:
 
 - `code-search`: the Grep or Glob tool; or a shell command with a segment whose program is `grep`, `rg`, `ag`, `ack` or `find`, or whose first two words are `git grep`.
 - Later: `source-edit` (Edit, Write, MultiEdit or a patch on a path that matches globs) and the opener `read` (a Read of each listed file, in full).
 
-**Shell segments.** A shell command is divided into simple commands at `;`, `&`, `|`, `(`, `)`, a backtick and a newline, outside quotes. Single quotes, double quotes and backslash escapes follow POSIX. Leading `NAME=value` assignments are skipped, and the program is the base name of the first word (`/usr/bin/grep` is `grep`). A command with an unclosed quote cannot be classified; the gate's `on-error` decides.
+**Shell segments.** A shell command is divided into simple commands at `;`, `&`, `|`, `(`, `)`, a backtick and a newline, outside quotes. Single quotes, double quotes and backslash escapes follow POSIX. Leading `NAME=value` assignments are skipped, and the program is the base name of the first word (`/usr/bin/grep` is `grep`). A command with an unclosed quote cannot be classified; the gate's `unparsable-command` decides.
 
 **State.** A marker file means "this gate is open for this session and agent". The path is `<state>/proctor/gates/<gate id>/<sha256 of session_id, a zero byte, agent_id>`, where `<state>` is `$XDG_STATE_HOME`, else `$HOME/.local/state`, else (Windows) `%LOCALAPPDATA%`. A marker older than 7 days is removed when a new marker of the same gate is written. Each subagent has its own `agent_id`, so each subagent must open the gate itself.
 
 **Rules of the decision**, in order:
 
 1. Input that is not a JSON object, or has no `session_id` or no `tool_name`: print nothing.
-2. Load the gates (§ Configuration). A configuration error: every gate that the error concerns is treated by its `on-error`; a file that cannot be parsed at all gives a deny that names the file and the error when its gates would apply, because a broken configuration must be visible at once.
+2. Load the gates (§ Configuration). A configuration error never disables a gate silently, and never reaches beyond where the gate could apply. A file that cannot be parsed, or a gate entry that cannot be read, becomes a **broken gate**. A broken gate denies a call, with a reason that names the file and the error, only when all of these hold:
+   - the call matches the gate's `guards`, if that part was read, or else any built-in action class;
+   - the call has a git top level (so a call outside any repository, or with no `cwd`, gets nothing);
+   - the gate's `when` holds at that top level, if that part was read.
+
+   Otherwise a broken gate prints nothing. `unparsable-command` does not apply to configuration errors. A broken gate never blocks a Read or an Edit, so the agent can read and fix the file.
 3. For each gate whose opener matches the call, write its marker and print nothing. This happens before the command runs, so a refused or failed opener also opens the gate, and it happens whatever `when` says (an opener outside the guarded repository also opens the gate). A call that opens a gate is never denied by that gate.
 4. For each gate whose `when` holds and whose `guards` match the call: if its marker is missing, deny with its `reason`. When two gates deny, the reasons are joined.
 5. If the marker directory cannot be created or written, the gate does not deny: with nowhere to write the marker, a deny would refuse every search of the session for ever.
@@ -76,7 +81,7 @@ Two optional TOML files, both read on each call:
 - **User:** `$XDG_CONFIG_HOME/proctor/config.toml`, else `$HOME/.config/proctor/config.toml`, else (Windows) `%APPDATA%\proctor\config.toml`. For gates a person wants in every repository, such as the code-index gate.
 - **Repository:** `<git top level>/.proctor/config.toml`. For gates of one repository, such as the read-first gate.
 
-Gates from both files apply. A repository gate with the same `id` as a user gate replaces it. The git top level is the nearest directory at or above `cwd` that holds a `.git` entry (a directory or a worktree's `.git` file); no git process runs.
+Gates from both files apply. A repository gate with the same `id` as a user gate replaces it, also when the repository gate is broken. A `path-exists` value must be a relative path with no `..` component; an absolute path or a `..` component is a configuration error, because the condition is about the repository. The git top level is the nearest directory at or above `cwd` that holds a `.git` entry (a directory or a worktree's `.git` file); no git process runs.
 
 The code-index gate, as a user would write it:
 
@@ -86,7 +91,7 @@ id = "code-index-first"
 when = { path-exists = ".codegraph" }
 guards = "code-search"
 opens-on = { command = ["codegraph", "explore"] }
-on-error = "allow"
+unparsable-command = "allow"
 reason = """
 This repository is indexed by CodeGraph. Run `codegraph explore "<symbols or question>"` first \
 to find code and follow call paths. After one codegraph explore in this session or agent, \
@@ -94,7 +99,7 @@ Grep, Glob, grep, rg and find run as usual. Use them for literal strings, for ex
 config key or a policy name."""
 ```
 
-`on-error = "allow"` keeps the reference behaviour: this gate guards a convenience, so an unparseable shell command must not block the agent. A gate that guards a rule people rely on keeps the default, `deny`.
+`unparsable-command = "allow"` keeps the reference behaviour: this gate guards a convenience, so an unparseable shell command must not block the agent. A gate that guards a rule people rely on keeps the default, `deny`.
 
 ## Program design
 
@@ -137,19 +142,21 @@ pub struct SessionKey { session_id: String, agent_id: String }   // agent_id "" 
 pub enum Tool { Grep, Glob, Shell { command: String }, Other { name: String } }
 
 pub struct Gate { pub id: GateId, pub when: Condition, pub guards: ActionClass,
-                  pub opens_on: Opener, pub reason: String, pub on_error: OnError }
+                  pub opens_on: Opener, pub reason: String, pub unparsable_command: UnparsableCommand }
 pub enum Condition { PathExists(PathBuf) }
 pub enum ActionClass { CodeSearch }
 pub enum Opener { Command(Vec<String>) }
-pub enum OnError { Deny, Allow }
+pub enum UnparsableCommand { Deny, Allow }
 pub enum Decision { Allow, Deny { reasons: Vec<String> } }
+pub struct Gates { /* the gates that loaded, and the broken gates (rule 2) */ }
 
-pub fn decide(gates: &[Gate], call: &ToolCall, top_level: Option<&Path>, markers: &mut MarkerStore) -> Decision;
+pub fn decide(gates: &Gates, call: &ToolCall, top_level: Option<&Path>, markers: &mut MarkerStore) -> Decision;
 pub fn segments(command: &str) -> Result<Vec<Vec<String>>, UnclosedQuote>;
 ```
 
 - No trait for the marker store: there is one implementation, and the tests drive the real binary with a temporary state directory.
-- `Tool`, `ActionClass` and `Opener` are closed enums matched exhaustively, so a new action class is a compile error at every place that must handle it.
+- `Tool`, `ActionClass` and `Opener` are closed enums matched exhaustively, so a new action class is a compile error at every place that must handle it. A list of all action classes, if one is needed, is derived from an exhaustive match, not written by hand.
+- A method's name tells what it does: a query does not write. The marker store's check for "can a marker be written here" is a separate, explicitly named step, not part of a method named like a read.
 - `hook::pre_tool` is the only function that reads stdin or the environment. Every function below it takes values, so each can be tested on its own if a black-box test cannot reach a case.
 
 ## Acceptance tests
@@ -174,7 +181,7 @@ Black-box tests in `tests/hook_pre_tool.rs` run the built binary with `XDG_CONFI
 | the deny's exact JSON shape and reason text | the shape is unchanged; the reason is the gate's configured `reason` |
 | the marker is under `codegraph-explored` in the XDG state directory | the marker is under `proctor/gates/<gate id>/` |
 | with no `XDG_STATE_HOME`, the marker is under `~/.local/state` | unchanged, with the new subdirectory |
-| a shell command that does not parse prints nothing | now decided by `on-error`: nothing with `allow` (the code-index gate), a deny with `deny` |
+| a shell command that does not parse prints nothing | now decided by `unparsable-command`: nothing with `allow` (the code-index gate), a deny with `deny` |
 
 **New cases:**
 
@@ -183,10 +190,13 @@ Black-box tests in `tests/hook_pre_tool.rs` run the built binary with `XDG_CONFI
 3. A repository gate with the same `id` as a user gate replaces it.
 4. Two gates that both deny: one JSON object whose reason holds both reasons.
 5. Opening one gate does not open another gate of the same session.
-6. A configuration file that is not valid TOML: a deny that names the file and the parse error, for a call the gate would guard.
-7. A gate with an unknown action class or an unknown field: the same visible deny (unknown fields are errors, so a typo cannot silently disable a gate).
-8. `on-error = "allow"` with an unclosed quote: nothing; `on-error = "deny"` with the same command: a deny.
+6. A configuration file that is not valid TOML: in a git repository, a code search gets a deny that names the file and the parse error; a Read or an Edit gets nothing; outside any git repository, or with no `cwd`, a code search gets nothing.
+7. A gate with an unknown action class or an unknown field (for example `reasn`), also with `unparsable-command = "allow"`: the same visible deny under the same limits as case 6. When the broken gate's `when` was read and does not hold (a repository without `.codegraph/`), nothing.
+8. `unparsable-command = "allow"` with an unclosed quote: nothing; `unparsable-command = "deny"` with the same command: a deny.
 9. Windows: the suite passes on the Windows CI runner, with paths built by `std::path`.
+10. A broken repository gate with the same `id` as a user gate replaces it: the user gate's reason does not appear.
+11. A `path-exists` value that is absolute, or holds a `..` component, makes the gate broken (rule 2).
+
 
 ## Dependencies
 

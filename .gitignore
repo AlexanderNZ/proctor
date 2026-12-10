@@ -4,3 +4,4 @@
 /mutants.out*
 /.direnv/
 /.envrc.local
+/.claude/worktrees/
