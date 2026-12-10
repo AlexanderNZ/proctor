@@ -37,6 +37,8 @@ serde_json = "1"
 sha2 = "0.10"
 # The user and repository configuration files are TOML (docs/design/precondition-gate.md).
 toml = "0.9"
+# Match the path globs of a source-edit gate; std has no glob matcher (docs/design/read-first-gate.md).
+globset = { version = "0.4", default-features = false }
 
 [dev-dependencies]
 # Black-box tests: run the built binary, feed stdin, read stdout, stderr and the exit code.

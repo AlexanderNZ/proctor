@@ -127,7 +127,7 @@ fn load_file(file: &Path) -> Gates {
                     message: format!("the gate id `{}` is used twice", gate.id),
                     id: Some(gate.id),
                     guards: Some(gate.guards),
-                    when: Some(gate.when),
+                    when: gate.when,
                 });
             }
             Ok(gate) => loaded.gates.push(gate),
@@ -175,9 +175,10 @@ fn gate_from(entry: &toml::Value) -> Result<Gate, String> {
         .clone()
         .try_into()
         .map_err(|error: toml::de::Error| format!("{name}: {}", error.message()))?;
-    gate.when
-        .validate()
-        .map_err(|message| format!("{name}: {message}"))?;
+    if let Some(when) = &gate.when {
+        when.validate()
+            .map_err(|message| format!("{name}: {message}"))?;
+    }
     match &gate.opens_on {
         Opener::Command(words) if words.is_empty() => Err(format!(
             "{name}: `opens-on.command` must hold at least one word"

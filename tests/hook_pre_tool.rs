@@ -2185,3 +2185,395 @@ fn a_path_exists_value_that_is_absolute_or_has_a_parent_component_makes_the_gate
         );
     }
 }
+
+// --- the source-edit action class ---------------------------------------------
+//
+// docs/design/read-first-gate.md: a gate can guard edits. These tests use the
+// `command` opener, so they need no `read` opener.
+
+/// A repository gate that guards edits of `src/**`, except `tests/**` and
+/// Markdown, and opens when the agent runs `prepare session`.
+const EDIT_GATE: &str = r#"[[gate]]
+id = "edit-first"
+guards = { source-edit = { paths = ["src/**"], except = ["src/generated/**", "**/*.md"] } }
+opens-on = { command = ["prepare", "session"] }
+reason = "Prepare the session before you change the source."
+"#;
+
+const EDIT_REASON: &str = "Prepare the session before you change the source.";
+
+/// The edit tools of Claude Code, with the field that holds the path.
+const EDIT_TOOLS: [(&str, &str); 4] = [
+    ("Edit", "file_path"),
+    ("MultiEdit", "file_path"),
+    ("Write", "file_path"),
+    ("NotebookEdit", "notebook_path"),
+];
+
+fn edit_call(cwd: &Path, tool: &str, field: &str, path: &str) -> Value {
+    call(cwd, tool, &json!({ field: path }), "s-1", None)
+}
+
+fn edit_of(cwd: &Path, path: &str) -> Value {
+    edit_call(cwd, "Edit", "file_path", path)
+}
+
+fn prepare_call(cwd: &Path) -> Value {
+    bash_call(cwd, "prepare session")
+}
+
+/// A repository whose own file holds the given gate text.
+fn repo_with_gate(world: &World, name: &str, gate: &str) -> PathBuf {
+    let repo = world.repo(name);
+    write(&repo.join(".proctor").join("config.toml"), gate);
+    repo
+}
+
+fn edit_gate_denies(world: &World, call: &Value) -> bool {
+    match reason_of(&world.run(call)) {
+        Some(reason) => {
+            assert_eq!(reason, EDIT_REASON);
+            true
+        }
+        None => false,
+    }
+}
+
+#[test]
+fn each_claude_code_edit_tool_on_a_guarded_path_is_refused_until_the_gate_opens() {
+    let world = World::bare();
+    let repo = repo_with_gate(&world, "example-repo", EDIT_GATE);
+    let guarded = path_text(&repo.join("src").join("lib.rs")).to_owned();
+
+    for (tool, field) in EDIT_TOOLS {
+        assert!(
+            edit_gate_denies(&world, &edit_call(&repo, tool, field, &guarded)),
+            "{tool} is refused while the gate is closed"
+        );
+    }
+
+    world.after(&prepare_call(&repo));
+
+    for (tool, field) in EDIT_TOOLS {
+        assert!(
+            !edit_gate_denies(&world, &edit_call(&repo, tool, field, &guarded)),
+            "{tool} is allowed once the gate is open"
+        );
+    }
+}
+
+#[test]
+fn a_relative_edit_path_is_resolved_against_the_working_directory() {
+    let world = World::bare();
+    let repo = repo_with_gate(&world, "example-repo", EDIT_GATE);
+    fs::create_dir_all(repo.join("src")).unwrap();
+    fs::create_dir_all(repo.join("docs")).unwrap();
+
+    assert!(edit_gate_denies(&world, &edit_of(&repo, "src/lib.rs")));
+    assert!(edit_gate_denies(
+        &world,
+        &edit_of(&repo.join("src"), "lib.rs")
+    ));
+    assert!(edit_gate_denies(
+        &world,
+        &edit_of(&repo.join("docs"), "../src/lib.rs")
+    ));
+    assert!(!edit_gate_denies(
+        &world,
+        &edit_of(&repo.join("docs"), "lib.rs")
+    ));
+}
+
+#[test]
+fn an_edit_that_matches_except_matches_no_paths_glob_or_is_outside_the_repository_goes_through() {
+    let world = World::bare();
+    let repo = repo_with_gate(&world, "example-repo", EDIT_GATE);
+    let other = world.repo("other-repo");
+
+    let on = |relative: &str| edit_of(&repo, path_text(&repo.join(relative)));
+    assert!(edit_gate_denies(&world, &on("src/deep/mod.rs")), "control");
+    assert!(
+        !edit_gate_denies(&world, &on("src/generated/api.rs")),
+        "except"
+    );
+    assert!(
+        !edit_gate_denies(&world, &on("src/NOTES.md")),
+        "except `**/*.md`"
+    );
+    assert!(
+        !edit_gate_denies(&world, &on("docs/guide.rs")),
+        "no paths glob"
+    );
+    assert!(!edit_gate_denies(&world, &on("README.md")), "no paths glob");
+    assert!(
+        !edit_gate_denies(
+            &world,
+            &edit_of(&repo, path_text(&other.join("src").join("lib.rs")))
+        ),
+        "a file of another repository"
+    );
+    assert!(
+        !edit_gate_denies(&world, &edit_of(&repo, "/etc/hosts")),
+        "a file outside any repository"
+    );
+    assert!(
+        !edit_gate_denies(&world, &edit_of(&repo, "../other-repo/src/lib.rs")),
+        "a relative path that leaves the repository"
+    );
+}
+
+#[test]
+fn a_star_does_not_cross_a_folder_name_and_a_double_star_does() {
+    let world = World::bare();
+    let repo = repo_with_gate(
+        &world,
+        "example-repo",
+        &EDIT_GATE.replace(
+            r#"paths = ["src/**"], except = ["src/generated/**", "**/*.md"]"#,
+            r#"paths = ["src/*.rs", "lib/**/*.py"], except = []"#,
+        ),
+    );
+    let on = |relative: &str| edit_of(&repo, path_text(&repo.join(relative)));
+
+    assert!(edit_gate_denies(&world, &on("src/main.rs")));
+    assert!(!edit_gate_denies(&world, &on("src/deep/main.rs")));
+    assert!(edit_gate_denies(&world, &on("lib/a/b/tool.py")));
+    assert!(!edit_gate_denies(&world, &on("lib/a/b/tool.rs")));
+}
+
+#[test]
+fn a_gate_that_guards_edits_leaves_a_search_a_read_and_a_shell_command_alone() {
+    let world = World::bare();
+    let repo = repo_with_gate(&world, "example-repo", EDIT_GATE);
+    let target = path_text(&repo.join("src").join("lib.rs")).to_owned();
+
+    for (name, call) in [
+        ("Grep", grep_call(&repo)),
+        ("Bash grep", bash_call(&repo, "grep main src")),
+        (
+            "Read",
+            call(&repo, "Read", &json!({"file_path": target}), "s-1", None),
+        ),
+    ] {
+        assert!(silent(&world.run(&call)), "{name}");
+    }
+}
+
+#[test]
+fn an_edit_tool_with_no_path_is_not_an_edit_of_a_guarded_path() {
+    let world = World::bare();
+    let repo = repo_with_gate(&world, "example-repo", EDIT_GATE);
+
+    assert!(silent(&world.run(&call(
+        &repo,
+        "Edit",
+        &json!({}),
+        "s-1",
+        None
+    ))));
+    assert!(silent(&world.run(&call(
+        &repo,
+        "Edit",
+        &json!({"file_path": 7}),
+        "s-1",
+        None
+    ))));
+}
+
+#[test]
+fn a_gate_that_guards_edits_opens_per_session_and_agent() {
+    let world = World::bare();
+    let repo = repo_with_gate(&world, "example-repo", EDIT_GATE);
+    let target = path_text(&repo.join("src").join("lib.rs")).to_owned();
+    let edit_of_agent = |session: &str, agent: Option<&str>| {
+        call(&repo, "Edit", &json!({"file_path": target}), session, agent)
+    };
+
+    world.after(&prepare_call(&repo));
+
+    assert!(!edit_gate_denies(&world, &edit_of_agent("s-1", None)));
+    assert!(edit_gate_denies(&world, &edit_of_agent("s-2", None)));
+    assert!(edit_gate_denies(
+        &world,
+        &edit_of_agent("s-1", Some("agent-a"))
+    ));
+}
+
+#[test]
+fn a_repository_gate_with_no_when_applies_in_its_own_repository_and_never_in_another() {
+    let world = World::bare();
+    let gated = repo_with_gate(&world, "gated-repo", EDIT_GATE);
+    let other = world.repo("other-repo");
+    // The same call, with the cwd of each repository.
+    let in_gated = edit_of(&gated, "src/lib.rs");
+    let in_other = edit_of(&other, "src/lib.rs");
+
+    assert!(edit_gate_denies(&world, &in_gated));
+    assert!(silent(&world.run(&in_other)));
+    // The edit tool of the gated repository's agent, on a file of the other repository.
+    assert!(!edit_gate_denies(
+        &world,
+        &edit_of(&gated, path_text(&other.join("src").join("lib.rs")))
+    ));
+}
+
+#[test]
+fn a_gate_with_no_when_that_guards_code_search_applies_in_every_directory_of_its_repository() {
+    let world = World::bare();
+    let gated = repo_with_gate(
+        &world,
+        "gated-repo",
+        "[[gate]]\nid = \"search-first\"\nguards = \"code-search\"\nopens-on = { command = [\"prepare\", \"session\"] }\nreason = \"Prepare first.\"\n",
+    );
+    let other = world.repo("other-repo");
+    fs::create_dir_all(gated.join("deep")).unwrap();
+
+    assert_eq!(
+        reason_of(&world.run(&grep_call(&gated.join("deep")))).as_deref(),
+        Some("Prepare first.")
+    );
+    assert!(silent(&world.run(&grep_call(&other))));
+    world.after(&prepare_call(&gated));
+    assert!(silent(&world.run(&grep_call(&gated))));
+}
+
+/// The text of a source-edit gate with the given `guards` value.
+fn edit_gate_with(guards: &str) -> String {
+    format!(
+        "[[gate]]\nid = \"edit-first\"\nguards = {guards}\nopens-on = {{ command = [\"prepare\", \"session\"] }}\nreason = {EDIT_REASON:?}\n"
+    )
+}
+
+#[test]
+fn a_bad_glob_an_absolute_path_a_parent_path_or_no_paths_make_the_gate_broken_and_it_denies() {
+    for (name, guards) in [
+        ("bad glob", r#"{ source-edit = { paths = ["src/[a"] } }"#),
+        (
+            "bad except glob",
+            r#"{ source-edit = { paths = ["src/**"], except = ["{a"] } }"#,
+        ),
+        (
+            "absolute path",
+            r#"{ source-edit = { paths = ["/src/**"] } }"#,
+        ),
+        (
+            "absolute except",
+            r#"{ source-edit = { paths = ["src/**"], except = ["/tmp/**"] } }"#,
+        ),
+        (
+            "parent path",
+            r#"{ source-edit = { paths = ["src/../lib/**"] } }"#,
+        ),
+        (
+            "leading parent path",
+            r#"{ source-edit = { paths = ["../src/**"] } }"#,
+        ),
+        ("empty list", r"{ source-edit = { paths = [] } }"),
+        (
+            "no paths",
+            r#"{ source-edit = { except = ["src/gen/**"] } }"#,
+        ),
+        ("empty glob", r#"{ source-edit = { paths = [""] } }"#),
+        (
+            "unknown field",
+            r#"{ source-edit = { paths = ["src/**"], exept = [] } }"#,
+        ),
+    ] {
+        let world = World::bare();
+        let repo = repo_with_gate(&world, "example-repo", &edit_gate_with(guards));
+        let config = path_text(&repo.join(".proctor").join("config.toml")).to_owned();
+
+        let reason = reason_of(&world.run(&edit_of(&repo, "src/lib.rs")))
+            .unwrap_or_else(|| panic!("{name}: no deny"));
+
+        assert!(reason.contains(&config), "{name}: {reason}");
+        assert!(
+            !reason.contains(EDIT_REASON),
+            "{name}: broken, not used: {reason}"
+        );
+        // The gate cannot be opened: it is broken.
+        world.after(&prepare_call(&repo));
+        assert!(
+            reason_of(&world.run(&edit_of(&repo, "src/lib.rs"))).is_some(),
+            "{name}: still denied after the opener"
+        );
+    }
+}
+
+#[test]
+fn a_broken_gate_whose_guards_cannot_be_read_matches_code_search_and_any_edit() {
+    let world = World::bare();
+    let repo = repo_with_gate(
+        &world,
+        "example-repo",
+        &edit_gate_with(r"{ source-edit = { paths = [] } }"),
+    );
+    let other = world.repo("other-repo");
+
+    for (name, call) in [
+        ("edit of a source file", edit_of(&repo, "src/lib.rs")),
+        (
+            "edit of a file no glob names",
+            edit_of(&repo, "docs/guide.txt"),
+        ),
+        (
+            "write of a notebook",
+            edit_call(&repo, "NotebookEdit", "notebook_path", "n.ipynb"),
+        ),
+        ("grep", grep_call(&repo)),
+        ("shell search", bash_call(&repo, "rg main")),
+        ("unclassifiable command", bash_call(&repo, "rg 'main")),
+    ] {
+        assert!(reason_of(&world.run(&call)).is_some(), "{name}");
+    }
+    for (name, call) in [
+        ("a shell command that is no search", bash_call(&repo, "ls")),
+        (
+            "a read",
+            call(&repo, "Read", &json!({"file_path": "x"}), "s-1", None),
+        ),
+        (
+            "an edit in another repository",
+            edit_of(&other, "src/lib.rs"),
+        ),
+    ] {
+        assert!(silent(&world.run(&call)), "{name}");
+    }
+}
+
+#[test]
+fn a_broken_gate_that_keeps_its_source_edit_guards_denies_only_the_edits_they_match() {
+    let world = World::bare();
+    let repo = repo_with_gate(
+        &world,
+        "example-repo",
+        &EDIT_GATE.replace(
+            "opens-on = { command = [\"prepare\", \"session\"] }",
+            "opens-on = { command = [] }",
+        ),
+    );
+
+    assert!(reason_of(&world.run(&edit_of(&repo, "src/lib.rs"))).is_some());
+    assert!(silent(&world.run(&edit_of(&repo, "docs/guide.txt"))));
+    assert!(silent(&world.run(&edit_of(&repo, "src/generated/api.rs"))));
+    assert!(silent(&world.run(&grep_call(&repo))));
+}
+
+#[test]
+fn a_gate_that_guards_edits_and_a_gate_that_guards_search_each_guard_only_their_own_class() {
+    let world = World::bare();
+    let repo = repo_with_gate(&world, "example-repo", EDIT_GATE);
+    world.write_user_config(CODE_INDEX_GATE);
+    fs::create_dir_all(repo.join(".codegraph")).unwrap();
+
+    let reason = reason_of(&world.run(&edit_of(&repo, "src/lib.rs"))).unwrap();
+    assert_eq!(
+        reason, EDIT_REASON,
+        "the search gate does not guard an edit"
+    );
+    assert_eq!(
+        reason_of(&world.run(&grep_call(&repo))).as_deref(),
+        Some(CODE_INDEX_REASON),
+        "the edit gate does not guard a search"
+    );
+}

@@ -49,7 +49,12 @@ pub enum Tool {
     Shell {
         command: String,
     },
-    /// Any other tool, such as Read, Edit or an MCP tool.
+    /// A tool that edits one file: `Edit`, `MultiEdit`, `Write` or `NotebookEdit`.
+    Edit {
+        /// The path the call gives: absolute, or relative to the working directory.
+        path: PathBuf,
+    },
+    /// Any other tool, such as Read or an MCP tool.
     Other {
         name: String,
     },
@@ -93,12 +98,23 @@ impl ToolCall {
             .get("tool_input")
             .and_then(|tool_input| tool_input.get("command"))
             .and_then(Value::as_str);
+        let tool_input_text = |field: &str| {
+            input
+                .get("tool_input")
+                .and_then(|tool_input| tool_input.get(field))
+                .and_then(Value::as_str)
+                .filter(|path| !path.is_empty())
+        };
         let tool = match (tool_name, command) {
             ("Grep", _) => Tool::Grep,
             ("Glob", _) => Tool::Glob,
             ("Bash", Some(command)) => Tool::Shell {
                 command: command.to_owned(),
             },
+            ("Edit" | "MultiEdit" | "Write", _) => {
+                edit_or_other(tool_name, tool_input_text("file_path"))
+            }
+            ("NotebookEdit", _) => edit_or_other(tool_name, tool_input_text("notebook_path")),
             _ => Tool::Other {
                 name: tool_name.to_owned(),
             },
@@ -108,6 +124,19 @@ impl ToolCall {
             cwd,
             tool,
         })
+    }
+}
+
+/// An edit of `path`. An edit tool with no usable path edits no file that a
+/// gate can name, so it is another tool.
+fn edit_or_other(tool_name: &str, path: Option<&str>) -> Tool {
+    match path {
+        Some(path) => Tool::Edit {
+            path: PathBuf::from(path),
+        },
+        None => Tool::Other {
+            name: tool_name.to_owned(),
+        },
     }
 }
 

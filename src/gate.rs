@@ -12,6 +12,7 @@ use serde::Deserialize;
 
 use crate::harness::{FinishedCall, Tool, ToolCall};
 use crate::marker::MarkerStore;
+use crate::paths::PathSet;
 use crate::shell;
 
 /// The id of a gate. It names the gate's marker directory, so it holds only
@@ -48,7 +49,7 @@ impl fmt::Display for GateId {
 }
 
 /// The condition, at the git top level of the working directory, under which a
-/// gate guards.
+/// gate guards. A gate with no condition guards wherever there is a git top level.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Condition {
@@ -102,33 +103,21 @@ pub enum Fit {
 }
 
 /// A class of tool calls that a gate refuses while it is closed.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum ActionClass {
     /// The Grep or Glob tool, or a shell command that runs a search program.
     CodeSearch,
+    /// A file-editing tool on a file of the repository that the paths cover.
+    SourceEdit(PathSet),
 }
 
 const SEARCH_PROGRAMS: [&str; 5] = ["grep", "rg", "ag", "ack", "find"];
 
 impl ActionClass {
-    const FIRST: Self = Self::CodeSearch;
-
-    /// The class after this one. The match is exhaustive, so a new class is a
-    /// compile error here until it has its place in the chain.
-    fn following(self) -> Option<Self> {
-        match self {
-            Self::CodeSearch => None,
-        }
-    }
-
-    /// Every action class, derived from the chain of `following`.
-    fn all() -> impl Iterator<Item = Self> {
-        std::iter::successors(Some(Self::FIRST), |class| class.following())
-    }
-
+    /// How well `call` fits this class, in the repository at `top_level`.
     #[must_use]
-    pub fn matches(self, call: &ToolCall) -> Fit {
+    pub fn matches(&self, call: &ToolCall, top_level: Option<&Path>) -> Fit {
         match self {
             Self::CodeSearch => match &call.tool {
                 Tool::Grep | Tool::Glob => Fit::Yes,
@@ -142,9 +131,24 @@ impl ActionClass {
                     }
                     Err(shell::UnclosedQuote) => Fit::Unknown,
                 },
-                Tool::Other { .. } => Fit::No,
+                Tool::Edit { .. } | Tool::Other { .. } => Fit::No,
+            },
+            Self::SourceEdit(paths) => match (&call.tool, &call.cwd, top_level) {
+                (Tool::Edit { path }, Some(cwd), Some(top_level))
+                    if paths.covers(path, cwd, top_level) =>
+                {
+                    Fit::Yes
+                }
+                _ => Fit::No,
             },
         }
+    }
+
+    /// True when `call` fits at least one action class, or cannot be told
+    /// apart from one. A broken gate whose `guards` could not be read uses this.
+    /// Each class has its place here: a new class is added to this function.
+    fn any_fits(call: &ToolCall) -> bool {
+        Self::CodeSearch.matches(call, None) != Fit::No || matches!(call.tool, Tool::Edit { .. })
     }
 }
 
@@ -176,7 +180,7 @@ impl Opener {
                         .iter()
                         .any(|segment| shell::program_words(segment).starts_with(prefix))
                 }),
-                Tool::Grep | Tool::Glob | Tool::Other { .. } => false,
+                Tool::Grep | Tool::Glob | Tool::Edit { .. } | Tool::Other { .. } => false,
             },
         }
     }
@@ -205,7 +209,7 @@ impl UnparsableCommand {
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct Gate {
     pub id: GateId,
-    pub when: Condition,
+    pub when: Option<Condition>,
     pub guards: ActionClass,
     pub opens_on: Opener,
     pub reason: String,
@@ -213,11 +217,17 @@ pub struct Gate {
     pub unparsable_command: UnparsableCommand,
 }
 
+/// True when a gate with this `when` applies at `top_level`: there is a git top
+/// level, and the condition, if the gate has one, holds there.
+fn applies_at(when: Option<&Condition>, top_level: Option<&Path>) -> bool {
+    top_level.is_some() && when.is_none_or(|when| when.holds(top_level))
+}
+
 /// A gate, or a whole file, that could not be loaded. It is never silent, and
 /// it never reaches beyond where the gate could apply: it denies a call only
 /// when the call fits the gate's `guards`, there is a git top level and the
 /// gate's `when` holds there. A part that could not be read does not limit the
-/// gate: no `guards` means any action class, no `when` means it always holds.
+/// gate: no `guards` means any action class, no `when` means the gate has no condition.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BrokenGate {
     pub file: PathBuf,
@@ -239,13 +249,11 @@ impl BrokenGate {
     }
 
     fn denies(&self, call: &ToolCall, top_level: Option<&Path>) -> bool {
-        let guarded = match self.guards {
-            Some(class) => class.matches(call) != Fit::No,
-            None => ActionClass::all().any(|class| class.matches(call) != Fit::No),
+        let guarded = match &self.guards {
+            Some(class) => class.matches(call, top_level) != Fit::No,
+            None => ActionClass::any_fits(call),
         };
-        guarded
-            && top_level.is_some()
-            && self.when.as_ref().is_none_or(|when| when.holds(top_level))
+        guarded && applies_at(self.when.as_ref(), top_level)
     }
 }
 
@@ -283,14 +291,14 @@ pub fn decide(
 ) -> Decision {
     let mut reasons = Vec::new();
     for gate in &gates.gates {
-        let guarded = match gate.guards.matches(call) {
+        let guarded = match gate.guards.matches(call, top_level) {
             Fit::Yes => true,
             Fit::No => false,
             Fit::Unknown => gate.unparsable_command.denies(),
         };
         // With nowhere to record the opener, a refusal would stand for ever.
         if guarded
-            && gate.when.holds(top_level)
+            && applies_at(gate.when.as_ref(), top_level)
             && !markers.is_open(gate, &call.session)
             && markers.can_record(gate)
         {
