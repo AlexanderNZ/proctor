@@ -1,6 +1,6 @@
 # Design: the release flow
 
-Status: **accepted** 2026-12-10, revised the same day after the first blind review: the release job installs nothing from a package registry, every archive's checksum is checked, and the record lists only Nix systems the flake supports. A crates.io publish step is a separate, later change before the first real release.
+Status: **accepted** 2026-12-10, revised the same day after the first blind review: the release job installs nothing from a package registry, every archive's checksum is checked, and the record lists only Nix systems the flake supports. Revised again the same day: each release also publishes the crate to crates.io (§ Publishing to crates.io).
 
 ## Goals
 
@@ -8,7 +8,9 @@ Status: **accepted** 2026-12-10, revised the same day after the first blind revi
 2. **Prebuilt binaries on every release**, for macOS (arm64, x86_64), Linux (x86_64, arm64, statically linked) and Windows (x86_64), with SHA-256 checksums.
 3. **A Nix consumer downloads a binary and builds nothing.** A consumer such as a nix-darwin or home-manager configuration pins a release tag. It gets the release binary for its system, with a hash that Nix checks. It compiles nothing and runs no test suite.
 
-Out of scope: crates.io publishing (`publish = false` stays), installer scripts, Homebrew, macOS notarisation, and the docs site.
+4. **`cargo install proctor-cli` works** for anyone with a Rust toolchain, from the same release.
+
+Out of scope: installer scripts, Homebrew, macOS notarisation, and the docs site.
 
 ## The workflow (`.github/workflows/release.yml`)
 
@@ -91,6 +93,16 @@ It changes in three ways:
 Its tests are pytest tests in `scripts/tests/`, adapted from delegate's `tests/test_release.py`, plus tests for the Cargo and Nix changes. A flake check, `release-script`, runs them, with `git` and `pytest` from nixpkgs.
 
 A copy of delegate's script is a second copy of one rule. If the two drift, extract a shared release tool; until then, each repository's tests hold its own copy to the same behaviour.
+
+## Publishing to crates.io
+
+Each release also publishes the crate `proctor-cli`, so `cargo install proctor-cli` installs the binary `proctor`.
+
+- **`Cargo.toml`** drops `publish = false` and gains an `include` list, so the published crate holds only what a build needs: `src/`, `Cargo.toml`, `Cargo.lock`, `LICENSE` and `README.md`. No docs, scripts, tests or agent files go to crates.io.
+- **Before the commit**, in the same step as the test suite, the `release` job runs `cargo publish --dry-run --locked`. It packages the crate and builds it from the package, with no token. A crate that will not package stops the release before any commit, tag or upload.
+- **Last of all**, after the GitHub release exists, the job runs `cargo publish --locked` with the repository secret `CARGO_REGISTRY_TOKEN`. A dry run skips it, like every other step that publishes.
+- **Why last:** a crates.io version can be yanked but never deleted or replaced, so it is the least reversible step. Everything that can fail cheaply fails first.
+- **If it fails** (an expired token, a network error), the tag and the GitHub release already exist and are correct. A maintainer reruns only the publish, from the tag: `git checkout v<version> && cargo publish --locked`. The docs say so.
 
 ## Supply chain
 
