@@ -9,7 +9,8 @@ An entry starts with the subsection `### Consumer impact` when the release needs
 ### Consumer impact
 
 - Add the `proctor hook post-tool` entry to your harness hooks in the same change that upgrades proctor. The after-hook, on `PostToolUse` with no matcher, now opens a gate: `codegraph explore` no longer opens the code-index gate in `proctor hook pre-tool`. With only the `pre-tool` entry, no gate ever opens, and every code search stays refused. See "Harness setup" in the README.
-- A failed `codegraph explore` no longer opens the code-index gate.
+- A failed `codegraph explore` no longer opens the code-index gate in Claude Code, which reports an exit status. Codex reports no exit status: its shell result is the output text only. So in Codex, any finished `codegraph explore` opens the code-index gate, also a failed one.
+- On a harness with no Read tool (Codex), the refusal of an edit by the read-first gate also says that a plain `cat <file>` of the whole file counts.
 - Every refusal now ends with a note to send the same call again after you did what it asks. A refusal in a session where the post-tool hook has not run also says that the hook may not be installed.
 
 ## [0.1.0] - 2026-12-10
