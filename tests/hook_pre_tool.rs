@@ -3430,12 +3430,13 @@ fn patch_edit(repo: &Path, hunks: &[&str]) -> Value {
 /// The refusal of a patch whose file paths proctor cannot read: the refusal of
 /// the gate, then the reason.
 fn unreadable_patch_reason(world: &World, call: &Value) -> String {
-    let reason = reason_of(&world.run(call)).expect("the patch is refused");
+    let reason = reason_of(&world.run(call)).unwrap();
     let prefix = format!("{}\n", read_refusal("AGENTS.md, docs/foundations.md"));
-    reason
-        .strip_prefix(&prefix)
-        .unwrap_or_else(|| panic!("the refusal starts with the refusal of the gate: {reason}"))
-        .to_owned()
+    assert!(
+        reason.starts_with(&prefix),
+        "the refusal starts with the refusal of the gate: {reason}"
+    );
+    reason[prefix.len()..].to_owned()
 }
 
 #[test]
