@@ -183,9 +183,9 @@ fn gate_from(entry: &toml::Value) -> Result<Gate, String> {
         Opener::Command(words) if words.is_empty() => Err(format!(
             "{name}: `opens-on.command` must hold at least one word"
         )),
-        Opener::Read(files) if files.is_empty() => {
-            Err(format!("{name}: `opens-on.read` must hold at least one file"))
-        }
+        Opener::Read(files) if files.is_empty() => Err(format!(
+            "{name}: `opens-on.read` must hold at least one file"
+        )),
         Opener::Command(_) | Opener::Read(_) => Ok(gate),
     }
 }

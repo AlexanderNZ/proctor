@@ -2742,7 +2742,10 @@ fn reading_every_listed_file_opens_the_gate_and_reading_some_keeps_it_closed() {
         Some(read_refusal("AGENTS.md, docs/foundations.md"))
     );
 
-    world.after_with(&read_call_of(&repo, &agents, "s-1", None), &agents_whole(&repo));
+    world.after_with(
+        &read_call_of(&repo, &agents, "s-1", None),
+        &agents_whole(&repo),
+    );
     assert_eq!(
         reason_of(&world.run(&edit_in(&repo))),
         Some(read_refusal("docs/foundations.md")),
@@ -2771,6 +2774,517 @@ fn the_files_can_be_read_in_any_order() {
         reason_of(&world.run(&edit_in(&repo))),
         Some(read_refusal("AGENTS.md"))
     );
-    world.after_with(&read_call_of(&repo, &agents, "s-1", None), &agents_whole(&repo));
+    world.after_with(
+        &read_call_of(&repo, &agents, "s-1", None),
+        &agents_whole(&repo),
+    );
+    assert!(silent(&world.run(&edit_in(&repo))));
+}
+
+#[test]
+fn the_before_hook_sees_a_read_and_records_nothing() {
+    let world = World::bare();
+    let repo = read_repo(&world);
+    let agents = repo.join("AGENTS.md");
+    let foundations = repo.join("docs").join("foundations.md");
+
+    for file in [&agents, &foundations] {
+        assert!(silent(&world.run(&read_call_of(&repo, file, "s-1", None))));
+    }
+
+    assert_eq!(markers_in(&world.state()), Vec::<String>::new());
+    assert_eq!(
+        reason_of(&world.run(&edit_in(&repo))),
+        Some(read_refusal("AGENTS.md, docs/foundations.md")),
+        "a Read request alone does not count"
+    );
+}
+
+#[test]
+fn a_read_and_a_cat_are_never_refused() {
+    let world = World::bare();
+    let repo = read_repo(&world);
+    let source = repo.join("src").join("lib.rs");
+    write(&source, "fn main() {}\n");
+
+    assert!(
+        reason_of(&world.run(&edit_in(&repo))).is_some(),
+        "control: the gate is closed"
+    );
+    for (name, call) in [
+        (
+            "Read of a guarded file",
+            read_call_of(&repo, &source, "s-1", None),
+        ),
+        (
+            "Read of a listed file",
+            read_call_of(&repo, &repo.join("AGENTS.md"), "s-1", None),
+        ),
+        ("cat of a guarded file", bash_call(&repo, "cat src/lib.rs")),
+        ("cat of a listed file", bash_call(&repo, "cat AGENTS.md")),
+    ] {
+        assert!(silent(&world.run(&call)), "{name}");
+    }
+}
+
+#[test]
+fn a_read_result_with_fewer_lines_than_the_file_does_not_count() {
+    let world = World::bare();
+    let repo = read_repo(&world);
+    let agents = repo.join("AGENTS.md");
+    let foundations = repo.join("docs").join("foundations.md");
+
+    // Results that Claude Code could return for a file of 6 lines (total 6).
+    // The request does not matter: none of these asked for a range.
+    let cut_off = |file: &Path, lines: (u64, u64, u64)| read_result(file, "x", lines);
+    for (name, result) in [
+        ("limit 2 from line 2", cut_off(&agents, (2, 2, 6))),
+        (
+            "the first 2000 lines of 2500",
+            cut_off(&agents, (2000, 1, 2500)),
+        ),
+        ("one line short", cut_off(&agents, (5, 1, 6))),
+        ("from line 2 to the end", cut_off(&agents, (5, 2, 6))),
+        ("more lines than the file has", cut_off(&agents, (7, 1, 6))),
+    ] {
+        world.after_with(&read_call_of(&repo, &agents, "s-1", None), &result);
+        world.after_with(
+            &read_call_of(&repo, &foundations, "s-1", None),
+            &foundations_whole(&repo),
+        );
+        assert_eq!(
+            reason_of(&world.run(&edit_in(&repo))),
+            Some(read_refusal("AGENTS.md")),
+            "{name}: AGENTS.md is still unread"
+        );
+        fs::remove_dir_all(world.gate_dir("read-first")).unwrap();
+    }
+}
+
+#[test]
+fn a_complete_result_counts_whatever_offset_and_limit_the_request_had() {
+    let world = World::bare();
+    let repo = read_repo(&world);
+    let agents = repo.join("AGENTS.md");
+    let foundations = repo.join("docs").join("foundations.md");
+
+    for (file, result, range) in [
+        (
+            &agents,
+            agents_whole(&repo),
+            json!({"offset": 1, "limit": 100}),
+        ),
+        (
+            &foundations,
+            foundations_whole(&repo),
+            json!({"limit": 1000}),
+        ),
+    ] {
+        let mut read = read_call_of(&repo, file, "s-1", None);
+        read["tool_input"]["offset"] = range["offset"].clone();
+        read["tool_input"]["limit"] = range["limit"].clone();
+        world.after_with(&read, &result);
+    }
+
+    assert!(silent(&world.run(&edit_in(&repo))));
+}
+
+#[test]
+fn a_read_that_failed_or_returned_no_text_lines_does_not_count() {
+    let world = World::bare();
+    let repo = read_repo(&world);
+    let agents = repo.join("AGENTS.md");
+
+    for (name, response) in [
+        ("an error text", json!("File does not exist.")),
+        ("no file", json!({"type": "text"})),
+        (
+            "an image",
+            json!({"type": "image", "file": {"base64": "AAAA", "type": "image/png", "originalSize": 4}}),
+        ),
+        (
+            "a result with no total",
+            json!({"type": "text", "file": {"filePath": path_text(&agents), "content": "one\ntwo\n", "numLines": 3, "startLine": 1}}),
+        ),
+        (
+            "a result with no start",
+            json!({"type": "text", "file": {"filePath": path_text(&agents), "content": "one\ntwo\n", "numLines": 3, "totalLines": 3}}),
+        ),
+        (
+            "a result with no count",
+            json!({"type": "text", "file": {"filePath": path_text(&agents), "content": "one\ntwo\n", "startLine": 1, "totalLines": 3}}),
+        ),
+    ] {
+        world.after_with(&read_call_of(&repo, &agents, "s-1", None), &response);
+        assert_eq!(
+            markers_in(&world.gate_dir("read-first")),
+            Vec::<String>::new(),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn a_read_of_another_file_or_outside_the_repository_changes_nothing() {
+    let world = World::bare();
+    let repo = read_repo(&world);
+    let other = world.repo("other-repo");
+    write(&other.join("AGENTS.md"), AGENTS_TEXT);
+    write(&repo.join("docs").join("AGENTS.md"), AGENTS_TEXT);
+    write(&repo.join("README.md"), "text\n");
+
+    for file in [
+        other.join("AGENTS.md"),
+        repo.join("docs").join("AGENTS.md"),
+        repo.join("README.md"),
+    ] {
+        let result = read_result(&file, AGENTS_TEXT, (3, 1, 3));
+        world.after_with(&read_call_of(&repo, &file, "s-1", None), &result);
+    }
+
+    assert_eq!(
+        markers_in(&world.gate_dir("read-first")),
+        Vec::<String>::new()
+    );
+    assert_eq!(
+        reason_of(&world.run(&edit_in(&repo))),
+        Some(read_refusal("AGENTS.md, docs/foundations.md"))
+    );
+}
+
+#[test]
+fn a_relative_read_path_is_resolved_against_the_working_directory() {
+    let world = World::bare();
+    let repo = read_repo(&world);
+    let docs = repo.join("docs");
+    let mut read = call(
+        &docs,
+        "Read",
+        &json!({"file_path": "../AGENTS.md"}),
+        "s-1",
+        None,
+    );
+    world.after_with(&read, &agents_whole(&repo));
+    read = call(
+        &docs,
+        "Read",
+        &json!({"file_path": "foundations.md"}),
+        "s-1",
+        None,
+    );
+    world.after_with(&read, &foundations_whole(&repo));
+
+    assert!(silent(&world.run(&edit_in(&repo))));
+}
+
+#[test]
+fn each_full_read_leaves_one_marker_beside_the_gates_own() {
+    let world = World::bare();
+    let repo = read_repo(&world);
+    let agents = repo.join("AGENTS.md");
+    let foundations = repo.join("docs").join("foundations.md");
+    let read_directory = world.gate_dir("read-first").join(format!("{KEY_S1}.read"));
+
+    world.after_with(
+        &read_call_of(&repo, &agents, "s-1", None),
+        &agents_whole(&repo),
+    );
+    assert_eq!(
+        markers_in(&world.gate_dir("read-first")),
+        [format!("{KEY_S1}.read")]
+    );
+    // printf 'AGENTS.md' | shasum -a 256
+    assert_eq!(
+        markers_in(&read_directory),
+        ["a54ff182c7e8acf56acfd6e4b9c3ff41e2c41a31c9b211b2deb9df75d9a478f9"]
+    );
+
+    world.after_with(
+        &read_call_of(&repo, &foundations, "s-1", None),
+        &foundations_whole(&repo),
+    );
+    assert_eq!(
+        markers_in(&world.gate_dir("read-first")),
+        [KEY_S1.to_owned(), format!("{KEY_S1}.read")]
+    );
+    // printf 'docs/foundations.md' | shasum -a 256
+    assert_eq!(
+        markers_in(&read_directory),
+        [
+            "1bd52dcc2810fac9f48b278ed22297e5b9aaf857b82501dad0d1c9b6417a3359",
+            "a54ff182c7e8acf56acfd6e4b9c3ff41e2c41a31c9b211b2deb9df75d9a478f9"
+        ]
+    );
+}
+
+#[test]
+fn reads_count_per_session_per_agent_and_per_gate() {
+    let world = World::bare();
+    let repo = read_repo(&world);
+    let second_gate = READ_GATE
+        .replace("read-first", "second-read")
+        .replace("\"docs/foundations.md\"", "\"README.md\"");
+    write(
+        &repo.join(".proctor").join("config.toml"),
+        &format!("{READ_GATE}\n{second_gate}"),
+    );
+    write(&repo.join("README.md"), "text\n");
+    let agents = repo.join("AGENTS.md");
+    let foundations = repo.join("docs").join("foundations.md");
+    let agent_edit = |session: &str, agent: Option<&str>| {
+        let mut edit = edit_in(&repo);
+        edit["session_id"] = json!(session);
+        if let Some(agent) = agent {
+            edit["agent_id"] = json!(agent);
+        }
+        reason_of(&world.run(&edit))
+    };
+
+    // The main agent of session s-1 reads AGENTS.md and docs/foundations.md.
+    for (file, result) in [
+        (&agents, agents_whole(&repo)),
+        (&foundations, foundations_whole(&repo)),
+    ] {
+        world.after_with(&read_call_of(&repo, file, "s-1", None), &result);
+    }
+
+    let first_gate_only = agent_edit("s-1", None).unwrap();
+    assert!(
+        first_gate_only.starts_with(&format!("{READ_REASON}\nNot read yet: README.md")),
+        "the second gate lists README.md; the first gate is open: {first_gate_only}"
+    );
+    assert_eq!(
+        first_gate_only.matches(READ_REASON).count(),
+        1,
+        "{first_gate_only}"
+    );
+    assert!(
+        agent_edit("s-1", Some("agent-a"))
+            .unwrap()
+            .contains("Not read yet: AGENTS.md, docs/foundations.md"),
+        "a subagent reads the files itself"
+    );
+    assert!(
+        agent_edit("s-2", None)
+            .unwrap()
+            .contains("Not read yet: AGENTS.md, docs/foundations.md"),
+        "another session reads the files itself"
+    );
+
+    world.after_with(
+        &read_call_of(&repo, &agents, "s-1", Some("agent-a")),
+        &agents_whole(&repo),
+    );
+    assert!(
+        agent_edit("s-1", Some("agent-a"))
+            .unwrap()
+            .contains("Not read yet: docs/foundations.md"),
+        "the subagent has its own count"
+    );
+    assert!(
+        agent_edit("s-1", None)
+            .unwrap()
+            .contains("Not read yet: README.md"),
+        "a read of the subagent does not change the main agent"
+    );
+}
+
+/// The result of `cat <file>` in Claude Code: the output, with no trailing newline.
+fn cat_result(stdout: &str) -> Value {
+    json!({"stdout": stdout, "stderr": "", "interrupted": false, "isImage": false, "noOutputExpected": false})
+}
+
+#[test]
+fn a_lone_cat_that_exits_0_with_the_text_of_the_file_counts() {
+    let world = World::bare();
+    let repo = read_repo(&world);
+
+    world.after_with(&bash_call(&repo, "cat AGENTS.md"), &cat_result("one\ntwo"));
+    assert_eq!(
+        reason_of(&world.run(&edit_in(&repo))),
+        Some(read_refusal("docs/foundations.md"))
+    );
+    // An absolute path, a `./` path, a program path and a leading assignment.
+    let foundations = path_text(&repo.join("docs").join("foundations.md")).to_owned();
+    world.after_with(
+        &bash_call(&repo, &format!("LC_ALL=C /bin/cat {foundations}")),
+        &cat_result("first\nsecond\nthird"),
+    );
+    assert!(silent(&world.run(&edit_in(&repo))));
+}
+
+#[test]
+fn a_cat_with_the_output_in_the_codex_shape_counts() {
+    let world = World::bare();
+    let repo = read_repo(&world);
+
+    world.after_with(
+        &codex_bash(&repo, "cat AGENTS.md", "s-1", None),
+        &json!({"output": "one\ntwo\n", "metadata": {"exit_code": 0, "duration_seconds": 0.1}}),
+    );
+
+    assert_eq!(
+        reason_of(&world.run(&edit_in(&repo))),
+        Some(read_refusal("docs/foundations.md"))
+    );
+}
+
+#[test]
+fn a_cat_that_failed_or_printed_less_than_the_file_does_not_count() {
+    let world = World::bare();
+    let repo = read_repo(&world);
+
+    for (name, command, response) in [
+        (
+            "a non-zero exit",
+            "cat AGENTS.md",
+            json!({"output": "one\ntwo\n", "metadata": {"exit_code": 1, "duration_seconds": 0.1}}),
+        ),
+        ("shortened output", "cat AGENTS.md", cat_result("one")),
+        ("different output", "cat AGENTS.md", cat_result("one\nTWO")),
+        (
+            "longer output",
+            "cat AGENTS.md",
+            cat_result("one\ntwo\nthree"),
+        ),
+        ("no output", "cat AGENTS.md", cat_result("")),
+        ("no output field", "cat AGENTS.md", json!({"stderr": ""})),
+        (
+            "a pipe to head",
+            "cat AGENTS.md | head -n 1",
+            cat_result("one"),
+        ),
+        (
+            "a pipe to head, full output",
+            "cat AGENTS.md | head",
+            cat_result("one\ntwo"),
+        ),
+        ("head", "head AGENTS.md", cat_result("one\ntwo")),
+        (
+            "a second command",
+            "cat AGENTS.md; true",
+            cat_result("one\ntwo"),
+        ),
+        (
+            "a second file",
+            "cat AGENTS.md README.md",
+            cat_result("one\ntwo"),
+        ),
+        ("an option", "cat -n AGENTS.md", cat_result("one\ntwo")),
+        ("no file", "cat", cat_result("one\ntwo")),
+        (
+            "a file that is missing",
+            "cat missing.md",
+            cat_result("one\ntwo"),
+        ),
+        (
+            "an unclosed quote",
+            "cat 'AGENTS.md",
+            cat_result("one\ntwo"),
+        ),
+        ("another program", "echo AGENTS.md", cat_result("one\ntwo")),
+    ] {
+        world.after_with(&bash_call(&repo, command), &response);
+        assert_eq!(
+            markers_in(&world.gate_dir("read-first")),
+            Vec::<String>::new(),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn an_old_read_marker_is_removed_when_a_new_one_is_written() {
+    let world = World::bare();
+    let repo = read_repo(&world);
+    let gate_dir = world.gate_dir("read-first");
+    let old_directory = gate_dir.join("old-session.read");
+    fs::create_dir_all(&old_directory).unwrap();
+    let old = old_directory.join("old-marker");
+    let recent = old_directory.join("recent-marker");
+    let only_old_directory = gate_dir.join("other-session.read");
+    fs::create_dir_all(&only_old_directory).unwrap();
+    let only_old = only_old_directory.join("old-marker");
+    fs::write(&old, "").unwrap();
+    fs::write(&recent, "").unwrap();
+    fs::write(&only_old, "").unwrap();
+    for marker in [&old, &only_old] {
+        fs::File::options()
+            .write(true)
+            .open(marker)
+            .unwrap()
+            .set_modified(SystemTime::now() - Duration::from_secs(8 * 24 * 60 * 60))
+            .unwrap();
+    }
+
+    world.after_with(
+        &read_call_of(&repo, &repo.join("AGENTS.md"), "s-1", None),
+        &agents_whole(&repo),
+    );
+
+    assert_eq!(markers_in(&old_directory), ["recent-marker"]);
+    assert!(!only_old_directory.exists(), "a directory left empty goes");
+    assert_eq!(
+        markers_in(&gate_dir.join(format!("{KEY_S1}.read"))).len(),
+        1,
+        "the new marker stays"
+    );
+}
+
+#[test]
+fn a_list_that_is_empty_absolute_or_leaves_the_repository_makes_the_gate_broken() {
+    for (name, list) in [
+        ("an empty list", r"[]"),
+        ("an empty path", r#"["AGENTS.md", ""]"#),
+        ("an absolute path", r#"["/etc/hosts"]"#),
+        ("a drive path", r#"["C:/notes.md"]"#),
+        ("a parent path", r#"["docs/../../notes.md"]"#),
+        ("a path of only dots", r#"["."]"#),
+    ] {
+        let world = World::bare();
+        let gate = READ_GATE.replace(r#"["AGENTS.md", "docs/foundations.md"]"#, list);
+        let repo = repo_with_gate(&world, "example-repo", &gate);
+        let config = path_text(&repo.join(".proctor").join("config.toml")).to_owned();
+
+        let reason =
+            reason_of(&world.run(&edit_in(&repo))).unwrap_or_else(|| panic!("{name}: no deny"));
+
+        assert!(reason.contains(&config), "{name}: {reason}");
+        assert!(
+            !reason.contains(READ_REASON),
+            "{name}: broken, not used: {reason}"
+        );
+    }
+}
+
+#[test]
+fn a_listed_path_with_dot_folders_names_the_same_file() {
+    let world = World::bare();
+    let gate = READ_GATE.replace(
+        r#"["AGENTS.md", "docs/foundations.md"]"#,
+        r#"["./AGENTS.md", "docs/./foundations.md"]"#,
+    );
+    let repo = repo_with_gate(&world, "example-repo", &gate);
+    write(&repo.join("AGENTS.md"), AGENTS_TEXT);
+    write(&repo.join("docs").join("foundations.md"), FOUNDATIONS_TEXT);
+
+    assert_eq!(
+        reason_of(&world.run(&edit_in(&repo))),
+        Some(read_refusal("AGENTS.md, docs/foundations.md"))
+    );
+    world.after_with(
+        &read_call_of(&repo, &repo.join("AGENTS.md"), "s-1", None),
+        &agents_whole(&repo),
+    );
+    world.after_with(
+        &read_call_of(
+            &repo,
+            &repo.join("docs").join("foundations.md"),
+            "s-1",
+            None,
+        ),
+        &foundations_whole(&repo),
+    );
+
     assert!(silent(&world.run(&edit_in(&repo))));
 }

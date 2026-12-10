@@ -199,10 +199,7 @@ impl FinishedCall {
         let response = input.get("tool_response");
         let exit_code = response.and_then(exit_code_of);
         let read = response.and_then(read_result_of);
-        let stdout = response
-            .and_then(|response| response.get("stdout"))
-            .and_then(Value::as_str)
-            .map(str::to_owned);
+        let stdout = response.and_then(stdout_of);
         Some(Self {
             call,
             exit_code,
@@ -228,6 +225,24 @@ fn read_result_of(response: &Value) -> Option<ReadResult> {
         num_lines: count("numLines")?,
         total_lines: count("totalLines")?,
     })
+}
+
+/// The text a shell command printed, in a `tool_response`: the `stdout` field
+/// of an object (Claude Code), or its `output` field (the shape the Codex
+/// tests use). A text that holds such an object as JSON counts as the object.
+fn stdout_of(response: &Value) -> Option<String> {
+    match response {
+        Value::Object(fields) => fields
+            .get("stdout")
+            .or_else(|| fields.get("output"))?
+            .as_str()
+            .map(str::to_owned),
+        Value::String(text) => match serde_json::from_str::<Value>(text).ok()? {
+            object @ Value::Object(_) => stdout_of(&object),
+            _ => None,
+        },
+        _ => None,
+    }
 }
 
 /// The exit status in a `tool_response`: the `exit_code` field of an object,

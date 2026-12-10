@@ -59,15 +59,17 @@ impl MarkerStore {
     /// it is. A failure to write is ignored: the call must go on.
     pub fn open(&mut self, gate: &Gate, session: &SessionKey) {
         if let Some(directory) = self.gate_dir(gate) {
-            create_file(&directory, &key(session));
+            create_file(&directory, &directory, &key(session));
         }
     }
 
     /// Write the marker that `session` read `file` in full, for `gate`. A marker
     /// that exists stays as it is. A failure to write is ignored.
     pub fn record_read(&mut self, gate: &Gate, session: &SessionKey, file: &RepoPath) {
-        if let Some(directory) = self.read_dir(gate, session) {
-            create_file(&directory, &digest(&[file.as_text().as_bytes()]));
+        if let (Some(directory), Some(gate_dir)) =
+            (self.read_dir(gate, session), self.gate_dir(gate))
+        {
+            create_file(&directory, &gate_dir, &digest(&[file.as_text().as_bytes()]));
         }
     }
 
@@ -75,7 +77,7 @@ impl MarkerStore {
     /// note that exists stays as it is. A failure to write is ignored.
     pub fn note_post_tool_ran(&mut self, session: &SessionKey) {
         if let Some(directory) = self.note_dir() {
-            create_file(&directory, &key(&session.without_agent()));
+            create_file(&directory, &directory, &key(&session.without_agent()));
         }
     }
 
@@ -168,10 +170,10 @@ fn create_dir(directory: &Path) -> std::io::Result<()> {
 }
 
 /// Make `directory` if it is missing, and create the empty file `name` in it.
-/// A file that exists stays as it is. A new file removes the files of the
-/// directory that are older than seven days. An error is ignored: the hook
-/// must go on.
-fn create_file(directory: &Path, name: &str) {
+/// A file that exists stays as it is. A new file removes the files older than
+/// seven days from `prune_root`, which is `directory` or a directory above it.
+/// An error is ignored: the hook must go on.
+fn create_file(directory: &Path, prune_root: &Path, name: &str) {
     if create_dir(directory).is_err() {
         return;
     }
@@ -183,25 +185,36 @@ fn create_file(directory: &Path, name: &str) {
         .open(&path)
         .is_ok()
     {
-        prune(directory, &path);
+        prune(prune_root, &path);
     }
 }
 
-/// Remove the markers older than seven days, except `keep`.
+/// Remove the markers older than seven days, except `keep`, in `directory` and
+/// in the directories below it. A directory that this leaves empty is removed,
+/// except the one that holds `keep`.
 fn prune(directory: &Path, keep: &Path) {
     let Some(limit) = SystemTime::now().checked_sub(MAX_AGE) else {
         return;
     };
+    prune_before(directory, keep, limit);
+}
+
+fn prune_before(directory: &Path, keep: &Path, limit: SystemTime) {
     let Ok(entries) = fs::read_dir(directory) else {
         return;
     };
     for entry in entries.flatten() {
         let path = entry.path();
-        let old = entry
-            .metadata()
-            .and_then(|metadata| metadata.modified())
-            .is_ok_and(|modified| modified < limit);
-        if path != keep && old {
+        let Ok(metadata) = entry.metadata() else {
+            continue;
+        };
+        if metadata.is_dir() {
+            prune_before(&path, keep, limit);
+            if !keep.starts_with(&path) {
+                // It fails when the directory still holds a marker.
+                let _ = fs::remove_dir(&path);
+            }
+        } else if path != keep && metadata.modified().is_ok_and(|modified| modified < limit) {
             // Another hook process may have removed it first.
             let _ = fs::remove_file(&path);
         }
