@@ -125,7 +125,7 @@ A Read is never refused. An agent can always read its way out of the gate.
  ├── harness.rs   # ~ new tool kinds: Read { path } and Edit { path }, and the after-event: the tool plus its result
  ├── gate.rs      # ~ ActionClass::SourceEdit(PathSet), Opener::Read(Vec<RepoPath>), `when` optional
 +├── paths.rs     # RepoPath (a checked, repository-relative path) and PathSet (include and except globs)
- ├── marker.rs    # ~ a store: one marker per full read and one per finished opener command; a read gate is open when no listed file is unread
+ ├── marker.rs    # ~ a store: one read marker per full read, and one gate marker per finished opener command; a read gate has no gate marker and is open when no listed file is unread
  └── config.rs    # ~ the table form of `guards`, the `read` list, the optional `when`
 ```
 
@@ -138,7 +138,7 @@ pub enum Opener { Command(Vec<String>), Read(Vec<RepoPath>) }
 ```
 
 - `ActionClass` now carries data, so it is no longer `Copy`. A broken gate whose `guards` couldn't be read matches every class, which now means code search and any edit.
-- Each full read leaves a small marker in proctor's state folder, beside the gate's own marker: `<state>/proctor/gates/<gate id>/<session>.read/<hash of the path>`. These are pruned after 7 days like the rest.
+- Each full read leaves a small marker in proctor's state folder: `<state>/proctor/gates/<gate id>/<session>.read/<hash of the path>`. A read gate has no marker of its own: it is open when no listed file lacks a read marker, so a file added to the list closes it again. The gate marker means "open" only for a gate that opens on a command. Read markers are pruned after 7 days like the rest.
 
 ## How we'll know it works
 

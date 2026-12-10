@@ -2982,7 +2982,7 @@ fn a_relative_read_path_is_resolved_against_the_working_directory() {
 }
 
 #[test]
-fn each_full_read_leaves_one_marker_beside_the_gates_own() {
+fn each_full_read_leaves_one_read_marker_and_a_read_gate_has_no_marker_of_its_own() {
     let world = World::bare();
     let repo = read_repo(&world);
     let agents = repo.join("AGENTS.md");
@@ -3007,9 +3007,10 @@ fn each_full_read_leaves_one_marker_beside_the_gates_own() {
         &read_call_of(&repo, &foundations, "s-1", None),
         &foundations_whole(&repo),
     );
+    // The gate is open now, and the read markers are its only record of that.
     assert_eq!(
         markers_in(&world.gate_dir("read-first")),
-        [KEY_S1.to_owned(), format!("{KEY_S1}.read")]
+        [format!("{KEY_S1}.read")]
     );
     // printf 'docs/foundations.md' | shasum -a 256
     assert_eq!(

@@ -343,7 +343,8 @@ pub fn decide(
 /// then open each gate that the call opens, when the call succeeded. This
 /// happens whatever `when` says: an opener outside the guarded repository also
 /// opens the gate. A full read of a file that a gate lists leaves a marker for
-/// that file, and the gate opens when its last listed file has one.
+/// that file, and that is all it writes for a read gate: the gate is open
+/// when no listed file is unread.
 /// `top_level` is the git top level of the working directory of the call.
 pub fn record(
     gates: &Gates,
@@ -371,9 +372,6 @@ pub fn record(
             Opener::Read(files) => {
                 if let Some(file) = read.as_ref().filter(|file| files.contains(file)) {
                     markers.record_read(gate, session, file);
-                    if markers.unread(gate, session).is_empty() {
-                        markers.open(gate, session);
-                    }
                 }
             }
         }

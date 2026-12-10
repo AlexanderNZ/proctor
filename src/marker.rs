@@ -1,8 +1,14 @@
-//! The marker store: a marker file means "this gate is open for this session
-//! and agent". Markers are in the state directory, never in a repository.
+//! The marker store. Markers are in the state directory, never in a repository.
 //!
-//! The path of a marker is `<state>/proctor/gates/<gate id>/<key>`, where the
-//! key is the SHA-256 of the session id, a zero byte and the agent id.
+//! A gate that opens on a command has one marker per session and agent. The
+//! marker means "this gate is open for this session and agent". Its path is
+//! `<state>/proctor/gates/<gate id>/<key>`, where the key is the SHA-256 of
+//! the session id, a zero byte and the agent id.
+//!
+//! A gate that opens on reads has no marker of its own. It has one read marker
+//! for each file that the session and agent read in full, in
+//! `<state>/proctor/gates/<gate id>/<key>.read/<SHA-256 of the file path>`.
+//! The gate is open when no listed file lacks a read marker.
 //!
 //! A second kind of file, a note, means "the after-hook ran in this session".
 //! Its path is `<state>/proctor/post-tool-ran/<key>`, where the key is the same
@@ -44,8 +50,7 @@ impl MarkerStore {
         Some(state.join("proctor").join("gates").join(gate.id.as_str()))
     }
 
-    /// The directory of the read markers of one session and agent, beside the
-    /// marker of the gate itself.
+    /// The directory of the read markers of one session and agent.
     fn read_dir(&self, gate: &Gate, session: &SessionKey) -> Option<PathBuf> {
         Some(self.gate_dir(gate)?.join(format!("{}.read", key(session))))
     }
@@ -55,8 +60,9 @@ impl MarkerStore {
         Some(state.join("proctor").join("post-tool-ran"))
     }
 
-    /// Write the marker of `session` for `gate`. A marker that exists stays as
-    /// it is. A failure to write is ignored: the call must go on.
+    /// Write the marker of `session` for a gate that opens on a command. A
+    /// marker that exists stays as it is. A failure to write is ignored: the
+    /// call must go on.
     pub fn open(&mut self, gate: &Gate, session: &SessionKey) {
         if let Some(directory) = self.gate_dir(gate) {
             create_file(&directory, &directory, &key(session));
@@ -230,10 +236,11 @@ fn prune_before(directory: &Path, keep: &Path, limit: SystemTime) {
 mod tests {
     use super::*;
 
+    // A unit test: the age limit is a moment in time, and the built binary cannot reach the boundary.
     #[test]
     fn a_marker_exactly_as_old_as_the_limit_is_kept_and_an_older_one_is_removed() {
-        let directory = std::env::temp_dir().join(format!("proctor-prune-{}", std::process::id()));
-        fs::create_dir_all(&directory).unwrap();
+        let temp = assert_fs::TempDir::new().unwrap();
+        let directory = temp.path();
         let limit = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000);
         let at_limit = directory.join("at-limit");
         let older = directory.join("older");
@@ -243,11 +250,9 @@ mod tests {
         }
         let keep = directory.join("keep");
 
-        prune_before(&directory, &keep, limit);
+        prune_before(directory, &keep, limit);
 
-        let kept = (at_limit.exists(), older.exists());
-        fs::remove_dir_all(&directory).unwrap();
-        assert_eq!(kept, (true, false));
+        assert_eq!((at_limit.exists(), older.exists()), (true, false));
     }
 
     #[test]
