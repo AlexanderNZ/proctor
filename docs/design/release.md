@@ -1,10 +1,10 @@
 # Design: the release flow
 
-Status: **accepted** 2026-12-10. A crates.io publish step is a separate, later change before the first real release.
+Status: **accepted** 2026-12-10, revised the same day after the first blind review: the release job installs nothing from a package registry, every archive's checksum is checked, and the record lists only Nix systems the flake supports. A crates.io publish step is a separate, later change before the first real release.
 
 ## Goals
 
-1. **The same flow as delegate.** A maintainer starts a release by hand on `main` and picks the part of the version to raise. A script picks the version, writes the notes and the changelog entry. The full test suite runs on the release tree. Then come one `release: vX.Y.Z` commit, an annotated tag, and a GitHub release. A red step stops the release before any commit or tag.
+1. **The same flow as delegate.** A maintainer starts a release by hand on `main` and picks the part of the version to raise. A script picks the version, writes the notes and the changelog entry. The Rust test suite and the release-record check run on the release tree. Then come one `release: vX.Y.Z` commit, an annotated tag, and a GitHub release. A red step stops the release before any commit or tag.
 2. **Prebuilt binaries on every release**, for macOS (arm64, x86_64), Linux (x86_64, arm64, statically linked) and Windows (x86_64), with SHA-256 checksums.
 3. **A Nix consumer downloads a binary and builds nothing.** A consumer such as a nix-darwin or home-manager configuration pins a release tag. It gets the release binary for its system, with a hash that Nix checks. It compiles nothing and runs no test suite.
 
@@ -22,14 +22,14 @@ One concurrency group, `release`, with `cancel-in-progress: false`, so two relea
 |---|---|---|
 | `plan` | ubuntu | Checks out the full history. Runs `scripts/release.py next-version --bump <bump>`. Fails if the tag `v<version>` exists. Outputs the version. |
 | `build` (matrix, needs `plan`) | one runner per target | Checks out the same commit. Runs `scripts/release.py set-version` (in the job's copy only), which sets the version in `Cargo.toml` and `Cargo.lock`. Runs `cargo build --release --locked --target <target>`. Runs the built binary with `--version` where the runner can run it, and checks the output names the version. Packs `proctor-v<version>-<target>.tar.gz` (`.zip` on Windows), holding the binary, `LICENSE` and `README.md`. Writes its SHA-256. Uploads both as an artifact. |
-| `release` (needs `build`) | ubuntu | Checks out the same commit and downloads every archive. Writes the neutrality denylist from the secret, as `ci.yml` does. Runs `scripts/release.py notes`, then `scripts/release.py apply` (see below). Runs the full test suite on that tree. If `dry-run` is set, it uploads the notes and the applied diff and stops. Otherwise it commits `release: v<version>`, pushes `main`, creates the annotated tag `v<version>`, and runs `gh release create` with the notes, every archive and a `SHA256SUMS` file. |
+| `release` (needs `build`) | ubuntu | Checks out the same commit and downloads every archive. Writes the neutrality denylist from the secret, as `ci.yml` does. Runs `scripts/release.py notes`, then `scripts/release.py apply` (see below), which checks every archive against its checksum file, Windows included. Runs `cargo test --locked` and `scripts/release.py check-record` on that tree. It installs nothing from a package registry: this job holds a write token and the attestation identity, so it runs only the standard library, the Rust toolchain and pinned GitHub actions. The script's own pytest suite runs in CI (`nix flake check`), where a broken script blocks the merge long before a release. If `dry-run` is set, it uploads the notes and the applied diff and stops. Otherwise it commits `release: v<version>`, pushes `main`, creates the annotated tag `v<version>`, and runs `gh release create` with the notes, every archive and a `SHA256SUMS` file. |
 
 Build targets:
 
 | Target | Runner | Nix system |
 |---|---|---|
 | `aarch64-apple-darwin` | `macos-latest` | `aarch64-darwin` |
-| `x86_64-apple-darwin` | `macos-latest`, cross-compiled | `x86_64-darwin` |
+| `x86_64-apple-darwin` | `macos-latest`, cross-compiled | none (nixpkgs 26.11 dropped `x86_64-darwin`; Intel Macs use the archive directly) |
 | `x86_64-unknown-linux-musl` | `ubuntu-latest` | `x86_64-linux` |
 | `aarch64-unknown-linux-musl` | `ubuntu-24.04-arm` | `aarch64-linux` |
 | `x86_64-pc-windows-msvc` | `windows-latest` | none |
@@ -47,7 +47,6 @@ If `main` moves while the workflow runs, the push of the release commit fails. T
   "version": "0.1.0",
   "assets": {
     "aarch64-darwin": { "url": "https://github.com/AlexanderNZ/proctor/releases/download/v0.1.0/proctor-v0.1.0-aarch64-apple-darwin.tar.gz", "sha256": "<hex>" },
-    "x86_64-darwin":  { "url": "…", "sha256": "<hex>" },
     "x86_64-linux":   { "url": "…", "sha256": "<hex>" },
     "aarch64-linux":  { "url": "…", "sha256": "<hex>" }
   }

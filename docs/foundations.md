@@ -27,7 +27,7 @@ These rules hold for every part of proctor:
    - `cargo install`;
    - `nix run github:AlexanderNZ/proctor`, plus a flake for Nix users.
 
-   This reverses the research's "no cargo-dist": non-Nix users need release binaries, and cargo-dist builds them natively on GitHub's runners, with no cross-compiling from a Mac. Homebrew can come later.
+   This reverses the research's "no prebuilt binaries": non-Nix users need release binaries. They are built natively on GitHub's runners, with no cross-compiling from a Mac (`docs/design/release.md`). Homebrew can come later.
 3. **Easy harness setup.**
    - Claude Code: a plugin with its hooks, installed from a marketplace, as delegate ships its plugin.
    - OpenCode: a plugin file.
@@ -73,7 +73,7 @@ These follow the research recommendations and need no new ruling. Any line can b
 - Flake checks: package, clippy (`-D warnings`), fmt, nextest, doc, cargo-deny (licences, bans, sources: "dependencies are permanent" as a check), cargo-audit.
 - `clippy.toml` with `allow-unwrap-in-tests` and `allow-expect-in-tests`.
 - `.envrc` as delegate: `use flake` plus `source_env_if_exists .envrc.local`. `.direnv/` in `.gitignore`.
-- CI on GitHub Actions: `cachix/install-nix-action` and `nix flake check -L`, plus a cargo job on Linux, macOS and Windows at the MSRV and at stable (for non-Nix users). Releases: cargo-dist on `vX.Y.Z` tags. Flake systems: aarch64-darwin, x86_64-linux, aarch64-linux (Intel Macs use the release binary).
+- CI on GitHub Actions: `cachix/install-nix-action` and `nix flake check -L`, plus a cargo job on Linux, macOS and Windows at the MSRV and at stable (for non-Nix users). Releases: delegate's release flow plus prebuilt binaries (`docs/design/release.md`). Flake systems: aarch64-darwin, x86_64-linux, aarch64-linux (Intel Macs use the release binary).
 - No binary cache yet. Revisit after the first measurement.
 
 **Docs site** 
@@ -105,7 +105,7 @@ These follow the research recommendations and need no new ruling. Any line can b
 3. **Precondition gate, file-read configuration**: required files per repository, the deny text, the Claude Code plugin and the OpenCode plugin file.
 4. **Measure**: one build with the three grammars (size, start-up, hook round trip with `hyperfine -N`). This sets the start-up budget and decides between one binary and a separate hook path.
 5. **Trial rules in report-only mode**: R1, R4 and R9 on real repositories, grouped for a ten-minute maintainer review.
-6. **Release and docs site**: cargo-dist binaries, the tutorial and the per-harness how-to pages.
+6. **Release and docs site**: the release flow (`docs/design/release.md`), the tutorial and the per-harness how-to pages.
 
 ## Maintainer decisions (2026-12-10)
 
