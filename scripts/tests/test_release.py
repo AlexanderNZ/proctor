@@ -90,18 +90,23 @@ def commit(repo: Path, subject: str) -> str:
     return git(repo, "rev-parse", "--short", "HEAD").strip()
 
 
-def release(repo: Path, *args: str) -> subprocess.CompletedProcess[str]:
-    """Call `main(argv)` of the script on the repository, and give its exit status and what it wrote, as a command does."""
+def script():
+    """The module of `scripts/release.py`, loaded once. The script is outside any package, so no import finds it."""
     if SCRIPT_MODULE not in sys.modules:
         spec = importlib.util.spec_from_file_location(SCRIPT_MODULE, SCRIPT)
         module = importlib.util.module_from_spec(spec)
         sys.modules[SCRIPT_MODULE] = module
         spec.loader.exec_module(module)
+    return sys.modules[SCRIPT_MODULE]
+
+
+def release(repo: Path, *args: str) -> subprocess.CompletedProcess[str]:
+    """Call `main(argv)` of the script on the repository, and give its exit status and what it wrote, as a command does."""
     argv = ["--repo", str(repo), *args]
     out, err = io.StringIO(), io.StringIO()
     with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
         try:
-            code = sys.modules[SCRIPT_MODULE].main(argv)
+            code = script().main(argv)
         except SystemExit as stop:  # argparse exits for a usage error
             code = stop.code if isinstance(stop.code, int) else 1
     return subprocess.CompletedProcess(argv, code, out.getvalue(), err.getvalue())
@@ -551,7 +556,7 @@ def test_apply_writes_no_file_when_the_notes_for_an_empty_unreleased_body_cannot
 REPO_URL = "https://github.com/AlexanderNZ/proctor/releases/download"
 ARCHIVES = {
     "aarch64-apple-darwin": ("tar.gz", "aarch64-darwin"),
-    "x86_64-apple-darwin": ("tar.gz", "x86_64-darwin"),
+    "x86_64-apple-darwin": ("tar.gz", None),
     "x86_64-unknown-linux-musl": ("tar.gz", "x86_64-linux"),
     "aarch64-unknown-linux-musl": ("tar.gz", "aarch64-linux"),
     "x86_64-pc-windows-msvc": ("zip", None),
@@ -585,7 +590,7 @@ def expected_record(hashes: dict[str, str], version: str = "0.2.0") -> dict:
     }
 
 
-def test_apply_with_assets_writes_the_release_record_from_the_archives_for_the_four_nix_systems_and_not_windows(tmp_path):
+def test_apply_with_assets_writes_the_release_record_from_the_archives_for_the_three_nix_systems_and_neither_windows_nor_intel_mac(tmp_path):
     repo = make_repo(tmp_path, unreleased=FILLED)
     hashes = make_assets(tmp_path / "dist")
 
@@ -595,7 +600,7 @@ def test_apply_with_assets_writes_the_release_record_from_the_archives_for_the_f
     record = (repo / "nix" / "release.json").read_text()
     assert json.loads(record) == expected_record(hashes)
     assert record.endswith("}\n")
-    assert "windows" not in record
+    assert "windows" not in record and "x86_64-apple-darwin" not in record
     assert release(repo, "check-record").returncode == 0
 
 
@@ -668,6 +673,32 @@ def test_apply_fails_when_a_checksum_file_holds_no_hash_and_writes_no_file(tmp_p
     assert done.returncode == 1 and done.stdout == ""
     assert "x86_64-apple-darwin.tar.gz.sha256" in done.stderr
     assert git(repo, "status", "--porcelain") == ""
+
+
+def test_apply_checks_the_archive_of_windows_although_the_record_does_not_list_it(tmp_path):
+    repo = make_repo(tmp_path, unreleased=FILLED)
+    make_assets(tmp_path / "dist")
+    (tmp_path / "dist" / "proctor-v0.2.0-x86_64-pc-windows-msvc.zip").write_bytes(b"changed after the checksum")
+
+    done = release(repo, "apply", "--version", "0.2.0", "--date", "2026-03-04", "--assets", str(tmp_path / "dist"))
+
+    assert done.returncode == 1 and done.stdout == ""
+    assert "x86_64-pc-windows-msvc" in done.stderr
+    assert git(repo, "status", "--porcelain") == ""
+
+
+def test_check_record_fails_for_the_intel_mac_system_that_nixpkgs_dropped(tmp_path):
+    repo = make_repo(tmp_path)
+    record = good_record(tmp_path)
+    record["assets"]["x86_64-darwin"] = {
+        "url": f"{REPO_URL}/v0.2.0/proctor-v0.2.0-x86_64-apple-darwin.tar.gz",
+        "sha256": "0" * 64,
+    }
+    write_record(repo, record)
+
+    done = release(repo, "check-record")
+
+    assert done.returncode == 1 and "x86_64-darwin" in done.stderr
 
 
 def write_record(repo: Path, record: dict) -> None:
@@ -793,13 +824,19 @@ def test_the_script_as_a_command_checks_the_committed_record_of_this_repository(
     assert (done.returncode, done.stderr) == (0, "")
 
 
-def test_the_real_files_give_a_consistent_tree_after_apply_with_fake_assets(tmp_path):
+@pytest.mark.parametrize("unreleased", ["", "### Added\n\n- A thing.\n\n"], ids=["notes-from-commits", "unreleased-body"])
+def test_the_real_files_give_a_consistent_tree_after_apply_with_fake_assets(tmp_path, unreleased):
     # The release job runs `cargo test --locked` on the tree that `apply` makes. This case applies a release to a copy of
-    # the real Cargo.toml, Cargo.lock, CHANGELOG.md and release record (a version no real release has), then checks the files still agree with each other.
+    # the real Cargo.toml, Cargo.lock, CHANGELOG.md and release record (a version no real release has), then checks the
+    # files still agree with each other. The real Unreleased body changes with each merge, so the case sets it.
     repo = tmp_path / "repo"
     (repo / "nix").mkdir(parents=True)
     for name in ("Cargo.toml", "Cargo.lock", "CHANGELOG.md", "nix/release.json"):
         (repo / name).write_text((ROOT / name).read_text())
+    real = (repo / "CHANGELOG.md").read_text()
+    head, rest = real.split("## [Unreleased]\n", 1)
+    older = rest[rest.index("\n## [") :] if "\n## [" in rest else ""
+    (repo / "CHANGELOG.md").write_text(f"{head}## [Unreleased]\n\n{unreleased}{older.lstrip(chr(10))}")
     git(repo, "init", "-q", "-b", "main")
     git(repo, "add", "-A")
     git(repo, "commit", "-q", "-m", "feat: the real files")
@@ -814,7 +851,7 @@ def test_the_real_files_give_a_consistent_tree_after_apply_with_fake_assets(tmp_
     assert json.loads((repo / "nix" / "release.json").read_text()) == expected_record(hashes, "99.0.0")
     changelog = (repo / "CHANGELOG.md").read_text()
     assert changelog.index("## [Unreleased]") < changelog.index("## [99.0.0] - 2026-03-04")
-    assert "feat: the real files" in changelog
+    assert ("A thing." if unreleased else "feat: the real files") in changelog
     assert release(repo, "check-record").returncode == 0
 
 
@@ -825,11 +862,11 @@ def workflow() -> dict:
     return yaml.safe_load((ROOT / ".github" / "workflows" / "release.yml").read_text())
 
 
-def test_the_workflow_builds_the_targets_that_the_script_knows_and_no_others():
+def test_the_workflow_builds_the_targets_and_archive_types_of_the_script_and_no_others():
     matrix = workflow()["jobs"]["build"]["strategy"]["matrix"]["include"]
 
-    assert sorted(item["target"] for item in matrix) == sorted(ARCHIVES)
-    assert {item["target"]: item["archive"] for item in matrix} == {target: extension for target, (extension, _system) in ARCHIVES.items()}
+    assert {item["target"]: item["archive"] for item in matrix} == {target.triple: target.extension for target in script().TARGETS}
+    assert len(matrix) == len(script().TARGETS)
 
 
 def test_the_workflow_has_the_plan_build_and_release_jobs_the_inputs_and_the_release_concurrency_group():
@@ -845,18 +882,40 @@ def test_the_workflow_has_the_plan_build_and_release_jobs_the_inputs_and_the_rel
     assert flow["concurrency"] == {"group": "release", "cancel-in-progress": False}
 
 
+WRITE_WORDS = ("git commit", "git tag", "git push", "gh release", "attest-build-provenance")
+
+
+def writes(steps: list[dict]) -> list[int]:
+    """The positions of the steps that commit, tag, push, release or attest: a `run:` command or a `uses:` action."""
+    return [i for i, step in enumerate(steps) if any(word in step.get("run", "") + step.get("uses", "") for word in WRITE_WORDS)]
+
+
 def test_the_workflow_runs_the_suite_after_apply_and_before_each_step_that_writes_and_no_step_before_the_dry_run_stop_may_fail_and_go_on():
-    # The release commit gets no CI run of its own, so the suite step is its only test run. A later change that moves
-    # the suite before `apply`, or past a step that writes, or lets a step fail and go on, must fail this case.
+    # The release commit gets no CI run of its own, so the suite step is its only Rust test run. A later change that moves
+    # the suite before `apply`, or past a step that writes (the attestation too), or lets a step fail and go on, must fail this case.
     steps = workflow()["jobs"]["release"]["steps"]
     runs = [step.get("run", "") for step in steps]
     apply = [i for i, run in enumerate(runs) if "release.py apply" in run]
-    suite = [i for i, run in enumerate(runs) if "cargo test" in run]
-    writes = [i for i, step in enumerate(steps) if any(word in step.get("run", "") for word in ("git commit", "git tag", "git push", "gh release"))]
+    suite = [i for i, run in enumerate(runs) if "cargo test --locked" in run and "release.py check-record" in run]
+    written = writes(steps)
 
-    assert len(apply) == 1 and len(suite) == 1 and writes, (apply, suite, writes)
-    assert apply[0] < suite[0] < min(writes), (apply, suite, writes)
-    assert [step.get("name") for step in steps[: min(writes)] if step.get("continue-on-error")] == []
+    assert len(apply) == 1 and len(suite) == 1 and written, (apply, suite, written)
+    assert apply[0] < suite[0] < min(written), (apply, suite, written)
+    assert [step.get("name") for step in steps[: min(written)] if step.get("continue-on-error")] == []
+
+
+def test_the_release_job_installs_nothing_from_a_package_registry():
+    # The job holds a write token and the attestation identity. It runs the standard library, Rust and pinned actions only.
+    runs = " ".join(step.get("run", "") for step in workflow()["jobs"]["release"]["steps"])
+
+    assert not any(word in runs for word in ("pip ", "pip3", "npm ", "npx ", "cargo install", "apt-get", "curl"))
+
+
+def test_the_commit_step_fails_when_apply_changed_no_file_so_no_tag_is_made_on_an_unchanged_tree():
+    steps = workflow()["jobs"]["release"]["steps"]
+    [commit_step] = [step for step in steps if "git commit" in step.get("run", "")]
+
+    assert "git diff --quiet" in commit_step["run"] and "exit 1" in commit_step["run"] and "exit 0" not in commit_step["run"]
 
 
 def test_a_dry_run_stops_before_each_step_that_commits_tags_attests_or_releases():
@@ -866,7 +925,7 @@ def test_a_dry_run_stops_before_each_step_that_commits_tags_attests_or_releases(
     after = steps[stop + 1 :]
     assert after, "the dry run keeps its output and the real release has steps after it"
     assert [step["name"] for step in after if step.get("if") != "${{ !inputs.dry-run }}"] == []
-    writers = [step for step in steps if any(word in step.get("run", "") + step.get("uses", "") for word in ("git commit", "git tag", "git push", "gh release", "attest-build-provenance"))]
+    writers = [steps[i] for i in writes(steps)]
     assert writers and all(step.get("if") == "${{ !inputs.dry-run }}" for step in writers)
 
 

@@ -48,10 +48,11 @@ class Target(NamedTuple):
     nix_system: str | None
 
 
-# The one list of targets. `.github/workflows/release.yml` builds the same triples (a test compares them).
+# The one list of targets. `.github/workflows/release.yml` builds the same triples and archive types (a test compares them).
+# The Intel Mac archive has no Nix system: nixpkgs 26.11 dropped `x86_64-darwin`, so Intel Macs use the archive directly.
 TARGETS: tuple[Target, ...] = (
     Target("aarch64-apple-darwin", "tar.gz", "aarch64-darwin"),
-    Target("x86_64-apple-darwin", "tar.gz", "x86_64-darwin"),
+    Target("x86_64-apple-darwin", "tar.gz", None),
     Target("x86_64-unknown-linux-musl", "tar.gz", "x86_64-linux"),
     Target("aarch64-unknown-linux-musl", "tar.gz", "aarch64-linux"),
     Target("x86_64-pc-windows-msvc", "zip", None),
@@ -277,11 +278,16 @@ def archive_checksum(assets: Path, version: Version, target: Target) -> str:
 
 
 def record_text(version: Version, assets: Path) -> str:
-    """The text of `nix/release.json` for the archives in the directory `assets`: one asset for each Nix system."""
+    """The text of `nix/release.json` for the archives in the directory `assets`: one asset for each Nix system.
+
+    Each archive of each target must be in the directory with a matching `.sha256` file.
+    """
+    # Every archive is checked, also the ones that the record does not list.
+    checksums = {target: archive_checksum(assets, version, target) for target in TARGETS}
     record = {
         "version": show(version),
         "assets": {
-            target.nix_system: {"url": asset_url(version, target), "sha256": archive_checksum(assets, version, target)}
+            target.nix_system: {"url": asset_url(version, target), "sha256": checksums[target]}
             for target in TARGETS
             if target.nix_system
         },
