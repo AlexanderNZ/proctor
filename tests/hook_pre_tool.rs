@@ -2845,6 +2845,10 @@ fn a_read_result_with_fewer_lines_than_the_file_does_not_count() {
         ),
         ("one line short", cut_off(&agents, (5, 1, 6))),
         ("from line 2 to the end", cut_off(&agents, (5, 2, 6))),
+        (
+            "a count that fits but starts at line 2",
+            cut_off(&agents, (6, 2, 6)),
+        ),
         ("more lines than the file has", cut_off(&agents, (7, 1, 6))),
     ] {
         world.after_with(&read_call_of(&repo, &agents, "s-1", None), &result);
