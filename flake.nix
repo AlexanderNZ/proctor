@@ -74,8 +74,16 @@
         pkgs:
         let
           craneLib = crane.mkLib pkgs;
-          # Rust sources, Cargo files and the *.toml configuration only, so a docs edit does not rebuild.
-          src = craneLib.cleanCargoSource ./.;
+          # Rust sources, Cargo files and the *.toml configuration, so a docs edit does not rebuild,
+          # plus every file under src/rules/: the binary embeds each rule's YAML and explain.md with
+          # include_str!, and the example test reads each rule's examples (docs/design/pattern-rules.md).
+          src = nixpkgs.lib.cleanSourceWith {
+            src = ./.;
+            name = "source";
+            filter =
+              path: type:
+              craneLib.filterCargoSources path type || nixpkgs.lib.hasInfix "/src/rules/" (toString path);
+          };
           commonArgs = {
             inherit src;
             strictDeps = true;
