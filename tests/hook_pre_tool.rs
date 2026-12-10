@@ -862,29 +862,23 @@ fn an_explore_in_the_before_hook_does_not_open_the_gate() {
 }
 
 #[test]
-fn a_claude_code_explore_with_a_non_zero_exit_does_not_open_the_gate() {
-    // A harness that reports an exit status keeps a failed explore from opening
-    // the gate. Claude Code runs the after-hook for a success only, so this
-    // shape is for a harness that also runs it for a failure and reports the
-    // status in the field `exit_code` of the result.
-    let failed_responses = [
-        json!({"exit_code": 1, "stdout": "no index", "stderr": ""}),
-        json!({"exit_code": 137, "stdout": "killed", "stderr": ""}),
-        json!({"exit_code": -1, "stdout": "killed", "stderr": ""}),
-    ];
-    for response in failed_responses {
-        let world = World::new();
-        let repo = world.indexed_repo("example-repo");
+fn a_claude_code_explore_that_failed_does_not_open_the_gate() {
+    // Claude Code reports no exit status. It sends a failed call to the
+    // separate event `PostToolUseFailure`, with an `error` field and no
+    // `tool_response` (docs/design/read-first-gate.md). Only that event keeps a
+    // failed explore from opening the gate. proctor skips it, also when a
+    // configuration wires it to the after-hook.
+    let world = World::new();
+    let repo = world.indexed_repo("example-repo");
+    let mut failed = explore_call(&repo);
+    failed["hook_event_name"] = json!("PostToolUseFailure");
+    failed["error"] = json!("Command exited with non-zero status code 1");
+    failed["is_interrupt"] = json!(false);
 
-        world.after_with(&explore_call(&repo), &response);
+    assert_post_silent(&world.post_run(&failed));
 
-        assert_eq!(
-            world.markers("code-index-first"),
-            Vec::<String>::new(),
-            "{response}"
-        );
-        assert!(denied(&world.run(&grep_call(&repo))), "{response}");
-    }
+    assert_eq!(world.markers("code-index-first"), Vec::<String>::new());
+    assert!(denied(&world.run(&grep_call(&repo))));
 }
 
 #[test]
@@ -920,21 +914,15 @@ fn any_finished_codex_explore_opens_the_gate_also_one_that_failed() {
 }
 
 #[test]
-fn a_claude_code_explore_that_exited_0_opens_the_gate() {
-    let succeeded_responses = [
-        json!({"exit_code": 0, "stdout": "found 3 symbols", "stderr": ""}),
-        // No exit status in the response: a Claude Code `PostToolUse` fires on success only.
-        claude_response(),
-    ];
-    for response in succeeded_responses {
-        let world = World::new();
-        let repo = world.indexed_repo("example-repo");
+fn a_claude_code_explore_that_succeeded_opens_the_gate() {
+    // A Claude Code `PostToolUse` fires on success only, so it holds no exit status.
+    let world = World::new();
+    let repo = world.indexed_repo("example-repo");
 
-        world.after_with(&explore_call(&repo), &response);
+    world.after_with(&explore_call(&repo), &claude_response());
 
-        assert_eq!(world.markers("code-index-first").len(), 1, "{response}");
-        assert!(silent(&world.run(&grep_call(&repo))), "{response}");
-    }
+    assert_eq!(world.markers("code-index-first").len(), 1);
+    assert!(silent(&world.run(&grep_call(&repo))));
 }
 
 #[test]
@@ -1012,20 +1000,6 @@ fn the_note_that_the_after_hook_ran_is_of_one_session_and_covers_its_subagents()
     // A subagent of the session: the hook is installed for the whole session.
     let agent = raw_reason_of(&world.run(&grep_call_of(&repo, "s-1", Some("agent-a")))).unwrap();
     assert_eq!(agent, format!("{CODE_INDEX_REASON}\n\n{RETRY_NOTE}"));
-}
-
-#[test]
-fn a_failed_call_also_shows_that_the_after_hook_ran() {
-    let world = World::new();
-    let repo = world.indexed_repo("example-repo");
-    world.after_with(
-        &explore_call(&repo),
-        &json!({"exit_code": 1, "stdout": "no index", "stderr": ""}),
-    );
-
-    let raw = raw_reason_of(&world.run(&grep_call(&repo))).unwrap();
-
-    assert_eq!(raw, format!("{CODE_INDEX_REASON}\n\n{RETRY_NOTE}"));
 }
 
 #[test]
@@ -3162,9 +3136,9 @@ fn a_cat_that_failed_or_printed_less_than_the_file_does_not_count() {
 
     for (name, command, response) in [
         (
-            "a non-zero exit",
+            "an error message in the output of a failed cat",
             "cat AGENTS.md",
-            json!({"exit_code": 1, "stdout": "one\ntwo\n", "stderr": ""}),
+            cat_result("cat: AGENTS.md: No such file or directory"),
         ),
         ("shortened output", "cat AGENTS.md", cat_result("one")),
         ("different output", "cat AGENTS.md", cat_result("one\nTWO")),

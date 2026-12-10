@@ -48,7 +48,7 @@ Every harness proctor supports has both moments:
 | Harness | Before | After | Failed calls |
 |---|---|---|---|
 | Claude Code | `PreToolUse` | `PostToolUse` | go to a separate `PostToolUseFailure` event, which proctor doesn't listen to |
-| Codex | `PreToolUse` | `PostToolUse` | a shell command that exits non-zero still fires `PostToolUse`, and its result holds the output text only, with no exit status. proctor can't tell a failed command from a success. For a `cat` read this is safe: proctor compares the output with the file on disk, and a failed `cat` can't match it. For `codegraph explore` it isn't: in Codex, any finished explore opens the code-index gate, also a failed one (maintainer ruling, 2026-12-11). Only a harness that reports an exit status (Claude Code) keeps a failed explore from opening the gate |
+| Codex | `PreToolUse` | `PostToolUse` | a shell command that exits non-zero still fires `PostToolUse`, and its result holds the output text only, with no exit status. proctor can't tell a failed command from a success. For a `cat` read this is safe: proctor compares the output with the file on disk, and a failed `cat` can't match it. For `codegraph explore` it isn't: in Codex, any finished explore opens the code-index gate, also a failed one (maintainer ruling, 2026-12-11). Only a harness that does not run the after-hook for a failed call (Claude Code) keeps a failed explore from opening the gate. No supported harness reports an exit status to proctor |
 | OpenCode | `tool.execute.before` | `tool.execute.after` | to confirm from the OpenCode source |
 
 Sources: the Claude Code hooks reference (code.claude.com/docs/en/hooks), the Codex hooks reference (developers.openai.com/codex/hooks), and the OpenCode plugin docs, all read on 2026-12-10.
@@ -155,7 +155,7 @@ Black-box tests, run against the built binary, like the precondition gate's:
 4. A read counts only in the after-hook. The before-hook sees a Read and records nothing, and the after-hook records it.
 5. A Read result that holds fewer lines than the file doesn't count, whatever the `offset` and `limit` were. A complete result does.
 6. `cat AGENTS.md` that exits 0 with the whole file counts. A non-zero exit, shortened output, `cat AGENTS.md | head` and `head AGENTS.md` don't.
-7. `codegraph explore` opens the code-index gate only in the after-hook. A harness that reports a non-zero exit status keeps the gate closed. Codex reports no exit status, so there any finished explore opens the gate.
+7. `codegraph explore` opens the code-index gate only in the after-hook. Claude Code keeps the gate closed for a failed explore, because it runs the after-hook for a success only (and proctor skips a `PostToolUseFailure` input). Codex runs the after-hook also for a failed command and reports no exit status, so there any finished explore opens the gate.
 8. The before-hook writes no file, ever.
 9. The after-hook prints nothing and exits 0 on every input, including input it can't parse.
 10. In a session where the after-hook has never run, a refused edit says the post-tool hook isn't installed.

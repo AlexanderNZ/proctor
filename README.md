@@ -37,7 +37,7 @@ Claude Code, in `.claude/settings.json` or in your user settings:
 
 Codex takes the same two entries in its `hooks.json`. Write no `matcher` on either entry: proctor's own configuration decides which tools matter. `proctor hook post-tool` prints nothing, so it never changes what the agent sees of a tool result.
 
-A harness runs `PostToolUse` after a tool call that succeeded. For Claude Code that is every call that did not fail. For a Codex shell command, proctor opens a gate only when the command exited with status 0, if Codex reports the status.
+No supported harness reports an exit status to proctor. Claude Code runs `PostToolUse` for a tool call that succeeded only: it sends a failed call to a separate event, `PostToolUseFailure`, so a failed `codegraph explore` does not open the code-index gate. Codex runs `PostToolUse` also for a shell command that failed, and its result is the output text only, with no exit status. So in Codex, any finished `codegraph explore` opens the code-index gate, also one that failed. A failed `cat` does not count as a read, because proctor compares its output with the file on disk.
 
 ## Build from source
 

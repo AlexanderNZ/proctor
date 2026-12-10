@@ -165,16 +165,13 @@ fn edit_or_other(tool_name: &str, path: Option<&str>) -> Tool {
     }
 }
 
+/// The event that Claude Code sends for a tool call that failed.
+const FAILURE_EVENT: &str = "PostToolUseFailure";
+
 /// One tool call that finished, as the `PostToolUse` input reports it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FinishedCall {
     pub call: ToolCall,
-    /// The exit status of a shell command, when the harness reports one.
-    /// Claude Code runs `PostToolUse` for a call that succeeded only, and
-    /// reports no status. Codex runs it also for a command that exited with a
-    /// non-zero status, and its result holds the output text only, with no
-    /// status. So with Codex a failed command cannot be told from a success.
-    pub exit_code: Option<i64>,
     /// What a Read returned, when the result holds it.
     pub read: Option<ReadResult>,
     /// The texts that the result may hold as the output of a shell command:
@@ -204,29 +201,31 @@ impl ReadResult {
 }
 
 impl FinishedCall {
-    /// Read a `PostToolUse` input. Returns `None` when `ToolCall::parse` does.
+    /// Read a `PostToolUse` input. Returns `None` when `ToolCall::parse` does,
+    /// and for a `PostToolUseFailure` input.
+    ///
+    /// No supported harness reports an exit status. Claude Code sends a failed
+    /// call to `PostToolUseFailure`, so its `PostToolUse` is for a success only.
+    /// Codex runs `PostToolUse` also for a command that failed, and its result
+    /// is the output text only. So with Codex a failed command cannot be told
+    /// from a success.
     #[must_use]
     pub fn parse(stdin: &[u8]) -> Option<Self> {
         let Value::Object(input) = serde_json::from_slice(stdin).ok()? else {
             return None;
         };
+        if input.get("hook_event_name").and_then(Value::as_str) == Some(FAILURE_EVENT) {
+            return None;
+        }
         let call = ToolCall::from_object(&input)?;
         let response = input.get("tool_response");
-        let exit_code = response.and_then(exit_code_of);
         let read = response.and_then(read_result_of);
         let output_texts = response.map(output_texts_of).unwrap_or_default();
         Some(Self {
             call,
-            exit_code,
             read,
             output_texts,
         })
-    }
-
-    /// False when the harness reported a non-zero exit status.
-    #[must_use]
-    pub fn succeeded(&self) -> bool {
-        self.exit_code.is_none_or(|code| code == 0)
     }
 }
 
@@ -264,14 +263,6 @@ fn output_texts_of(response: &Value) -> Vec<String> {
         }
         _ => Vec::new(),
     }
-}
-
-/// The exit status in a `tool_response`: the `exit_code` field of an object.
-/// This serves a harness that reports a status. A Codex shell result is the
-/// output text only (docs/design/read-first-gate.md), so it has no status, and
-/// proctor does not read one from its text.
-fn exit_code_of(response: &Value) -> Option<i64> {
-    response.get("exit_code")?.as_i64()
 }
 
 #[derive(Serialize)]

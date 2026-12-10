@@ -380,9 +380,9 @@ pub fn decide(
 }
 
 /// Record one tool call that finished: leave the note that the after-hook ran,
-/// then open each gate that the call opens, unless the harness reported a
-/// non-zero exit status. Codex reports no status, so there every finished call
-/// opens the gate that it opens, also a failed one. This
+/// then open each gate that the call opens. No supported harness reports an
+/// exit status, so a call that the harness ran the after-hook for opens the
+/// gate that it opens, also a failed Codex command. This
 /// happens whatever `when` says: an opener outside the guarded repository also
 /// opens the gate. A full read of a file that a gate lists leaves a marker for
 /// that file, and that is all it writes for a read gate: the gate is open
@@ -400,9 +400,6 @@ pub fn record(
     }
     let session = &finished.call.session;
     markers.note_post_tool_ran(session);
-    if !finished.succeeded() {
-        return;
-    }
     let read = read_file(finished, top_level);
     for gate in &gates.gates {
         match &gate.opens_on {
