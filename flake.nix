@@ -140,7 +140,8 @@
 
           fmt = b.craneLib.cargoFmt { inherit (b) src; };
 
-          nextest = b.craneLib.cargoNextest withArtifacts;
+          # `proctor check` lists files with `git ls-files`, and its tests make git repositories.
+          nextest = b.craneLib.cargoNextest (withArtifacts // { nativeBuildInputs = [ pkgs.git ]; });
 
           doc = b.craneLib.cargoDoc (
             withArtifacts
