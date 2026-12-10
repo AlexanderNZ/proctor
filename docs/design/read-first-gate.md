@@ -122,18 +122,17 @@ A Read is never refused. An agent can always read its way out of the gate.
  src
  ├── cli.rs       # ~ a second hook command: `proctor hook post-tool`
  ├── hook.rs      # ~ pre-tool only decides; post-tool only records
- ├── harness.rs   # ~ new tool kinds: Read { path, range } and Edit { path }, and the after-event: the tool plus its result
+ ├── harness.rs   # ~ new tool kinds: Read { path } and Edit { path }, and the after-event: the tool plus its result
  ├── gate.rs      # ~ ActionClass::SourceEdit(PathSet), Opener::Read(Vec<RepoPath>), `when` optional
 +├── paths.rs     # RepoPath (a checked, repository-relative path) and PathSet (include and except globs)
- ├── marker.rs    # ~ records each full read and each finished opener command, then opens the gate on the last one
+ ├── marker.rs    # ~ a store: one marker per full read and one per finished opener command; a read gate is open when no listed file is unread
  └── config.rs    # ~ the table form of `guards`, the `read` list, the optional `when`
 ```
 
 The harness setup gains one entry: `proctor hook post-tool` on the after-event, with no matcher, beside the existing `proctor hook pre-tool`.
 
 ```rust
-pub enum Tool { Grep, Glob, Shell { command: String }, Read { path: PathBuf, range: ReadRange }, Edit { path: PathBuf }, Other { name: String } }
-pub enum ReadRange { Whole, Lines { offset: u64, limit: Option<u64> } }
+pub enum Tool { Grep, Glob, Shell { command: String }, Read { path: PathBuf }, Edit { path: PathBuf }, Other { name: String } }
 pub enum ActionClass { CodeSearch, SourceEdit(PathSet) }
 pub enum Opener { Command(Vec<String>), Read(Vec<RepoPath>) }
 ```

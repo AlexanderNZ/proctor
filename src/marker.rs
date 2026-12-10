@@ -11,7 +11,6 @@
 //! Only the after-hook writes. Each method that writes takes `&mut self`, and
 //! the before-hook holds a shared reference.
 
-use std::cmp::Ordering;
 use std::fmt::Write;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -89,11 +88,18 @@ impl MarkerStore {
             .is_some_and(|directory| directory.join(key(&session.without_agent())).exists())
     }
 
-    /// True when the marker of `session` for `gate` exists. This only reads.
+    /// True when `gate` is open for `session`. A gate that opens on a command is
+    /// open when its marker exists. A gate that opens on reads is open when no
+    /// listed file is unread, so a file added to the list closes it again. This
+    /// only reads.
     #[must_use]
     pub fn is_open(&self, gate: &Gate, session: &SessionKey) -> bool {
-        self.gate_dir(gate)
-            .is_some_and(|directory| directory.join(key(session)).exists())
+        match &gate.opens_on {
+            Opener::Read(_) => self.unread(gate, session).is_empty(),
+            Opener::Command(_) => self
+                .gate_dir(gate)
+                .is_some_and(|directory| directory.join(key(session)).exists()),
+        }
     }
 
     /// The files that `gate` opens on, and that `session` did not read in full
@@ -199,9 +205,7 @@ fn prune(directory: &Path, keep: &Path) {
     prune_before(directory, keep, limit);
 }
 
-/// A file counts as old when its change time is before `limit`. The test is a
-/// `cmp`, so no mutant swaps `<` for `<=`: a time equal to the limit to the
-/// nanosecond cannot be made in a test.
+/// A file counts as old when its change time is before `limit`.
 fn prune_before(directory: &Path, keep: &Path, limit: SystemTime) {
     let Ok(entries) = fs::read_dir(directory) else {
         return;
@@ -215,11 +219,7 @@ fn prune_before(directory: &Path, keep: &Path, limit: SystemTime) {
             prune_before(&path, keep, limit);
             // It fails when the directory still holds a marker, such as `keep`.
             let _ = fs::remove_dir(&path);
-        } else if path != keep
-            && metadata
-                .modified()
-                .is_ok_and(|modified| matches!(modified.cmp(&limit), Ordering::Less))
-        {
+        } else if path != keep && metadata.modified().is_ok_and(|modified| modified < limit) {
             // Another hook process may have removed it first.
             let _ = fs::remove_file(&path);
         }

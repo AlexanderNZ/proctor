@@ -54,8 +54,9 @@ pub enum Tool {
         /// The path the call gives: absolute, or relative to the working directory.
         path: PathBuf,
     },
-    /// The Read tool, on one file. The request holds no more than the path: what
-    /// the read returned is in the result of the finished call.
+    /// The Read tool, on one file. The value keeps only the path, not the
+    /// `offset` and `limit` of the request: what the read returned is in the
+    /// result of the finished call.
     Read {
         /// The path the call gives: absolute, or relative to the working directory.
         path: PathBuf,

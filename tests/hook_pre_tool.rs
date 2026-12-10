@@ -3315,3 +3315,33 @@ fn a_cat_counts_when_its_text_has_windows_line_ends_or_the_result_is_a_json_text
     );
     assert!(silent(&world.run(&edit_in(&repo))));
 }
+
+#[test]
+fn a_file_added_to_the_read_list_closes_a_gate_that_was_open() {
+    let world = World::bare();
+    let repo = read_repo(&world);
+    let agents = repo.join("AGENTS.md");
+    let foundations = repo.join("docs").join("foundations.md");
+    world.after_with(
+        &read_call_of(&repo, &agents, "s-1", None),
+        &agents_whole(&repo),
+    );
+    world.after_with(
+        &read_call_of(&repo, &foundations, "s-1", None),
+        &foundations_whole(&repo),
+    );
+    assert!(silent(&world.run(&edit_in(&repo))), "both files read");
+
+    write(
+        &repo.join(".proctor").join("config.toml"),
+        &READ_GATE.replace(
+            r#""docs/foundations.md"]"#,
+            r#""docs/foundations.md", "CONTEXT.md"]"#,
+        ),
+    );
+    assert_eq!(
+        reason_of(&world.run(&edit_in(&repo))),
+        Some(read_refusal("CONTEXT.md")),
+        "the new file is unread, so the gate is closed again"
+    );
+}
