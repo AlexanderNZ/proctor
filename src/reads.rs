@@ -16,8 +16,11 @@ use crate::shell;
 /// - A shell command that is a lone `cat <file>` counts when its output is the
 ///   text of the file on disk. A command with a pipe, an option, a second
 ///   file or a second command does not count, and neither does output that
-///   the harness shortened. A command that failed does not reach this
-///   function: the caller checks the exit status first.
+///   the harness shortened. The caller drops a command that the harness
+///   reports with a non-zero exit status. A harness that reports no exit
+///   status (Codex, with a plain text result) can send a failed command
+///   here. The comparison of the output with the file on disk then rejects
+///   it, because an error message is not the text of the file.
 ///
 /// A call with no working directory reads no file: its paths have no base.
 #[must_use]
