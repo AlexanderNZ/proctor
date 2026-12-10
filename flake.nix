@@ -26,6 +26,50 @@
       ];
       forEachSystem = f: nixpkgs.lib.genAttrs systems (system: f nixpkgs.legacyPackages.${system});
 
+      # The release record (docs/design/release.md): the archives of the latest release, with their hashes.
+      # `scripts/release.py apply` writes it in the release commit. It has no asset until the first release.
+      release = builtins.fromJSON (builtins.readFile ./nix/release.json);
+
+      # The release binary for one system, with no compiler and no test. A system with no asset has none.
+      binaryPackage =
+        pkgs:
+        let
+          asset = release.assets.${pkgs.stdenv.hostPlatform.system} or null;
+        in
+        nixpkgs.lib.optionalAttrs (asset != null) {
+          proctor-bin = pkgs.stdenvNoCC.mkDerivation {
+            pname = "proctor-bin";
+            inherit (release) version;
+            src = pkgs.fetchurl {
+              inherit (asset) url sha256;
+            };
+            dontConfigure = true;
+            dontBuild = true;
+            # The archive holds one directory with `proctor`, LICENSE and README.md.
+            installPhase = ''
+              runHook preInstall
+              install -Dm755 proctor "$out/bin/proctor"
+              runHook postInstall
+            '';
+            # The file stays as built, so a macOS signature stays valid. The Linux binaries are static.
+            dontFixup = true;
+            meta.mainProgram = "proctor";
+          };
+        };
+
+      # The files that the release checks read.
+      releaseSource = nixpkgs.lib.fileset.toSource {
+        root = ./.;
+        fileset = nixpkgs.lib.fileset.unions [
+          ./scripts
+          ./nix
+          ./CHANGELOG.md
+          ./Cargo.toml
+          ./Cargo.lock
+          ./.github/workflows/release.yml
+        ];
+      };
+
       build =
         pkgs:
         let
@@ -59,10 +103,14 @@
         };
     in
     {
-      packages = forEachSystem (pkgs: rec {
-        proctor = (build pkgs).proctor;
-        default = proctor;
-      });
+      packages = forEachSystem (
+        pkgs:
+        rec {
+          proctor = (build pkgs).proctor;
+          default = proctor;
+        }
+        // binaryPackage pkgs
+      );
 
       checks = forEachSystem (
         pkgs:
@@ -100,6 +148,35 @@
             inherit (b) src;
             inherit advisory-db;
           };
+
+          # The release record parses, and each asset belongs to the release that the record names. No download.
+          release-record =
+            pkgs.runCommand "release-record" { nativeBuildInputs = [ pkgs.python3 ]; }
+              ''
+                python3 ${releaseSource}/scripts/release.py --repo ${releaseSource} check-record
+                touch $out
+              '';
+
+          # The tests of scripts/release.py, and of the release workflow's order of steps.
+          release-script =
+            pkgs.runCommand "release-script"
+              {
+                nativeBuildInputs = [
+                  (pkgs.python3.withPackages (ps: [
+                    ps.pytest
+                    ps.pyyaml
+                  ]))
+                  pkgs.git
+                ];
+              }
+              ''
+                export HOME="$TMPDIR"
+                cp -r ${releaseSource} source
+                chmod -R u+w source
+                cd source
+                python -m pytest -p no:cacheprovider scripts/tests
+                touch $out
+              '';
         }
       );
 
@@ -111,6 +188,10 @@
             pkgs.cargo-mutants
             pkgs.cargo-deny
             pkgs.cargo-audit
+            (pkgs.python3.withPackages (ps: [
+              ps.pytest
+              ps.pyyaml
+            ]))
           ];
         };
       });
