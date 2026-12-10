@@ -5,3 +5,5 @@
 /.direnv/
 /.envrc.local
 /.claude/worktrees/
+__pycache__/
+/.pytest_cache/
