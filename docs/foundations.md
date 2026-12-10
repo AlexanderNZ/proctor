@@ -91,6 +91,13 @@ These follow the research recommendations and need no new ruling. Any line can b
 - PreToolUse gates in an opted-in repository fail closed: an internal error prints a deny that names the error, so a broken configuration is visible at once. The CodeGraph precondition's behaviour follows an existing reference hook written in Python, whose 39 test cases become the port's acceptance tests, except where Scope rules 5 and 6 change it.
 - No visual design for v1. Snapshot tests specify the terminal output better than mockups. A review dashboard may go to Claude Design once report-only data exists.
 
+## Rule and language decisions (2026-12-10)
+
+- **A rule ticket covers every supported language.** The rule is the unit of work and a language is a translation of it, so one ticket holds one rule's whole context. A ticket that adds a language adds the patterns of every existing rule for it.
+- **Rust is the first language of the check engine,** so proctor checks its own code from the first rule. Java and TypeScript follow, then C#.
+- **proctor builds proctor from its last release.** Agents working on proctor are gated by the released binary (installed by a consumer configuration), never by the binary they are changing. proctor's CI also runs the freshly built `proctor check` on proctor itself.
+- **The plan is the accepted design document.** Work starts from a design in `docs/design/` that a maintainer accepted. Tickets are slices of an accepted design, and a delegate run implements a batch of them.
+
 ## Build order
 
 1. **Foundation** (coordinator, hotspot files): the crane flake and checks, `.envrc`, `Cargo.toml` with lints and MSRV, `clippy.toml`, `deny.toml`, CI (Nix and the cargo matrix), the neutrality check, this repository's CLAUDE.md, README and `docs/agents/delegation.md`, and the agent pair from `agent-definitions bootstrap`.
