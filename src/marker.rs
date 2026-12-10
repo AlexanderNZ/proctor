@@ -231,6 +231,26 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_marker_exactly_as_old_as_the_limit_is_kept_and_an_older_one_is_removed() {
+        let directory = std::env::temp_dir().join(format!("proctor-prune-{}", std::process::id()));
+        fs::create_dir_all(&directory).unwrap();
+        let limit = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000);
+        let at_limit = directory.join("at-limit");
+        let older = directory.join("older");
+        for (path, modified) in [(&at_limit, limit), (&older, limit - Duration::from_secs(1))] {
+            let file = fs::File::create(path).unwrap();
+            file.set_modified(modified).unwrap();
+        }
+        let keep = directory.join("keep");
+
+        prune_before(&directory, &keep, limit);
+
+        let kept = (at_limit.exists(), older.exists());
+        fs::remove_dir_all(&directory).unwrap();
+        assert_eq!(kept, (true, false));
+    }
+
+    #[test]
     fn the_key_is_the_sha256_of_session_zero_byte_agent() {
         // printf 's-1\0' | shasum -a 256
         assert_eq!(
