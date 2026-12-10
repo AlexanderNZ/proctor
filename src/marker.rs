@@ -190,8 +190,7 @@ fn create_file(directory: &Path, prune_root: &Path, name: &str) {
 }
 
 /// Remove the markers older than seven days, except `keep`, in `directory` and
-/// in the directories below it. A directory that this leaves empty is removed,
-/// except the one that holds `keep`.
+/// in the directories below it. A directory that this leaves empty is removed.
 fn prune(directory: &Path, keep: &Path) {
     let Some(limit) = SystemTime::now().checked_sub(MAX_AGE) else {
         return;
@@ -210,10 +209,8 @@ fn prune_before(directory: &Path, keep: &Path, limit: SystemTime) {
         };
         if metadata.is_dir() {
             prune_before(&path, keep, limit);
-            if !keep.starts_with(&path) {
-                // It fails when the directory still holds a marker.
-                let _ = fs::remove_dir(&path);
-            }
+            // It fails when the directory still holds a marker, such as `keep`.
+            let _ = fs::remove_dir(&path);
         } else if path != keep && metadata.modified().is_ok_and(|modified| modified < limit) {
             // Another hook process may have removed it first.
             let _ = fs::remove_file(&path);

@@ -3288,3 +3288,26 @@ fn a_listed_path_with_dot_folders_names_the_same_file() {
 
     assert!(silent(&world.run(&edit_in(&repo))));
 }
+
+#[test]
+fn a_cat_counts_when_its_text_has_windows_line_ends_or_the_result_is_a_json_text() {
+    let world = World::bare();
+    let repo = read_repo(&world);
+    write(&repo.join("AGENTS.md"), "one\r\ntwo\r\n");
+
+    world.after_with(
+        &bash_call(&repo, "cat AGENTS.md"),
+        &cat_result("one\r\ntwo"),
+    );
+    assert_eq!(
+        reason_of(&world.run(&edit_in(&repo))),
+        Some(read_refusal("docs/foundations.md")),
+        "the trailing line end of the file is not part of the compare"
+    );
+
+    world.after_with(
+        &codex_bash(&repo, "cat docs/foundations.md", "s-1", None),
+        &json!(r#"{"output":"first\nsecond\nthird\n","metadata":{"exit_code":0,"duration_seconds":0.1}}"#),
+    );
+    assert!(silent(&world.run(&edit_in(&repo))));
+}

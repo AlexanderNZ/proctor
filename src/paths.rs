@@ -96,9 +96,6 @@ impl TryFrom<String> for RepoPath {
     type Error = String;
 
     fn try_from(text: String) -> Result<Self, Self::Error> {
-        if text.is_empty() {
-            return Err("a file path is empty".to_owned());
-        }
         if leaves_the_repository(&text) {
             return Err(format!(
                 "the file path {text:?} must be relative to the repository, with no leading `/` and no `..`"
@@ -106,7 +103,9 @@ impl TryFrom<String> for RepoPath {
         }
         let path = normalised(Path::new(&text));
         if path.as_os_str().is_empty() {
-            return Err(format!("the file path {text:?} names no file"));
+            return Err(format!(
+                "the file path {text:?} names no file (it is empty, or only dots)"
+            ));
         }
         Ok(Self(path))
     }
