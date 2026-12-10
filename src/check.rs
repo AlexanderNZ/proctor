@@ -1,0 +1,210 @@
+//! `proctor check`: find the files git would commit, run the rules that the
+//! repository turned on, and report (docs/design/check-engine.md).
+//!
+//! Only [`sources`] runs a process (`git ls-files`) and reads source files.
+//! [`find`] takes plain values.
+
+use std::collections::BTreeSet;
+use std::fmt;
+use std::fs;
+use std::path::Path;
+use std::process::Command;
+use std::time::Instant;
+
+use crate::config::{self, EnabledRule};
+use crate::finding::{Finding, Level};
+use crate::language::Language;
+use crate::output;
+use crate::pattern::{LanguagePattern, Pattern, PatternError};
+use crate::rules::RuleKind;
+
+/// What `proctor check` ends with: the text for each stream and the exit code.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Report {
+    /// The findings, and nothing else, so a tool can pipe them.
+    pub stdout: String,
+    /// Everything else: the summary, the opt-in notice and errors.
+    pub stderr: String,
+    /// 0: no required finding. 1: at least one. 2: proctor could not do its job.
+    pub exit_code: u8,
+}
+
+impl Report {
+    fn failed(message: &dyn fmt::Display) -> Self {
+        Self {
+            stdout: String::new(),
+            stderr: format!("proctor: error: {message}\n"),
+            exit_code: 2,
+        }
+    }
+}
+
+/// A source file that a rule can check.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Source {
+    /// From the top of the repository, with `/` between folders.
+    pub path: String,
+    pub language: Language,
+    pub text: String,
+}
+
+/// Something that stops the check from running: git, the disk or a pattern.
+#[derive(Debug, PartialEq, Eq)]
+pub struct CheckError(String);
+
+impl fmt::Display for CheckError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for CheckError {}
+
+impl From<PatternError> for CheckError {
+    fn from(error: PatternError) -> Self {
+        // A pattern that does not parse is a defect in proctor, so the message says so.
+        Self(format!("this is a bug in proctor: {error}"))
+    }
+}
+
+/// Run the check for the repository that holds `cwd`. `strict` makes a flagged
+/// finding fail the check, like a required one.
+#[must_use]
+pub fn run(cwd: &Path, strict: bool) -> Report {
+    let started = Instant::now();
+    let Some(top_level) = config::top_level(cwd) else {
+        return Report::failed(&"the current folder is not inside a git repository");
+    };
+    if !top_level.join(".proctor").is_dir() {
+        return Report {
+            stdout: String::new(),
+            stderr: "proctor: this repository has not opted in: it has no .proctor/ folder, so nothing was checked\n"
+                .to_owned(),
+            exit_code: 0,
+        };
+    }
+    let enabled = match config::rules(&config::repository_file(&top_level)) {
+        Ok(enabled) => enabled,
+        Err(error) => return Report::failed(&error),
+    };
+    let sources = match sources(&top_level) {
+        Ok(sources) => sources,
+        Err(error) => return Report::failed(&error),
+    };
+    let findings = match find(&enabled, &sources) {
+        Ok(findings) => findings,
+        Err(error) => return Report::failed(&error),
+    };
+    let blocking = findings
+        .iter()
+        .any(|finding| finding.level == Level::Required || strict);
+    Report {
+        stdout: output::concise(&findings),
+        stderr: output::summary(&findings, sources.len(), started.elapsed()),
+        exit_code: u8::from(blocking),
+    }
+}
+
+/// Every file that git would commit and that a rule can check: tracked files,
+/// and new files that `.gitignore` does not exclude. A tracked file that is
+/// gone from the working tree is skipped. The result is sorted by path.
+///
+/// # Errors
+///
+/// A [`CheckError`] when git cannot list the files, or when a source file
+/// cannot be read as UTF-8 text.
+pub fn sources(top_level: &Path) -> Result<Vec<Source>, CheckError> {
+    let listing = Command::new("git")
+        .args([
+            "ls-files",
+            "-z",
+            "--cached",
+            "--others",
+            "--exclude-standard",
+        ])
+        .current_dir(top_level)
+        .output()
+        .map_err(|error| CheckError(format!("cannot run git: {error}")))?;
+    if !listing.status.success() {
+        return Err(CheckError(format!(
+            "git ls-files failed: {}",
+            String::from_utf8_lossy(&listing.stderr).trim()
+        )));
+    }
+    let paths: BTreeSet<&[u8]> = listing
+        .stdout
+        .split(|byte| *byte == 0)
+        .filter(|path| !path.is_empty())
+        .collect();
+
+    let mut sources = Vec::new();
+    for path in paths {
+        let path = std::str::from_utf8(path).map_err(|_| {
+            CheckError(format!(
+                "git lists a path that is not UTF-8: {}",
+                String::from_utf8_lossy(path)
+            ))
+        })?;
+        let Some(language) = Language::of_path(path) else {
+            continue;
+        };
+        let file = top_level.join(path);
+        // A deleted file, a submodule folder and a broken link are not sources.
+        if !file.is_file() {
+            continue;
+        }
+        let bytes = fs::read(&file)
+            .map_err(|error| CheckError(format!("{path}: cannot read the file: {error}")))?;
+        let text = String::from_utf8(bytes)
+            .map_err(|_| CheckError(format!("{path}: the file is not valid UTF-8")))?;
+        sources.push(Source {
+            path: path.to_owned(),
+            language,
+            text,
+        });
+    }
+    Ok(sources)
+}
+
+/// The findings of the enabled rules in the sources, sorted by file, line and
+/// rule (then by column). Each pattern is parsed once.
+///
+/// # Errors
+///
+/// A [`CheckError`] when a rule's pattern does not parse.
+pub fn find<'a>(
+    enabled: &[EnabledRule],
+    sources: &'a [Source],
+) -> Result<Vec<Finding<'a>>, CheckError> {
+    let mut compiled: Vec<(EnabledRule, Vec<(Language, Pattern)>)> = Vec::new();
+    for entry in enabled {
+        let RuleKind::Pattern(patterns) = entry.rule.kind;
+        let patterns = patterns
+            .iter()
+            .map(|pattern: &LanguagePattern| Ok((pattern.language, pattern.compile()?)))
+            .collect::<Result<Vec<_>, PatternError>>()?;
+        compiled.push((*entry, patterns));
+    }
+
+    let mut findings = Vec::new();
+    for source in sources {
+        for (entry, patterns) in &compiled {
+            for (_, pattern) in patterns
+                .iter()
+                .filter(|(language, _)| *language == source.language)
+            {
+                findings.extend(pattern.find(&source.text).into_iter().map(|found| Finding {
+                    rule: entry.rule,
+                    level: entry.level,
+                    path: &source.path,
+                    line: found.line,
+                    column: found.column,
+                }));
+            }
+        }
+    }
+    findings.sort_by(|a, b| {
+        (a.path, a.line, a.rule.id, a.column).cmp(&(b.path, b.line, b.rule.id, b.column))
+    });
+    Ok(findings)
+}

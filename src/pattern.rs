@@ -68,6 +68,8 @@ pub struct Pattern {
 pub struct Match {
     /// The line, counted from 1.
     pub line: usize,
+    /// The column, counted from 1 in characters.
+    pub column: usize,
 }
 
 impl LanguagePattern {
@@ -107,8 +109,12 @@ impl Pattern {
         let root = self.language.grammar().ast_grep(source);
         root.root()
             .find_all(&self.matcher)
-            .map(|found| Match {
-                line: found.start_pos().line() + 1,
+            .map(|found| {
+                let start = found.start_pos();
+                Match {
+                    line: start.line() + 1,
+                    column: start.column(found.get_node()) + 1,
+                }
             })
             .collect()
     }

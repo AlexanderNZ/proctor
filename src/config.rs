@@ -1,13 +1,17 @@
 //! Finding and reading the configuration: the environment's paths, the git top
-//! level, and the two TOML files that hold gates.
+//! level, and the two TOML files. Both hold gates. Only the repository file
+//! holds the `[rules]` table, which says which rules are on.
 //!
 //! Nothing here runs a process. The files are read on each call.
 
+use std::fmt;
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
+use crate::finding::Level;
 use crate::gate::{ActionClass, BrokenGate, Condition, Gate, GateId, Gates, Opener};
+use crate::rules::{REGISTRY, RuleSpec};
 
 /// The environment variables that name a directory. Each is `None` when it is
 /// unset or empty.
@@ -76,8 +80,12 @@ pub fn repository_file(top_level: &Path) -> PathBuf {
 /// user file replaces it, also when the repository gate is broken.
 #[must_use]
 pub fn load(user_file: Option<&Path>, repository_file: Option<&Path>) -> Gates {
-    let user = user_file.map(load_file).unwrap_or_default();
-    let repository = repository_file.map(load_file).unwrap_or_default();
+    let user = user_file
+        .map(|file| load_file(file, &[]))
+        .unwrap_or_default();
+    let repository = repository_file
+        .map(|file| load_file(file, &[RULES_KEY]))
+        .unwrap_or_default();
 
     let replaced = |id: &GateId| {
         repository.gates.iter().any(|gate| gate.id == *id)
@@ -95,7 +103,12 @@ pub fn load(user_file: Option<&Path>, repository_file: Option<&Path>) -> Gates {
     Gates { gates, broken }
 }
 
-fn load_file(file: &Path) -> Gates {
+/// The top-level key of the table that turns rules on.
+const RULES_KEY: &str = "rules";
+
+/// Read the gates of one file. `other_keys` are top-level keys, besides `gate`,
+/// that the file may hold: another reader owns them.
+fn load_file(file: &Path, other_keys: &[&str]) -> Gates {
     let text = match fs::read_to_string(file) {
         Ok(text) => text,
         Err(error) if error.kind() == ErrorKind::NotFound => return Gates::default(),
@@ -105,10 +118,15 @@ fn load_file(file: &Path) -> Gates {
         Ok(table) => table,
         Err(error) => return broken_file(file, &error.to_string()),
     };
-    if let Some(key) = table.keys().find(|key| key.as_str() != "gate") {
+    if let Some(key) = unknown_top_level_key(&table, other_keys) {
+        let holds = if other_keys.is_empty() {
+            "`[[gate]]` tables only"
+        } else {
+            "`[[gate]]` tables and the `[rules]` table"
+        };
         return broken_file(
             file,
-            &format!("unknown top-level key `{key}`; the file holds `[[gate]]` tables only"),
+            &format!("unknown top-level key `{key}`; the file holds {holds}"),
         );
     }
     let Some(entries) = table.get("gate") else {
@@ -135,6 +153,14 @@ fn load_file(file: &Path) -> Gates {
         }
     }
     loaded
+}
+
+/// A top-level key that is not `gate` and not one of `other_keys`.
+fn unknown_top_level_key<'a>(table: &'a toml::Table, other_keys: &[&str]) -> Option<&'a str> {
+    table
+        .keys()
+        .map(String::as_str)
+        .find(|key| *key != "gate" && !other_keys.contains(key))
 }
 
 fn broken_file(file: &Path, message: &str) -> Gates {
@@ -188,4 +214,92 @@ fn gate_from(entry: &toml::Value) -> Result<Gate, String> {
         )),
         Opener::Command(_) | Opener::Read(_) => Ok(gate),
     }
+}
+
+/// A rule that the repository turned on, and the level it chose.
+#[derive(Debug, Clone, Copy)]
+pub struct EnabledRule {
+    pub rule: &'static RuleSpec,
+    pub level: Level,
+}
+
+/// A repository file whose `[rules]` table proctor cannot use. The message
+/// names the file, and the key when one is at fault.
+#[derive(Debug, PartialEq, Eq)]
+pub struct RulesError(String);
+
+impl fmt::Display for RulesError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for RulesError {}
+
+/// The rules that the repository file turns on, in the order of the registry.
+/// A rule that the file does not name, or names as `off`, is not in the result.
+/// A missing file turns nothing on. Every name and level is checked, so a typo
+/// never switches a rule off.
+///
+/// # Errors
+///
+/// A [`RulesError`] when the file cannot be read or is not TOML, when `rules`
+/// is not a table, when a key is not a rule, or when a level is not
+/// `required`, `flagged` or `off`.
+pub fn rules(repository_file: &Path) -> Result<Vec<EnabledRule>, RulesError> {
+    let error = |message: String| RulesError(format!("{}: {message}", repository_file.display()));
+    let text = match fs::read_to_string(repository_file) {
+        Ok(text) => text,
+        Err(failure) if failure.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(failure) => return Err(error(format!("cannot read the file: {failure}"))),
+    };
+    let table: toml::Table = text
+        .parse()
+        .map_err(|failure: toml::de::Error| error(failure.to_string()))?;
+    if let Some(key) = unknown_top_level_key(&table, &[RULES_KEY]) {
+        return Err(error(format!(
+            "unknown top-level key `{key}`; the file holds `[[gate]]` tables and the `[rules]` table"
+        )));
+    }
+    let Some(rules) = table.get(RULES_KEY) else {
+        return Ok(Vec::new());
+    };
+    let Some(rules) = rules.as_table() else {
+        return Err(error("`rules` must be a table: write `[rules]`".to_owned()));
+    };
+
+    if let Some(name) = rules
+        .keys()
+        .find(|name| !REGISTRY.iter().any(|rule| rule.id == name.as_str()))
+    {
+        let known: Vec<&str> = REGISTRY.iter().map(|rule| rule.id).collect();
+        return Err(error(format!(
+            "rules.{name}: unknown rule; the rules are {}",
+            known.join(", ")
+        )));
+    }
+    let mut enabled = Vec::new();
+    for rule in REGISTRY {
+        let Some(value) = rules.get(rule.id) else {
+            continue;
+        };
+        match value.as_str() {
+            Some("required") => enabled.push(EnabledRule {
+                rule,
+                level: Level::Required,
+            }),
+            Some("flagged") => enabled.push(EnabledRule {
+                rule,
+                level: Level::Flagged,
+            }),
+            Some("off") => {}
+            _ => {
+                return Err(error(format!(
+                    "rules.{}: unknown level {value}; the levels are \"required\", \"flagged\" and \"off\"",
+                    rule.id
+                )));
+            }
+        }
+    }
+    Ok(enabled)
 }

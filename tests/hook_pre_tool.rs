@@ -3816,3 +3816,38 @@ fn a_codex_cat_that_printed_an_error_or_less_than_the_file_does_not_count() {
         );
     }
 }
+
+#[test]
+fn a_rules_table_in_the_repository_file_does_not_break_its_gates() {
+    let world = World::bare();
+    let repo = world.repo("gated-repo");
+    fs::create_dir_all(repo.join("src")).unwrap();
+    let mut config = String::from("[rules]\nno-swallowed-error = \"required\"\n\n");
+    config.push_str(&gate_toml(
+        "read-glossary-first",
+        "src",
+        &["prepare", "session"],
+        "Run prepare session first.",
+        "deny",
+    ));
+    write(&repo.join(".proctor").join("config.toml"), &config);
+
+    // The gate holds, and no deny names the `rules` key.
+    assert_eq!(
+        reason_of(&world.run(&grep_call(&repo))).as_deref(),
+        Some("Run prepare session first.")
+    );
+}
+
+#[test]
+fn a_rules_table_in_the_user_file_still_denies_because_only_a_repository_turns_rules_on() {
+    let world = World::new();
+    let repo = world.indexed_repo("example-repo");
+    world.write_user_config(&format!(
+        "[rules]\nno-swallowed-error = \"required\"\n\n{CODE_INDEX_GATE}"
+    ));
+
+    let reason = reason_of(&world.run(&grep_call(&repo))).unwrap();
+
+    assert!(reason.contains("rules"), "{reason}");
+}

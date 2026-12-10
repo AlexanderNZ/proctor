@@ -10,7 +10,7 @@ use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
 
-use crate::hook;
+use crate::{check, hook};
 
 /// Programming rules as deterministic checks for code that coding agents and
 /// people write.
@@ -27,6 +27,16 @@ enum Command {
     Hook {
         #[command(subcommand)]
         hook: Hook,
+    },
+    /// Check the files git would commit against the rules the repository turned on.
+    ///
+    /// Reads `[rules]` in `.proctor/config.toml`. Prints each finding on stdout
+    /// and everything else on stderr. Exits 0 when no required finding exists,
+    /// 1 when at least one does, and 2 when proctor could not do its job.
+    Check {
+        /// Fail on a flagged finding as well as a required one.
+        #[arg(long)]
+        strict: bool,
     },
 }
 
@@ -65,10 +75,28 @@ where
             }
             ExitCode::SUCCESS
         }
+        Ok(Cli {
+            command: Command::Check { strict },
+        }) => run_check(strict),
         Err(error) => {
             // A failed write to a closed stream leaves the exit code as the only signal.
             let _ = error.print();
             ExitCode::from(u8::try_from(error.exit_code()).unwrap_or(2))
         }
     }
+}
+
+fn run_check(strict: bool) -> ExitCode {
+    let report = match std::env::current_dir() {
+        Ok(cwd) => check::run(&cwd, strict),
+        Err(error) => check::Report {
+            stdout: String::new(),
+            stderr: format!("proctor: error: cannot find the current folder: {error}\n"),
+            exit_code: 2,
+        },
+    };
+    // A closed stream leaves the exit code as the only signal.
+    let _ = std::io::stdout().write_all(report.stdout.as_bytes());
+    let _ = std::io::stderr().write_all(report.stderr.as_bytes());
+    ExitCode::from(report.exit_code)
 }

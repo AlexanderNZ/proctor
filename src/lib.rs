@@ -4,13 +4,16 @@
 //! The library holds all behaviour, so tests and the binary share one code path.
 //! It is not a published API.
 
+pub mod check;
 pub mod cli;
 pub mod config;
+pub mod finding;
 pub mod gate;
 pub mod harness;
 pub mod hook;
 pub mod language;
 pub mod marker;
+pub mod output;
 pub mod patch;
 pub mod paths;
 pub mod pattern;
