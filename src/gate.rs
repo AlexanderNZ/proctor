@@ -10,8 +10,9 @@ use std::path::{Component, Path, PathBuf};
 
 use serde::Deserialize;
 
-use crate::harness::{FinishedCall, SessionKey, Tool, ToolCall};
+use crate::harness::{FinishedCall, Tool, ToolCall};
 use crate::marker::MarkerStore;
+use crate::patch::PatchedFiles;
 use crate::paths::{PathSet, RepoPath};
 use crate::reads;
 use crate::shell;
@@ -132,7 +133,9 @@ impl ActionClass {
                     }
                     Err(shell::UnclosedQuote) => Fit::Unknown,
                 },
-                Tool::Edit { .. } | Tool::Read { .. } | Tool::Other { .. } => Fit::No,
+                Tool::Edit { .. } | Tool::Patch { .. } | Tool::Read { .. } | Tool::Other { .. } => {
+                    Fit::No
+                }
             },
             Self::SourceEdit(paths) => match (&call.tool, &call.cwd, top_level) {
                 (Tool::Edit { path }, Some(cwd), Some(top_level))
@@ -140,6 +143,21 @@ impl ActionClass {
                 {
                     Fit::Yes
                 }
+                (
+                    Tool::Patch {
+                        files: PatchedFiles::Files(files),
+                    },
+                    Some(cwd),
+                    Some(top_level),
+                ) if files.iter().any(|file| paths.covers(file, cwd, top_level)) => Fit::Yes,
+                // A patch with no readable file paths may change any file.
+                (
+                    Tool::Patch {
+                        files: PatchedFiles::Unreadable(_),
+                    },
+                    _,
+                    Some(_),
+                ) => Fit::Yes,
                 _ => Fit::No,
             },
         }
@@ -149,7 +167,8 @@ impl ActionClass {
     /// apart from one. A broken gate whose `guards` could not be read uses this.
     /// Each class has its place here: a new class is added to this function.
     fn any_fits(call: &ToolCall) -> bool {
-        Self::CodeSearch.matches(call, None) != Fit::No || matches!(call.tool, Tool::Edit { .. })
+        Self::CodeSearch.matches(call, None) != Fit::No
+            || matches!(call.tool, Tool::Edit { .. } | Tool::Patch { .. })
     }
 }
 
@@ -182,9 +201,12 @@ fn runs_command(prefix: &[String], call: &ToolCall) -> bool {
                 .iter()
                 .any(|segment| shell::program_words(segment).starts_with(prefix))
         }),
-        Tool::Grep | Tool::Glob | Tool::Edit { .. } | Tool::Read { .. } | Tool::Other { .. } => {
-            false
-        }
+        Tool::Grep
+        | Tool::Glob
+        | Tool::Edit { .. }
+        | Tool::Patch { .. }
+        | Tool::Read { .. }
+        | Tool::Other { .. } => false,
     }
 }
 
@@ -282,19 +304,28 @@ const RETRY_NOTE: &str = "When you have done this, send the same tool call again
 /// with no after-hook, no gate can open.
 const NOT_INSTALLED_NOTE: &str = "proctor's post-tool hook has not run in this session. If it is not installed, proctor cannot see what you did, and this call stays refused. Ask a maintainer to add `proctor hook post-tool` to the harness hooks: see \"Harness setup\" in the proctor README.";
 
-/// The text a closed gate refuses with: its reason, and for a gate that opens
-/// on reads, the files that the session and agent did not read yet.
-fn refusal(gate: &Gate, session: &SessionKey, markers: &MarkerStore) -> String {
-    let unread = markers.unread(gate, session);
-    if unread.is_empty() {
-        return gate.reason.clone();
+/// The text a closed gate refuses `call` with: its reason, for a gate that
+/// opens on reads the files that the session and agent did not read yet, and
+/// for a patch with no readable file paths the reason why proctor refuses it.
+fn refusal(gate: &Gate, call: &ToolCall, markers: &MarkerStore) -> String {
+    let unread = markers.unread(gate, &call.session);
+    let mut text = gate.reason.clone();
+    if !unread.is_empty() {
+        let names: Vec<String> = unread.iter().map(|file| file.as_text()).collect();
+        text = format!(
+            "{text}\nNot read yet: {}\nRead each file in full with the Read tool (no offset or limit).",
+            names.join(", ")
+        );
     }
-    let names: Vec<String> = unread.iter().map(|file| file.as_text()).collect();
-    format!(
-        "{}\nNot read yet: {}\nRead each file in full with the Read tool (no offset or limit).",
-        gate.reason,
-        names.join(", ")
-    )
+    if let Tool::Patch {
+        files: PatchedFiles::Unreadable(why),
+    } = &call.tool
+    {
+        text = format!(
+            "{text}\nproctor could not read the file paths of this patch ({why}), so it treats the patch as an edit of a guarded file."
+        );
+    }
+    text
 }
 
 /// Decide one tool call: deny it when a closed gate guards it. This reads the
@@ -319,7 +350,7 @@ pub fn decide(
             && !markers.is_open(gate, &call.session)
             && markers.can_record(gate)
         {
-            reasons.push(refusal(gate, &call.session, markers));
+            reasons.push(refusal(gate, call, markers));
         }
     }
     let gate_denies = !reasons.is_empty();

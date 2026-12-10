@@ -10,6 +10,7 @@ pub mod gate;
 pub mod harness;
 pub mod hook;
 pub mod marker;
+pub mod patch;
 pub mod paths;
 pub mod reads;
 pub mod shell;

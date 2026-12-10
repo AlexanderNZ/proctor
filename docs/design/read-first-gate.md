@@ -46,7 +46,7 @@ Every harness proctor supports has both moments:
 | Harness | Before | After | Failed calls |
 |---|---|---|---|
 | Claude Code | `PreToolUse` | `PostToolUse` | go to a separate `PostToolUseFailure` event, which proctor doesn't listen to |
-| Codex | `PreToolUse` | `PostToolUse` | a shell command that exits non-zero still fires `PostToolUse`, so proctor checks the exit status |
+| Codex | `PreToolUse` | `PostToolUse` | a shell command that exits non-zero still fires `PostToolUse`, and its result holds the output text only, with no exit status, so proctor compares the output with the file on disk (a failed `cat` can't match it) |
 | OpenCode | `tool.execute.before` | `tool.execute.after` | to confirm from the OpenCode source |
 
 Sources: the Claude Code hooks reference (code.claude.com/docs/en/hooks), the Codex hooks reference (developers.openai.com/codex/hooks), and the OpenCode plugin docs, all read on 2026-12-10.
@@ -98,9 +98,11 @@ An edit is one of the harness's file-editing tools, on a file inside the reposit
 |---|---|---|
 | Claude Code | `Edit`, `MultiEdit`, `Write`, `NotebookEdit` | `file_path` (`notebook_path` for notebooks) |
 | OpenCode | its edit, write and patch tools, as the plugin passes them | to confirm from the OpenCode source |
-| Codex | its file-edit tool, if its hook shows one | to confirm from the Codex source |
+| Codex | `apply_patch` | inside the patch text, `tool_input.command`: one `*** Add File:`, `*** Update File:` or `*** Delete File:` line per file, and a `*** Move to:` line for a move |
 
-The ticket confirms the OpenCode and Codex names from their source code, not from memory, and the tests record where they came from.
+The tickets confirm the OpenCode and Codex names from their source code, not from memory, and the tests record where they came from. The Codex row was confirmed on 2026-12-11 from the Codex source (`codex-rs/core/src/tools/handlers/apply_patch.rs` and `codex-rs/apply-patch/src/parser.rs`).
+
+A Codex patch counts as an edit of every file that it names, a moved file under both its old and its new path. A patch whose file paths can't be read (no patch text, no file header, or a header with no path) counts as an edit of a guarded file, and the refusal says why.
 
 There's one hole, and it's worth naming. An agent can change a file through the shell (`sed -i`, `echo > file`, a script), and the hook can't see which files a shell command writes. This gate doesn't close that gap. The end-of-turn check and the pre-commit check do, in later designs. Until they land, the docs say so plainly.
 
@@ -124,6 +126,7 @@ A Read is never refused. An agent can always read its way out of the gate.
  ├── hook.rs      # ~ pre-tool only decides; post-tool only records
  ├── harness.rs   # ~ new tool kinds: Read { path } and Edit { path }, and the after-event: the tool plus its result
  ├── gate.rs      # ~ ActionClass::SourceEdit(PathSet), Opener::Read(Vec<RepoPath>), `when` optional
++├── patch.rs     # the files that a Codex `apply_patch` call names
 +├── paths.rs     # RepoPath (a checked, repository-relative path) and PathSet (include and except globs)
  ├── marker.rs    # ~ a store: one read marker per full read, and one gate marker per finished opener command; a read gate has no gate marker and is open when no listed file is unread
  └── config.rs    # ~ the table form of `guards`, the `read` list, the optional `when`
@@ -132,7 +135,7 @@ A Read is never refused. An agent can always read its way out of the gate.
 The harness setup gains one entry: `proctor hook post-tool` on the after-event, with no matcher, beside the existing `proctor hook pre-tool`.
 
 ```rust
-pub enum Tool { Grep, Glob, Shell { command: String }, Read { path: PathBuf }, Edit { path: PathBuf }, Other { name: String } }
+pub enum Tool { Grep, Glob, Shell { command: String }, Read { path: PathBuf }, Edit { path: PathBuf }, Patch { files: PatchedFiles }, Other { name: String } }
 pub enum ActionClass { CodeSearch, SourceEdit(PathSet) }
 pub enum Opener { Command(Vec<String>), Read(Vec<RepoPath>) }
 ```

@@ -3346,3 +3346,470 @@ fn a_file_added_to_the_read_list_closes_a_gate_that_was_open() {
         "the new file is unread, so the gate is closed again"
     );
 }
+
+// --- Codex inputs for the read-first gate ----------------------------------------
+//
+// docs/design/read-first-gate.md, tests 6 and 15. The Codex shapes below come
+// from the Codex source, read on 2026-12-11 at commit
+// 3192d64f37e6c82192a26289a971af934ac2e0e7 of github.com/openai/codex, in
+// `codex-rs/`:
+//
+// - File edits go through the tool `apply_patch`. Its hook events have
+//   `tool_name` = "apply_patch" (`Write` and `Edit` are matcher aliases only:
+//   the input never holds them) and `tool_input` = `{"command": "<patch text>"}`
+//   (`core/src/tools/handlers/apply_patch.rs`, `pre_tool_use_payload` and
+//   `post_tool_use_payload`). A shell command that runs `apply_patch` is
+//   intercepted, and it also sends an `apply_patch` event with the same input
+//   (`intercept_apply_patch`, same file).
+// - The patch text has `*** Begin Patch` and `*** End Patch` lines, an optional
+//   `*** Environment ID: <id>` line, and hunks that start with
+//   `*** Add File: <path>`, `*** Delete File: <path>` or `*** Update File: <path>`,
+//   the last one with an optional `*** Move to: <path>` line after it
+//   (`apply-patch/src/parser.rs`, the grammar at the top). A relative path is
+//   relative to the working directory of the tool, which is the `cwd` of the
+//   hook input (`hooks/src/events/common.rs`, `command_input_cwd`). The parser
+//   also accepts a patch inside a `<<'EOF'` heredoc.
+// - A shell command is the tool `exec_command`, which hooks see as
+//   `tool_name` = "Bash" and `tool_input` = `{"command": "<command line>"}`
+//   (`core/src/tools/handlers/unified_exec/exec_command.rs`). Its `PostToolUse`
+//   `tool_response` is the JSON string of the output text of the command, and
+//   nothing else: no exit status and no object (`core/src/tools/context.rs`,
+//   `post_tool_use_response` of `ExecCommandToolOutput`). The event also fires
+//   for a command that failed, so proctor compares the output with the file
+//   on disk, which a failed `cat` cannot match.
+// - The hook input also holds `turn_id`, `transcript_path`, `model`,
+//   `permission_mode` and `tool_use_id`, and for a subagent `agent_id` and
+//   `agent_type` (`hooks/src/events/pre_tool_use.rs`, `command_input`).
+
+/// The `PreToolUse` input of a Codex `apply_patch` call. A `None` patch leaves
+/// the `command` field out.
+fn codex_patch_call(cwd: &Path, patch: Option<&str>, session: &str) -> Value {
+    let tool_input = match patch {
+        Some(text) => json!({ "command": text }),
+        None => json!({}),
+    };
+    json!({
+        "session_id": session,
+        "turn_id": "019a8c2e-5d77-7a01-8e2b-6c3f9a0b1d24",
+        "transcript_path": null,
+        "cwd": path_text(cwd),
+        "hook_event_name": "PreToolUse",
+        "model": "example-model",
+        "permission_mode": "default",
+        "tool_name": "apply_patch",
+        "tool_input": tool_input,
+        "tool_use_id": "call_9Hq4wPz2Td",
+    })
+}
+
+/// A patch with the given hunk lines between the begin and end lines.
+fn patch_of(hunks: &[&str]) -> String {
+    format!("*** Begin Patch\n{}\n*** End Patch\n", hunks.join("\n"))
+}
+
+fn add_hunk(path: &str) -> String {
+    format!("*** Add File: {path}\n+one\n+two")
+}
+
+fn update_hunk(path: &str) -> String {
+    format!("*** Update File: {path}\n@@ fn main() {{\n-    old();\n+    new();")
+}
+
+fn delete_hunk(path: &str) -> String {
+    format!("*** Delete File: {path}")
+}
+
+fn move_hunk(from: &str, to: &str) -> String {
+    format!("*** Update File: {from}\n*** Move to: {to}\n@@\n-old\n+new")
+}
+
+fn patch_edit(repo: &Path, hunks: &[&str]) -> Value {
+    codex_patch_call(repo, Some(&patch_of(hunks)), "s-1")
+}
+
+/// The refusal of a patch whose file paths proctor cannot read: the refusal of
+/// the gate, then the reason.
+fn unreadable_patch_reason(world: &World, call: &Value) -> String {
+    let reason = reason_of(&world.run(call)).expect("the patch is refused");
+    let prefix = format!("{}\n", read_refusal("AGENTS.md, docs/foundations.md"));
+    reason
+        .strip_prefix(&prefix)
+        .unwrap_or_else(|| panic!("the refusal starts with the refusal of the gate: {reason}"))
+        .to_owned()
+}
+
+#[test]
+fn a_codex_patch_that_adds_updates_or_deletes_a_guarded_file_is_refused_until_the_gate_opens() {
+    let world = World::bare();
+    let repo = read_repo(&world);
+    let refusal = read_refusal("AGENTS.md, docs/foundations.md");
+
+    for (name, hunk) in [
+        ("add", add_hunk("src/new.rs")),
+        ("update", update_hunk("src/lib.rs")),
+        ("delete", delete_hunk("src/old.rs")),
+    ] {
+        assert_eq!(
+            reason_of(&world.run(&patch_edit(&repo, &[&hunk]))),
+            Some(refusal.clone()),
+            "{name} of a guarded file"
+        );
+    }
+
+    for (file, response) in [
+        (repo.join("AGENTS.md"), agents_whole(&repo)),
+        (
+            repo.join("docs").join("foundations.md"),
+            foundations_whole(&repo),
+        ),
+    ] {
+        world.after_with(&read_call_of(&repo, &file, "s-1", None), &response);
+    }
+    for hunk in [
+        add_hunk("src/new.rs"),
+        update_hunk("src/lib.rs"),
+        delete_hunk("src/old.rs"),
+    ] {
+        assert!(
+            silent(&world.run(&patch_edit(&repo, &[&hunk]))),
+            "the gate is open"
+        );
+    }
+}
+
+#[test]
+fn a_codex_patch_that_touches_only_unguarded_files_goes_through_and_one_guarded_file_refuses_it() {
+    let world = World::bare();
+    let repo = read_repo(&world);
+    let other = world.repo("other-repo");
+    let outside = path_text(&other.join("src").join("lib.rs")).to_owned();
+
+    for (name, hunks) in [
+        ("a Markdown file", vec![update_hunk("src/guide.md")]),
+        ("a file outside the globs", vec![add_hunk("scripts/run.sh")]),
+        ("a file of another repository", vec![update_hunk(&outside)]),
+        (
+            "an excepted file and a file outside the globs",
+            vec![update_hunk("tests/cli.rs"), delete_hunk("README.md")],
+        ),
+    ] {
+        let hunks: Vec<&str> = hunks.iter().map(String::as_str).collect();
+        assert!(silent(&world.run(&patch_edit(&repo, &hunks))), "{name}");
+    }
+
+    let mixed = [update_hunk("README.md"), add_hunk("src/new.rs")];
+    let mixed: Vec<&str> = mixed.iter().map(String::as_str).collect();
+    assert!(
+        reason_of(&world.run(&patch_edit(&repo, &mixed))).is_some(),
+        "one guarded file in the patch"
+    );
+}
+
+#[test]
+fn a_codex_patch_that_moves_a_file_is_an_edit_of_both_paths() {
+    let world = World::bare();
+    let repo = read_repo(&world);
+
+    for (name, from, to) in [
+        ("into the guarded folder", "docs/draft.txt", "src/draft.rs"),
+        (
+            "out of the guarded folder",
+            "src/draft.rs",
+            "docs/draft.txt",
+        ),
+    ] {
+        assert!(
+            reason_of(&world.run(&patch_edit(&repo, &[&move_hunk(from, to)]))).is_some(),
+            "a move {name}"
+        );
+    }
+    assert!(
+        silent(&world.run(&patch_edit(
+            &repo,
+            &[&move_hunk("docs/draft.txt", "docs/final.txt")]
+        ))),
+        "a move between unguarded files"
+    );
+}
+
+#[test]
+fn a_codex_patch_path_is_resolved_against_the_working_directory() {
+    let world = World::bare();
+    let repo = read_repo(&world);
+    fs::create_dir_all(repo.join("src")).unwrap();
+    fs::create_dir_all(repo.join("docs")).unwrap();
+    let absolute = path_text(&repo.join("src").join("lib.rs")).to_owned();
+
+    for (name, cwd, path, refused) in [
+        (
+            "a relative path under src",
+            repo.join("src"),
+            "lib.rs",
+            true,
+        ),
+        (
+            "a parent path into src",
+            repo.join("docs"),
+            "../src/lib.rs",
+            true,
+        ),
+        (
+            "the same name under docs",
+            repo.join("docs"),
+            "lib.rs",
+            false,
+        ),
+        (
+            "an absolute path",
+            repo.join("docs"),
+            absolute.as_str(),
+            true,
+        ),
+    ] {
+        let call = codex_patch_call(&cwd, Some(&patch_of(&[&update_hunk(path)])), "s-1");
+        assert_eq!(reason_of(&world.run(&call)).is_some(), refused, "{name}");
+    }
+}
+
+#[test]
+fn a_codex_patch_in_a_heredoc_or_with_an_environment_line_is_read_like_any_other() {
+    let world = World::bare();
+    let repo = read_repo(&world);
+    let plain = patch_of(&[&update_hunk("src/lib.rs")]);
+    let heredoc = format!("<<'EOF'\n{plain}EOF\n");
+    let with_environment = plain.replacen(
+        "*** Begin Patch\n",
+        "*** Begin Patch\n*** Environment ID: remote\n",
+        1,
+    );
+    let unguarded_with_environment = patch_of(&[&update_hunk("README.md")]).replacen(
+        "*** Begin Patch\n",
+        "*** Begin Patch\n*** Environment ID: remote\n",
+        1,
+    );
+
+    for (name, text) in [
+        ("a heredoc", &heredoc),
+        ("an environment line", &with_environment),
+    ] {
+        let call = codex_patch_call(&repo, Some(text), "s-1");
+        assert_eq!(
+            reason_of(&world.run(&call)),
+            Some(read_refusal("AGENTS.md, docs/foundations.md")),
+            "{name}"
+        );
+    }
+    let call = codex_patch_call(&repo, Some(&unguarded_with_environment), "s-1");
+    assert!(
+        silent(&world.run(&call)),
+        "the environment id is not a file path"
+    );
+}
+
+#[test]
+fn a_codex_patch_whose_file_paths_cannot_be_read_is_refused_and_the_reason_says_why() {
+    let world = World::bare();
+    let repo = read_repo(&world);
+
+    let no_text = unreadable_patch_reason(&world, &codex_patch_call(&repo, None, "s-1"));
+    assert!(no_text.contains("no patch text"), "{no_text}");
+
+    let no_hunk = unreadable_patch_reason(
+        &world,
+        &codex_patch_call(&repo, Some("*** Begin Patch\n*** End Patch\n"), "s-1"),
+    );
+    assert!(no_hunk.contains("no `*** Add File:`"), "{no_hunk}");
+
+    let not_a_patch = unreadable_patch_reason(
+        &world,
+        &codex_patch_call(&repo, Some("replace the main function"), "s-1"),
+    );
+    assert!(not_a_patch.contains("no `*** Add File:`"), "{not_a_patch}");
+
+    let empty_path = unreadable_patch_reason(
+        &world,
+        &codex_patch_call(&repo, Some(&patch_of(&["*** Delete File: "])), "s-1"),
+    );
+    assert!(
+        empty_path.contains("`*** Delete File:` line names no path"),
+        "{empty_path}"
+    );
+
+    let empty_move = unreadable_patch_reason(
+        &world,
+        &codex_patch_call(
+            &repo,
+            Some(&patch_of(&[
+                "*** Update File: README.md\n*** Move to:  \n@@\n-a\n+b",
+            ])),
+            "s-1",
+        ),
+    );
+    assert!(
+        empty_move.contains("`*** Move to:` line names no path"),
+        "{empty_move}"
+    );
+
+    // A patch with a readable unguarded path and an unreadable one is refused.
+    let mixed = unreadable_patch_reason(
+        &world,
+        &codex_patch_call(
+            &repo,
+            Some(&patch_of(&["*** Delete File: README.md", "*** Add File:"])),
+            "s-1",
+        ),
+    );
+    assert!(mixed.contains("names no path"), "{mixed}");
+}
+
+#[test]
+fn a_codex_patch_whose_file_paths_cannot_be_read_goes_through_once_the_gate_is_open() {
+    let world = World::bare();
+    let repo = read_repo(&world);
+    for (file, response) in [
+        (repo.join("AGENTS.md"), agents_whole(&repo)),
+        (
+            repo.join("docs").join("foundations.md"),
+            foundations_whole(&repo),
+        ),
+    ] {
+        world.after_with(&read_call_of(&repo, &file, "s-1", None), &response);
+    }
+
+    assert!(silent(&world.run(&codex_patch_call(&repo, None, "s-1"))));
+}
+
+#[test]
+fn a_codex_patch_is_not_a_read_and_the_after_hook_stays_silent_on_it() {
+    let world = World::bare();
+    let repo = read_repo(&world);
+
+    // The result of `apply_patch` is a text, as the Codex source builds it.
+    world.after_with(
+        &patch_edit(&repo, &[&update_hunk("AGENTS.md")]),
+        &json!("Success. Updated the following files:\nM AGENTS.md\n"),
+    );
+
+    assert_eq!(
+        reason_of(&world.run(&patch_edit(&repo, &[&add_hunk("src/new.rs")]))),
+        Some(read_refusal("AGENTS.md, docs/foundations.md"))
+    );
+}
+
+#[test]
+fn a_codex_patch_in_another_session_or_agent_is_refused_by_that_session_s_own_gate() {
+    let world = World::bare();
+    let repo = read_repo(&world);
+    for (file, response) in [
+        (repo.join("AGENTS.md"), agents_whole(&repo)),
+        (
+            repo.join("docs").join("foundations.md"),
+            foundations_whole(&repo),
+        ),
+    ] {
+        world.after_with(&read_call_of(&repo, &file, "s-1", None), &response);
+    }
+    let patch = patch_of(&[&add_hunk("src/new.rs")]);
+
+    assert!(silent(&world.run(&codex_patch_call(
+        &repo,
+        Some(&patch),
+        "s-1"
+    ))));
+    assert!(
+        reason_of(&world.run(&codex_patch_call(&repo, Some(&patch), "s-2"))).is_some(),
+        "another session has not read"
+    );
+}
+
+#[test]
+fn a_broken_gate_refuses_a_codex_patch_where_it_refuses_an_edit() {
+    let world = World::bare();
+    let repo = repo_with_gate(
+        &world,
+        "example-repo",
+        &edit_gate_with(r"{ source-edit = { paths = [] } }"),
+    );
+    let other = world.repo("other-repo");
+
+    assert!(reason_of(&world.run(&patch_edit(&repo, &[&update_hunk("README.md")]))).is_some());
+    assert!(silent(
+        &world.run(&patch_edit(&other, &[&update_hunk("README.md")]))
+    ));
+}
+
+#[test]
+fn a_gate_that_guards_code_search_leaves_a_codex_patch_alone() {
+    let world = World::bare();
+    let repo = repo_with_gate(&world, "example-repo", &edit_gate_with(r#""code-search""#));
+
+    assert!(silent(
+        &world.run(&patch_edit(&repo, &[&update_hunk("src/lib.rs")]))
+    ));
+    assert!(silent(&world.run(&codex_patch_call(&repo, None, "s-1"))));
+}
+
+#[test]
+fn a_codex_cat_with_the_output_as_plain_text_counts() {
+    let world = World::bare();
+    let repo = read_repo(&world);
+
+    // The shape of the Codex source: the `tool_response` is the output text.
+    world.after_with(
+        &codex_bash(&repo, "cat AGENTS.md", "s-1", None),
+        &json!("one\ntwo\n"),
+    );
+    assert_eq!(
+        reason_of(&world.run(&edit_in(&repo))),
+        Some(read_refusal("docs/foundations.md"))
+    );
+
+    world.after_with(
+        &codex_bash(&repo, "cat docs/foundations.md", "s-1", None),
+        &json!("first\nsecond\nthird\n"),
+    );
+    assert!(silent(&world.run(&edit_in(&repo))));
+}
+
+#[test]
+fn a_codex_cat_of_a_file_that_holds_json_counts_as_the_text_it_printed() {
+    let world = World::bare();
+    let repo = read_repo(&world);
+    let json_text = "{\"output\":\"x\",\"stdout\":\"y\"}\n";
+    write(&repo.join("AGENTS.md"), json_text);
+
+    world.after_with(
+        &codex_bash(&repo, "cat AGENTS.md", "s-1", None),
+        &json!(json_text),
+    );
+
+    assert_eq!(
+        reason_of(&world.run(&edit_in(&repo))),
+        Some(read_refusal("docs/foundations.md"))
+    );
+}
+
+#[test]
+fn a_codex_cat_that_printed_an_error_or_less_than_the_file_does_not_count() {
+    let world = World::bare();
+    let repo = read_repo(&world);
+
+    for (name, command, output) in [
+        (
+            "a failed cat",
+            "cat AGENTS.md",
+            "cat: AGENTS.md: Permission denied\n",
+        ),
+        ("shortened output", "cat AGENTS.md", "one\n"),
+        ("no output", "cat AGENTS.md", ""),
+        ("a pipe", "cat AGENTS.md | head", "one\ntwo\n"),
+        ("head", "head AGENTS.md", "one\ntwo\n"),
+    ] {
+        world.after_with(&codex_bash(&repo, command, "s-1", None), &json!(output));
+        assert_eq!(
+            reason_of(&world.run(&edit_in(&repo))),
+            Some(read_refusal("AGENTS.md, docs/foundations.md")),
+            "{name}"
+        );
+    }
+}

@@ -31,10 +31,15 @@ pub fn whole_file(finished: &FinishedCall) -> Option<PathBuf> {
         Tool::Shell { command } => {
             let file = cwd.join(cat_target(command)?);
             let on_disk = fs::read_to_string(&file).ok()?;
-            let output = finished.stdout.as_deref()?;
-            same_text(output, &on_disk).then_some(file)
+            finished
+                .output_texts
+                .iter()
+                .any(|output| same_text(output, &on_disk))
+                .then_some(file)
         }
-        Tool::Grep | Tool::Glob | Tool::Edit { .. } | Tool::Other { .. } => None,
+        Tool::Grep | Tool::Glob | Tool::Edit { .. } | Tool::Patch { .. } | Tool::Other { .. } => {
+            None
+        }
     }
 }
 

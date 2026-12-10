@@ -6,6 +6,8 @@ use std::path::PathBuf;
 use serde::Serialize;
 use serde_json::{Map, Value};
 
+use crate::patch::{self, PatchedFiles};
+
 /// The identity of one agent in one session. A main session has an empty
 /// `agent_id`; each subagent has its own.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -53,6 +55,11 @@ pub enum Tool {
     Edit {
         /// The path the call gives: absolute, or relative to the working directory.
         path: PathBuf,
+    },
+    /// The Codex tool `apply_patch`, which edits the files that its patch names.
+    Patch {
+        /// The files of the patch, or why they could not be read.
+        files: PatchedFiles,
     },
     /// The Read tool, on one file. The value keeps only the path, not the
     /// `offset` and `limit` of the request: what the read returned is in the
@@ -121,6 +128,9 @@ impl ToolCall {
             ("Edit" | "MultiEdit" | "Write", _) => {
                 edit_or_other(tool_name, tool_input_text("file_path"))
             }
+            ("apply_patch", _) => Tool::Patch {
+                files: patch::files(command),
+            },
             ("NotebookEdit", _) => edit_or_other(tool_name, tool_input_text("notebook_path")),
             ("Read", _) => match tool_input_text("file_path") {
                 Some(path) => Tool::Read {
@@ -166,8 +176,11 @@ pub struct FinishedCall {
     pub exit_code: Option<i64>,
     /// What a Read returned, when the result holds it.
     pub read: Option<ReadResult>,
-    /// The standard output of a shell command, when the result holds it.
-    pub stdout: Option<String>,
+    /// The texts that the result may hold as the output of a shell command:
+    /// none when the result holds no output. Codex sends the output as the
+    /// JSON string of the text. An older Codex shape is a JSON text of an
+    /// object that holds the output, so such a text counts twice.
+    pub output_texts: Vec<String>,
 }
 
 /// The line counts that Claude Code reports for a Read, in
@@ -200,12 +213,12 @@ impl FinishedCall {
         let response = input.get("tool_response");
         let exit_code = response.and_then(exit_code_of);
         let read = response.and_then(read_result_of);
-        let stdout = response.and_then(stdout_of);
+        let output_texts = response.map(output_texts_of).unwrap_or_default();
         Some(Self {
             call,
             exit_code,
             read,
-            stdout,
+            output_texts,
         })
     }
 
@@ -228,21 +241,27 @@ fn read_result_of(response: &Value) -> Option<ReadResult> {
     })
 }
 
-/// The text a shell command printed, in a `tool_response`: the `stdout` field
-/// of an object (Claude Code), or its `output` field (the shape the Codex
-/// tests use). A text that holds such an object as JSON counts as the object.
-fn stdout_of(response: &Value) -> Option<String> {
+/// The texts that a `tool_response` may hold as the output of a shell command:
+/// the `stdout` field of an object (Claude Code), or its `output` field (an
+/// older Codex shape). A string is the output itself (the current Codex shape),
+/// and a string that holds such an object as JSON is also that object.
+fn output_texts_of(response: &Value) -> Vec<String> {
     match response {
         Value::Object(fields) => fields
             .get("stdout")
-            .or_else(|| fields.get("output"))?
-            .as_str()
-            .map(str::to_owned),
-        Value::String(text) => match serde_json::from_str::<Value>(text).ok()? {
-            object @ Value::Object(_) => stdout_of(&object),
-            _ => None,
-        },
-        _ => None,
+            .or_else(|| fields.get("output"))
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+            .into_iter()
+            .collect(),
+        Value::String(text) => {
+            let mut texts = vec![text.clone()];
+            if let Ok(object @ Value::Object(_)) = serde_json::from_str::<Value>(text) {
+                texts.extend(output_texts_of(&object));
+            }
+            texts
+        }
+        _ => Vec::new(),
     }
 }
 
