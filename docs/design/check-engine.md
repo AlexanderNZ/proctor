@@ -2,26 +2,47 @@
 
 Status: **proposed**, waiting for maintainer approval.
 
+proctor needs a command that reads a repository's code and says, plainly and repeatably, where it breaks the rules. This design is that command.
+
 ## The problem
 
-proctor's rules (the rule set in the research behind `docs/foundations.md`) need one engine that finds violations in a repository's files and reports them to four readers: a person at a terminal, CI, a coding agent and a maintainer who reviews findings later. This design is that engine: the command, the configuration of rules, the finding model, the registry of rules, the output formats and the exit codes. The pattern rules themselves are `docs/design/pattern-rules.md`. The comparison with the merge-base (the ratchet) and the edit-time hooks are later designs.
+We have a rule set: ten rules a tool can check, drawn from people whose code still runs decades later. Things like "never swallow an error" and "a function's name must not promise more than its signature delivers". Today nothing checks them. An agent writes code that passes its tests, a reviewer agent checks it against the ticket, and the slop goes in. The only defence is a person spotting it by eye. That's how a method called `getCurrentProfile`, which hands back anybody's profile for any id, got merged in one of my projects. Every gate passed it.
 
-## The command
+A rule nobody checks is a wish.
+
+## Before and after
+
+**Before.** You read the diff and hope you notice the swallowed error on line 212.
+
+**After.** You run one command, or CI runs it for you:
 
 ```
-proctor check [PATH ...] [--format concise|full|jsonl|agent|sarif] [--strict] [--include-report-only] [--no-color]
+$ proctor check
+src/billing/refund.rs:212:9: required R1[no-swallowed-error] the error from `charge.refund()` is matched and dropped: `Err(_) => {}`
+src/people/service.rs:88:5: flagged R4[name-promises-more] `get_current_profile` says "current" but takes any `person_id`
+2 findings (1 required, 1 flagged) in 143 files, 0.21s
 ```
 
-- **Files.** With no `PATH`, every file git would commit under the git top level of the current directory: tracked files and untracked files that `.gitignore` does not exclude. A `PATH` is a file or a directory under the top level. A file's language comes from its extension. A file in no supported language is skipped.
-- **Opt-in.** In a repository without `.proctor/config.toml`, `check` prints one line to stderr, `proctor: this repository has not opted in (no .proctor/config.toml)`, and exits 0.
-- **Exit codes.** 0: no finding of a `required` rule. 1: at least one. 2: a usage error, a configuration error or an internal error, with the message on stderr. `--strict` makes `flagged` findings count as `required` for the exit code.
-- **Streams.** Findings go to stdout only, in the chosen format. Everything else goes to stderr. With stdout redirected, stdout holds only the format.
-- **Read-only.** `check` never changes a tracked file.
-- **Format default.** `full` when stdout is a terminal, `concise` otherwise.
+A required rule broken means the command fails (exit code 1), so CI goes red and the change doesn't merge. A flagged rule is printed for a person to judge, and doesn't fail the build.
 
-## Configuration
+## The words this design uses
 
-Rules are a repository's policy, so they are configured only in the repository file, `.proctor/config.toml`, in a `[rules]` table:
+- **Rule.** One check, with a permanent name (a *slug*, like `no-swallowed-error`) and a short display code (`R1`). The slug is what never changes. The code is just a nickname.
+- **Finding.** One place where one rule is broken. It always says *what* is wrong at that place, in one sentence, and *what to do* about it, in one more.
+- **Level.** How much a repository cares about a rule. There are four:
+
+  | Level | Printed? | Fails the build? |
+  |---|---|---|
+  | `required` | yes | yes |
+  | `flagged` | yes | only with `--strict` |
+  | `report-only` | no, it's written to a log for a person to review later | no |
+  | `off` | the rule doesn't run | no |
+
+- **Format.** How the findings are written out. The same finding gets read by very different readers, so there's one format each (below).
+
+## Turning rules on
+
+A repository chooses its rules in `.proctor/config.toml`, the same file as its gates:
 
 ```toml
 [rules]
@@ -30,105 +51,84 @@ name-promises-more = "flagged"
 complexity-ratchet = "report-only"
 ```
 
-- A level is `required`, `flagged`, `report-only` or `off`. A rule that the table does not name is `off`: a repository opts in rule by rule.
-- An unknown rule id or an unknown level is a configuration error: exit 2, naming the file, the key and the known values. A typo must never switch a rule off silently.
-- Gates (`[[gate]]`) and rules live in the same file. Neither part changes the meaning of the other.
+Every rule is `off` until a repository names it. Adopting proctor should never turn your build red on day one with rules you didn't choose.
 
-## The finding
+A rule name or level that proctor doesn't recognise is an error, and the command stops and says which line is wrong. A typo must never quietly switch a rule off. A repository with no `.proctor/` folder at all gets one line saying it hasn't opted in, and a pass.
 
-```rust
-pub struct Finding {
-    pub rule: RuleId,          // the stable slug, for example `no-swallowed-error`
-    pub level: Level,          // from the configuration
-    pub location: Location,    // repository-relative path, start and end line and column (1-based)
-    pub message: String,       // the fact, one sentence, specific to this place
-    pub fix: String,           // one concrete next step
-    pub fingerprint: Fingerprint,
-}
-pub enum Level { Required, Flagged, ReportOnly }   // `off` rules never run
+## The command
+
+```
+proctor check [PATH ...] [--format concise|full|jsonl|agent|sarif] [--strict] [--include-report-only] [--no-color]
 ```
 
-- **Rule ids.** The id is a slug and never changes. A short code (`R1`) is a display alias kept in the registry. Waivers, baselines and logs use the slug.
-- **Fingerprint.** The SHA-256 of the rule id, the repository-relative path, the name of the enclosing function or type when the rule knows it, and the matched text with its whitespace collapsed. It stays the same when lines are inserted above the finding, and changes when the matched code changes.
-- **Order.** Findings are sorted by path, line, column and rule id. Two runs on the same tree give byte-identical output, apart from the time in a summary line.
+- **Which files.** With no paths, every file git would commit: tracked files, plus new files that `.gitignore` doesn't exclude. A file in a language proctor doesn't support is skipped.
+- **Exit codes.** 0 means no required finding. 1 means at least one. 2 means proctor itself couldn't do its job: a bad argument, a bad configuration, or a bug.
+- **Where output goes.** Findings go to stdout and nothing else does, so a tool can pipe them. Everything else (the opt-in notice, errors) goes to stderr.
+- **It never changes your files.** `proctor check` reads. That's all it does.
+- **The same answer every time.** Findings are sorted by file, line and rule, so two runs on the same code give the same output, byte for byte, apart from the timing.
 
-## The registry
+## One finding, four readers
 
-Every rule has one entry in one table in the source, `rules::REGISTRY`. An entry holds:
+| Reader | Format | What it looks like |
+|---|---|---|
+| A person at a terminal | `full` (the default at a terminal) | Like a Rust compiler error: the file and line, the code with the problem underlined, the reason, a `help:` line with the fix, and `see: proctor explain no-swallowed-error` |
+| CI logs, scripts | `concise` (the default when piped) | One line per finding, then a one-line summary |
+| A coding agent, inside a hook | `agent` | Short and direct: rule, place, fact, fix, with the offending line quoted. At most 700 characters per finding and 4,000 per message, because every word lands in the agent's limited context. It never tells the agent how to switch a rule off. |
+| Other tools, and the review log | `jsonl` and `sarif` | `jsonl` is one JSON object per finding, with a versioned schema that only ever grows. `sarif` is the standard that GitHub code scanning reads. |
 
-```rust
-pub struct RuleSpec {
-    pub id: &'static str,            // slug
-    pub code: &'static str,          // display alias, for example "R1"
-    pub summary: &'static str,       // one line
-    pub explain: &'static str,       // Markdown: why, the bad and good example, the sources
-    pub kind: RuleKind,
-}
-pub enum RuleKind { Pattern(&'static [LanguagePattern]) /* docs/design/pattern-rules.md */ }
-```
+## Report-only, and why it exists
 
-`RuleKind` grows a variant for each later kind of rule, for example metrics. Each variant is matched exhaustively, so a new kind is a compile error everywhere it must be handled. A test checks that every rule directory in the source tree has a registry entry, and every entry has its directory, so the table and the files cannot drift.
+We agreed that no rule goes straight to failing builds. A new rule first runs in report-only mode: its findings go quietly into a log in proctor's state folder, one line each. After a week or so, a person looks at them grouped by pattern and decides whether the rule is catching real problems or crying wolf. Only then does it move to flagged or required. (The command for that review is a later design.)
 
-## Output formats
+## Explaining a rule
 
-Each format has snapshot tests. A ticket that adds a format also adds its snapshots.
+`proctor explain no-swallowed-error` prints the rule's full story: what it catches, why it matters, a bad and a good example, and where the idea comes from. The help text inside the SARIF output is the same text, so there's one explanation per rule, not two that drift.
 
-- **`concise`**: one line per finding, `path:line:column: level code[slug] message`, then one summary line on stdout: the counts by level, the files checked, and the time.
-- **`full`**: a rustc-style block per finding: the header line, the source lines with markers under the matched span, the message, `help:` with the fix, and `see: proctor explain <slug>`. The same summary line at the end. Colour only when the stream is a terminal, `NO_COLOR` is unset or empty, `TERM` is not `dumb`, and `--no-color` is absent.
-- **`jsonl`**: one JSON object per line. Each object has `"schema": "proctor.finding/1"` and the fields of `Finding`. A field may be added within schema version 1, never removed or changed.
-- **`agent`**: written for a coding agent in a hook. A finding gives the rule id, `path:line`, the fact and the fix, and quotes the matched line inline instead of a snippet. At most 700 characters per finding and 4,000 per message. Past the cap, one line tells how many findings are left and the command that lists them. It never offers a waiver or a suppression comment.
-- **`sarif`**: SARIF 2.1.0 with the properties GitHub code scanning requires. Each result has `partialFingerprints` from the fingerprint, and each rule's help text from `explain`.
+## Proctor checks proctor
 
-## Report-only
+proctor's own repository turns each rule on the moment that rule supports Rust, and CI runs the freshly built `proctor check` on proctor itself. If proctor can't pass its own rules, it shouldn't ask anyone else to.
 
-A `report-only` finding never changes the exit code, and `check` does not print it unless given `--include-report-only`. Each one is appended to a log as one `jsonl` line: `<state>/proctor/findings/<sha256 of the top-level path, first 16 hex digits>/<UTC date>.jsonl`, with the state directory found as for the gates. A maintainer reviews the log later (the `review` command is a later design).
+## For the implementer
 
-## `proctor explain <rule>`
-
-This prints the rule's `explain` text, with its id, code and summary, to stdout. An unknown id exits 2 and lists the known ids. The `sarif` help text of the rule is the same text.
-
-## Program design
+The shape of the code. You can skip this section if you're not building it.
 
 ```diff
  src
- ├── cli.rs           # ~ `check` and `explain`
-+├── check.rs         # run(paths, configuration) -> Report: file discovery, language, rules, sort
+ ├── cli.rs           # ~ the `check` and `explain` commands
++├── check.rs         # find the files, work out their language, run the enabled rules, sort
 +├── finding.rs       # Finding, Location, Level, Fingerprint, RuleId
-+├── rules/mod.rs     # REGISTRY, RuleSpec, RuleKind
-+├── output/          # one module per format: concise, full, jsonl, agent, sarif
++├── rules/mod.rs     # REGISTRY: the one table of every rule
++├── output/          # one module per format
  └── config.rs        # ~ the [rules] table
 ```
 
-Call tree of one `check`:
-
-```
-cli::run → check::run(paths, &Configuration)
-  check::files(top_level, paths)          -> Vec<SourceFile>     // git ls-files, then the PATH filter
-  for each enabled rule, for each file in one of its languages:
-      rules::find(&spec, &file)           -> Vec<Finding>
-  report.sort(); report.log_report_only(); output::<format>::write(&report, stdout)
-  exit code from the levels of the findings
+```rust
+pub struct Finding { pub rule: RuleId, pub level: Level, pub location: Location, pub message: String, pub fix: String, pub fingerprint: Fingerprint }
+pub enum Level { Required, Flagged, ReportOnly }   // `off` rules never run
+pub struct RuleSpec { pub id: &'static str, pub code: &'static str, pub summary: &'static str, pub explain: &'static str, pub kind: RuleKind }
+pub enum RuleKind { Pattern(&'static [LanguagePattern]) }   // docs/design/pattern-rules.md; more kinds later
 ```
 
-- `check::files` is the only function that runs a process (`git ls-files`) or walks the file system. Every function below it takes values.
-- No trait for output formats: `Format` is a closed enum, and `output::write` matches it exhaustively.
+- **One table of rules.** Every rule has exactly one entry in `rules::REGISTRY`. A test checks that every rule folder has an entry and every entry has a folder, so the list and the files can't drift apart.
+- **The fingerprint.** Each finding gets an id that survives the code moving around: a hash of the rule, the file, the name of the enclosing function, and the offending code with its whitespace squashed. Insert ten lines above it and the fingerprint stays the same. Change the offending code and it changes. Later designs use this to remember findings across commits.
+- **The log.** Report-only findings are appended as `jsonl` to `<state>/proctor/findings/<repository hash>/<date>.jsonl`, using the same state folder as the gates.
+- **One place touches the outside world.** Only `check::files` runs a process (`git ls-files`) or walks the disk. Everything below it takes plain values, so it's easy to test.
+- **Formats are a closed list.** `Format` is an enum matched in full, so adding a format is a compile error everywhere it needs handling.
 
-## Dogfooding
+## How we'll know it works (first slice)
 
-proctor's own repository opts in with `.proctor/config.toml`, enabling each rule that supports Rust as soon as the rule exists. CI runs the freshly built binary as `proctor check --format concise` on the repository, so every change to proctor passes proctor's own rules.
+1. With no `.proctor/`, `proctor check` prints the opt-in line and exits 0.
+2. An unknown rule name or level exits 2, naming the file and the key.
+3. A required finding exits 1. A flagged one exits 0, or 1 with `--strict`. A report-only one exits 0, isn't printed, and lands in the log.
+4. The output order is stable, and a finding keeps its fingerprint when lines are added above it.
+5. The `concise` output matches its saved example output.
+6. `check` leaves every tracked file untouched.
 
-## Acceptance (for the first slice; each later format and rule brings its own)
-
-1. `proctor check` with no `.proctor/` prints the opt-in line and exits 0.
-2. An unknown rule id or level exits 2 with a message that names the file and the key.
-3. A `required` finding exits 1; a `flagged` one exits 0, or 1 with `--strict`; a `report-only` one exits 0, is not printed, and is appended to the log.
-4. Output order is stable, and the fingerprint survives a line inserted above the finding.
-5. `concise` output and the summary line match their snapshots.
-6. `check` changes no tracked file (a test compares the tree before and after).
+Each later format and rule brings its own tests.
 
 ## Dependencies
 
-- **`annotate-snippets`** (pinned to its minor version, 0.12), for the rustc-style blocks of the `full` format. rustc and cargo use it; ruff vendors a fork because an upstream release changed its output, so the pin and the snapshot tests guard against that.
-- **`anstream` and `anstyle`**, for colour that honours `NO_COLOR`, `CLICOLOR` and non-terminal streams on every platform. clap already depends on `anstyle`.
+- **`annotate-snippets`**, pinned to 0.12, draws the compiler-style underlined code for the `full` format. rustc and cargo use it. ruff keeps its own copy because a new release changed its look once, so we pin it and test its output.
+- **`anstream` and `anstyle`** handle colour properly: off when the output isn't a terminal, off when `NO_COLOR` is set, right on Windows. clap already uses `anstyle`.
 
-Both arrive with the ticket that adds the `full` format. The other formats need nothing new. Snapshot tests use plain expected-output files compared by the tests, not a new crate. Each dependency is a maintainer decision.
+Both arrive with the ticket that adds the `full` format. Each is your call.

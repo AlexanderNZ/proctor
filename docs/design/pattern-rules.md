@@ -2,105 +2,140 @@
 
 Status: **proposed**, waiting for maintainer approval.
 
+Most of our rules are about the shape of code, and the shape of code can be checked exactly. This design is how proctor looks for those shapes, in every language it supports.
+
 ## The problem
 
-Most rules in proctor's rule set are about the shape of code: an error handler that does nothing, a method name that promises more than its signature gives, two adjacent parameters of the same raw type. A pattern over the syntax tree finds them deterministically. This design is how proctor parses source files and runs one rule's patterns in every supported language. It is the first `RuleKind` of `docs/design/check-engine.md`.
+Take the rule "never swallow an error". In Rust, a swallowed error looks like this:
+
+```rust
+match charge.refund() {
+    Ok(receipt) => send(receipt),
+    Err(_) => {}          // the refund failed, and nobody will ever know
+}
+```
+
+In Java it looks like this:
+
+```java
+try {
+    charge.refund();
+} catch (Exception e) {
+    // TODO
+}
+```
+
+Different syntax, same crime. A 2014 study of production failures in distributed systems (Yuan et al., OSDI) found that 92% of catastrophic failures came from errors that were signalled and then handled badly, and 35% came from patterns this trivial: an empty handler, a handler that only logs, a TODO where the handling should be.
+
+Searching the text won't find these reliably. `Err(_) => {}` can be spread over three lines, have a comment in it, or be one arm among many. We need to look at the code the way the compiler does.
+
+## Before and after
+
+**Before.** A reviewer, human or agent, has to notice the empty handler. Sometimes they do.
+
+**After.** The rule finds every one, every time:
+
+```
+src/billing/refund.rs:212:9: required R1[no-swallowed-error] the error from `charge.refund()` is matched and dropped: `Err(_) => {}`
+  help: handle the error, return it with `?`, or say in code why it's safe to ignore
+```
+
+## How proctor looks at code
+
+proctor turns each source file into a **syntax tree**, the same structure a compiler builds: this is a `match`, this is one of its arms, this arm's pattern is `Err(_)` and its body is empty. A **pattern rule** describes a shape in that tree. If the shape appears, that's a finding.
+
+We don't write the parser or the pattern language ourselves. proctor embeds **ast-grep**, an open-source tool built on the tree-sitter parsers that most editors use. ast-grep describes shapes in short YAML files: "a match arm whose pattern is `Err(...)` and whose body has no statements". Each supported language gets its own YAML file for each rule, because the syntax differs, but it's the same rule.
 
 ## Languages
 
-| Language | Extensions | First supported by |
+| Language | Files | When |
 |---|---|---|
-| Rust | `.rs` | the first slice, so proctor checks itself from day one |
-| Java | `.java` | a ticket that adds the language |
-| TypeScript | `.ts`, `.mts`, `.cts`, `.tsx` (the TSX grammar for `.tsx`) | a ticket that adds the language |
-| C# | `.cs` | a ticket that adds the language |
+| Rust | `.rs` | First. proctor is written in Rust, so it can check itself from day one. |
+| Java | `.java` | Its own ticket |
+| TypeScript | `.ts`, `.mts`, `.cts`, `.tsx` | Its own ticket |
+| C# | `.cs` | Its own ticket |
 
-A ticket that adds a language adds its grammar and the patterns of **every existing rule** for it, with their examples. A ticket that adds a rule adds the patterns for **every supported language**. The rule is the unit of work; a language is a translation of it.
+As we agreed, the rule is the unit of work and a language is a translation of it. A ticket that adds a **rule** adds it for every supported language. A ticket that adds a **language** brings every existing rule to it.
 
-## Parsing and matching
+## What a rule is made of
 
-proctor embeds ast-grep as a library: `ast-grep-core`, `ast-grep-config` and `ast-grep-language`, each pinned to one exact version (`=0.51.3` today), with only the grammars of the supported languages enabled. ast-grep is tree-sitter based. Its YAML rule language expresses the patterns (kinds, `has`, `inside`, `not`, regex on text) without hand-written tree walks.
-
-The crates are pre-1.0 and their Rust API is thinly documented. The version moves only by a deliberate change, with the snapshot tests and the rule examples as the guard. The C# grammar is the one ast-grep 0.51.3 requires (0.23).
-
-## A rule's files
+Each rule lives in one folder:
 
 ```
-src/rules/<slug>/
-├── rule.rs              # the RuleSpec: id, code, summary, explain, and the pattern table
-├── explain.md           # the explain text (included at compile time)
-├── rust.yml             # one ast-grep rule per supported language
-├── java.yml
-├── typescript.yml
-├── csharp.yml
+src/rules/no_swallowed_error/
+├── rule.rs          # the rule's name, short code, one-line summary, and the words of its message and fix
+├── explain.md       # the long explanation that `proctor explain` prints
+├── rust.yml         # the shape, in Rust
+├── java.yml         # the shape, in Java (added with Java)
 └── examples/
-    ├── rust/bad.rs      # each line that must be found ends with the marker comment `proctor: expect`
-    ├── rust/good.rs     # code that must produce no finding
-    └── …                # the same pair for each supported language
+    ├── rust/bad.rs  # code the rule must catch; each line it must flag ends with `// proctor: expect`
+    └── rust/good.rs # code the rule must leave alone
 ```
 
-- The YAML files and `explain.md` are compiled in with `include_str!`. A missing file is a compile error.
-- A pattern carries no message text. The rule's message and fix come from `rule.rs`, so each rule's words live in one place. A pattern may capture a name (a metavariable), and the message template uses it: "`getCurrentProfile` says `current` but takes `personId: UUID`".
-- The marker comment is the line comment of each language (`// proctor: expect` in Rust, Java, TypeScript and C#).
+The **examples are the specification**. One test runs over every rule and every language and checks three things:
 
-## The example test
+1. The `bad` and `good` files exist. A rule can't claim a language it hasn't shown examples for.
+2. Every line marked `// proctor: expect` in `bad` gets a finding, and no other line does.
+3. `good` gets no findings at all.
 
-One test runs over the whole registry. For each rule and each supported language:
+This matters more than it looks. Our mutation testing proves that Rust tests can fail by breaking the code and checking a test notices. It can't break a YAML file. So for pattern rules, the examples are what prove the rule works. A change to a pattern starts with a new example that fails.
 
-1. The `bad` and `good` examples exist (a missing pair fails the test, so a rule cannot claim a language it does not cover).
-2. Every finding in `bad` is on a line with the marker, and every marker line has a finding.
-3. `good` has no finding.
+The words of a finding live in `rule.rs`, not in the YAML, so each rule says things one way, in one place. A pattern can capture a name to slot into the message, for example "`get_current_profile` says *current* but takes any `person_id`".
 
-The examples are the specification of each rule. cargo-mutants does not mutate YAML, so the examples, not the mutation gate, prove that a pattern can fail. A ticket that changes a pattern changes its examples first, and shows the new example failing before the pattern changes.
+## The first rule: never swallow an error (R1)
 
-## The first rule: `no-swallowed-error` (R1)
+**In Rust**, it finds:
 
-**What it finds:** an error handler that hides the error. That is a handler that is empty, only logs, or only holds a TODO or FIXME comment, and a catch of the most general error type that does not rethrow. Sources: Yuan et al., OSDI 2014, found 92% of catastrophic failures came from mishandled non-fatal errors, and 35% from these trivial patterns.
-
-**Rust** (the first slice):
 - a `match` arm `Err(..) => {}` or `Err(..) => ()`;
-- an `if let Err(..) = … {}` with an empty body;
-- an `Err` arm or `if let Err` body whose only statements are logging macros (`println!`, `eprintln!`, `log::…!`, `tracing::…!`);
-- `.ok();` as a whole statement, which turns a `Result` into an `Option` and drops it.
+- `if let Err(..) = … {}` with an empty body;
+- an `Err` arm, or `if let Err` body, that only logs: `println!`, `eprintln!`, `log::…!`, `tracing::…!`;
+- `.ok();` on its own line, which turns a failure into nothing and throws it away.
 
-`let _ = <expression>;` is not R1. It is the explicit discard that R2 (check every result) allows, and R2 is a separate rule.
+It deliberately does **not** flag `let _ = something();`. That's Rust's way of saying "I'm ignoring this on purpose", and whether you're allowed to is a different rule (R2: check every result).
 
-**Java, TypeScript and C#** come with their language tickets. Each is defined by the same sentence above, made precise by its examples: an empty or log-only `catch`; `catch (Exception | Throwable …)` (Java), `catch (Exception …)` (C#) or a bare `catch` (TypeScript, C#) that does not rethrow; a TODO or FIXME as the only content of a handler; and TypeScript's `.catch(() => {})`.
-
-## Program design
-
-```diff
- src
-+├── language.rs        # Language (closed enum), the extension table, the ast-grep grammar for each
-+├── pattern.rs         # LanguagePattern, compile once, find(spec, file) -> Vec<Finding>
-+└── rules/no_swallowed_error/…   # the first rule, laid out as above
-```
-
-```rust
-pub enum Language { Rust /* , Java, TypeScript, Tsx, CSharp: added by their tickets */ }
-pub struct LanguagePattern { pub language: Language, pub yaml: &'static str }
-```
-
-- Each pattern is parsed once per process and reused for every file.
-- A pattern that ast-grep cannot parse is a bug in proctor, not a user error. The example test fails on it, and at run time it is an internal error (exit 2), never a silent skip.
+**In Java, TypeScript and C#**, each language's ticket makes the same sentence precise:
+- an empty `catch`, or one that only logs;
+- a `catch` of the most general type (`Exception` or `Throwable` in Java, `Exception` in C#, a bare `catch` in TypeScript and C#) that doesn't rethrow;
+- a handler whose only content is a TODO or FIXME;
+- TypeScript's `.catch(() => {})`.
 
 ## Size and speed
 
-Each grammar adds generated C code to the binary; the C# grammar alone is about 40 MB of C source. The ticket that adds the last of the four languages measures, on the release build:
+Every language proctor parses makes the binary bigger. The generated parser for C# alone is about 40 MB of C source. The hook runs on every tool call, so if proctor gets slow to start, every agent action gets slower.
 
-- the binary size;
-- the start-up time of `proctor --version`;
-- the time of a `proctor hook pre-tool` round trip, with `hyperfine -N`.
+So the ticket that adds the last of the four languages measures three things on the release build:
+- the binary's size;
+- how long `proctor --version` takes;
+- how long one hook call takes.
 
-The figures go into this document. If the hook's start-up rises above the budget (50 ms), the hook path is split from the grammars (a later design).
+The results go in this document. The budget for a hook call is 50 milliseconds. If we blow it, the hook gets split from the parsers in a later design.
 
-## Acceptance (first slice: the engine with `no-swallowed-error` for Rust)
+## For the implementer
 
-1. The example test passes for `no-swallowed-error` in Rust, and fails when a marker line's pattern is removed from the YAML (a red proof in the report).
-2. `proctor check` on a repository with `no-swallowed-error = "required"` and a `bad.rs` copy reports each case with the rule's message and fix, and exits 1.
-3. proctor's own repository passes `proctor check` with the rule `required`. That means proctor's own code has no swallowed error, or the change fixes those that exist.
-4. cargo-deny passes with the new dependencies: their licences, and no banned or unknown sources.
+```diff
+ src
++├── language.rs     # the Language enum, which file extensions map to which language, and each grammar
++├── pattern.rs      # load each YAML once, then find its matches in a file and turn them into findings
++└── rules/no_swallowed_error/…
+```
+
+```rust
+pub enum Language { Rust /* Java, TypeScript, Tsx, CSharp arrive with their tickets */ }
+pub struct LanguagePattern { pub language: Language, pub yaml: &'static str }
+```
+
+- The YAML files and `explain.md` are built into the binary with `include_str!`, so a missing file stops the build.
+- Each pattern is parsed once per run and reused for every file.
+- A pattern that ast-grep can't parse is a bug in proctor, not a mistake by the user. The example test catches it before release, and if one ever slips through, `check` exits 2 instead of quietly skipping the rule.
+- ast-grep's crates are version 0.x, and their Rust interface is thinly documented. We pin one exact version and move it on purpose, with the examples and the output tests as the safety net. The C# parser is the one that version requires.
+
+## How we'll know it works (first slice: the engine plus R1 for Rust)
+
+1. The example test passes for R1 in Rust, and fails when a pattern line is removed from the YAML. The report shows that failure.
+2. `proctor check` on a repository with R1 set to `required` and a copy of `bad.rs` reports every marked case with the rule's message and fix, and exits 1.
+3. proctor's own code passes R1. Either it already has no swallowed errors, or this change fixes the ones it finds.
+4. cargo-deny passes with the new dependencies.
 
 ## Dependencies
 
-**`ast-grep-core`, `ast-grep-config` and `ast-grep-language`**, pinned exactly, with the grammars they bring for the enabled languages. This is the decision that research recommended: it is the only fast library with grammars for all four languages and a rule language that needs no tree walks. It is a maintainer decision.
+**`ast-grep-core`, `ast-grep-config` and `ast-grep-language`**, pinned to one exact version, plus the language parsers they bring in for the languages we turn on. The research recommended this: it's the only fast library with parsers for all four languages and a pattern language we don't have to write ourselves. It's your call.
