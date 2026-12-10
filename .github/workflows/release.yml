@@ -235,7 +235,7 @@ jobs:
             dist/*.tar.gz
             dist/*.zip
 
-      # The annotated tag needs the identity too, also when the commit step makes no commit.
+      # The annotated tag needs the identity too.
       - name: Set the git identity
         if: ${{ !inputs.dry-run }}
         run: |
