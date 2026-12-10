@@ -862,51 +862,47 @@ fn an_explore_in_the_before_hook_does_not_open_the_gate() {
 }
 
 #[test]
-fn a_failed_explore_does_not_open_the_gate() {
-    // Codex runs the after-hook also for a command that exits non-zero.
-    // The exit status is in the response as a field, or as the JSON text of one.
+fn a_claude_code_explore_with_a_non_zero_exit_does_not_open_the_gate() {
+    // A harness that reports an exit status keeps a failed explore from opening
+    // the gate. Claude Code runs the after-hook for a success only, so this
+    // shape is for a harness that also runs it for a failure and reports the
+    // status in the field `exit_code` of the result.
     let failed_responses = [
-        json!({"exit_code": 1, "output": "no index"}),
-        json!({"output": "no index", "metadata": {"exit_code": 1, "duration_seconds": 0.1}}),
-        json!(r#"{"output":"no index","metadata":{"exit_code":2,"duration_seconds":0.1}}"#),
-        json!({"exit_code": 137, "output": "killed"}),
-        json!({"exit_code": -1, "output": "killed"}),
+        json!({"exit_code": 1, "stdout": "no index", "stderr": ""}),
+        json!({"exit_code": 137, "stdout": "killed", "stderr": ""}),
+        json!({"exit_code": -1, "stdout": "killed", "stderr": ""}),
     ];
     for response in failed_responses {
         let world = World::new();
         let repo = world.indexed_repo("example-repo");
 
-        world.after_with(
-            &codex_bash(&repo, "codegraph explore \"main\"", CODEX_SESSION, None),
-            &response,
-        );
+        world.after_with(&explore_call(&repo), &response);
 
         assert_eq!(
             world.markers("code-index-first"),
             Vec::<String>::new(),
             "{response}"
         );
-        assert!(
-            denied(&world.run(&codex_bash(&repo, "rg main", CODEX_SESSION, None))),
-            "{response}"
-        );
+        assert!(denied(&world.run(&grep_call(&repo))), "{response}");
     }
 }
 
 #[test]
-fn an_explore_that_exited_0_opens_the_gate() {
-    let succeeded_responses = [
-        json!({"exit_code": 0, "output": "found 3 symbols"}),
-        json!({"output": "found 3 symbols", "metadata": {"exit_code": 0, "duration_seconds": 0.1}}),
-        json!(r#"{"output":"found 3 symbols","metadata":{"exit_code":0,"duration_seconds":0.1}}"#),
-        // No exit status in the response: a Claude Code `PostToolUse` fires on success only.
-        claude_response(),
-        // The Codex shell tool sends the output text and no status.
+fn any_finished_codex_explore_opens_the_gate_also_one_that_failed() {
+    // A Codex shell result holds the output text only, with no exit status
+    // (docs/design/read-first-gate.md). proctor does not guess success from
+    // the text, so a failed explore opens the gate in Codex.
+    let responses = [
         codex_response("found 3 symbols"),
+        codex_response("error: no index in this directory"),
+        // The text of an object that has a status. Codex does not send it, and
+        // proctor does not read a status from a Codex result.
+        json!(r#"{"output":"no index","metadata":{"exit_code":2,"duration_seconds":0.1}}"#),
+        json!({"output": "no index", "metadata": {"exit_code": 1, "duration_seconds": 0.1}}),
         json!("a text that is not JSON {"),
         json!(null),
     ];
-    for response in succeeded_responses {
+    for response in responses {
         let world = World::new();
         let repo = world.indexed_repo("example-repo");
 
@@ -920,6 +916,24 @@ fn an_explore_that_exited_0_opens_the_gate() {
             silent(&world.run(&codex_bash(&repo, "rg main", CODEX_SESSION, None))),
             "{response}"
         );
+    }
+}
+
+#[test]
+fn a_claude_code_explore_that_exited_0_opens_the_gate() {
+    let succeeded_responses = [
+        json!({"exit_code": 0, "stdout": "found 3 symbols", "stderr": ""}),
+        // No exit status in the response: a Claude Code `PostToolUse` fires on success only.
+        claude_response(),
+    ];
+    for response in succeeded_responses {
+        let world = World::new();
+        let repo = world.indexed_repo("example-repo");
+
+        world.after_with(&explore_call(&repo), &response);
+
+        assert_eq!(world.markers("code-index-first").len(), 1, "{response}");
+        assert!(silent(&world.run(&grep_call(&repo))), "{response}");
     }
 }
 
@@ -1005,12 +1019,11 @@ fn a_failed_call_also_shows_that_the_after_hook_ran() {
     let world = World::new();
     let repo = world.indexed_repo("example-repo");
     world.after_with(
-        &codex_bash(&repo, "codegraph explore \"main\"", CODEX_SESSION, None),
-        &json!({"exit_code": 1, "output": "no index"}),
+        &explore_call(&repo),
+        &json!({"exit_code": 1, "stdout": "no index", "stderr": ""}),
     );
 
-    let raw =
-        raw_reason_of(&world.run(&codex_bash(&repo, "rg main", CODEX_SESSION, None))).unwrap();
+    let raw = raw_reason_of(&world.run(&grep_call(&repo))).unwrap();
 
     assert_eq!(raw, format!("{CODE_INDEX_REASON}\n\n{RETRY_NOTE}"));
 }
@@ -2682,6 +2695,14 @@ fn read_refusal(unread: &str) -> String {
     )
 }
 
+/// What a refusal of an edit says on a harness with no Read tool (Codex edits
+/// with `apply_patch`): the same, and that a plain `cat` of the whole file counts.
+fn read_refusal_without_read_tool(unread: &str) -> String {
+    format!(
+        "{READ_REASON}\nNot read yet: {unread}\nRead each file in full, with no offset or limit. This harness has no Read tool: a plain `cat <file>` of the whole file, with no pipe and no option, counts."
+    )
+}
+
 const AGENTS_TEXT: &str = "one\ntwo\n";
 const FOUNDATIONS_TEXT: &str = "first\nsecond\nthird\n";
 
@@ -3125,7 +3146,7 @@ fn a_cat_with_the_output_in_the_codex_shape_counts() {
 
     world.after_with(
         &codex_bash(&repo, "cat AGENTS.md", "s-1", None),
-        &json!({"output": "one\ntwo\n", "metadata": {"exit_code": 0, "duration_seconds": 0.1}}),
+        &codex_response("one\ntwo\n"),
     );
 
     assert_eq!(
@@ -3143,7 +3164,7 @@ fn a_cat_that_failed_or_printed_less_than_the_file_does_not_count() {
         (
             "a non-zero exit",
             "cat AGENTS.md",
-            json!({"output": "one\ntwo\n", "metadata": {"exit_code": 1, "duration_seconds": 0.1}}),
+            json!({"exit_code": 1, "stdout": "one\ntwo\n", "stderr": ""}),
         ),
         ("shortened output", "cat AGENTS.md", cat_result("one")),
         ("different output", "cat AGENTS.md", cat_result("one\nTWO")),
@@ -3431,7 +3452,10 @@ fn patch_edit(repo: &Path, hunks: &[&str]) -> Value {
 /// the gate, then the reason.
 fn unreadable_patch_reason(world: &World, call: &Value) -> String {
     let reason = reason_of(&world.run(call)).unwrap();
-    let prefix = format!("{}\n", read_refusal("AGENTS.md, docs/foundations.md"));
+    let prefix = format!(
+        "{}\n",
+        read_refusal_without_read_tool("AGENTS.md, docs/foundations.md")
+    );
     assert!(
         reason.starts_with(&prefix),
         "the refusal starts with the refusal of the gate: {reason}"
@@ -3443,7 +3467,7 @@ fn unreadable_patch_reason(world: &World, call: &Value) -> String {
 fn a_codex_patch_that_adds_updates_or_deletes_a_guarded_file_is_refused_until_the_gate_opens() {
     let world = World::bare();
     let repo = read_repo(&world);
-    let refusal = read_refusal("AGENTS.md, docs/foundations.md");
+    let refusal = read_refusal_without_read_tool("AGENTS.md, docs/foundations.md");
 
     for (name, hunk) in [
         ("add", add_hunk("src/new.rs")),
@@ -3596,7 +3620,9 @@ fn a_codex_patch_in_a_heredoc_or_with_an_environment_line_is_read_like_any_other
         let call = codex_patch_call(&repo, Some(text), "s-1");
         assert_eq!(
             reason_of(&world.run(&call)),
-            Some(read_refusal("AGENTS.md, docs/foundations.md")),
+            Some(read_refusal_without_read_tool(
+                "AGENTS.md, docs/foundations.md"
+            )),
             "{name}"
         );
     }
@@ -3693,7 +3719,9 @@ fn a_codex_patch_is_not_a_read_and_the_after_hook_stays_silent_on_it() {
 
     assert_eq!(
         reason_of(&world.run(&patch_edit(&repo, &[&add_hunk("src/new.rs")]))),
-        Some(read_refusal("AGENTS.md, docs/foundations.md"))
+        Some(read_refusal_without_read_tool(
+            "AGENTS.md, docs/foundations.md"
+        ))
     );
 }
 

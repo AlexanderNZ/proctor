@@ -171,8 +171,9 @@ pub struct FinishedCall {
     pub call: ToolCall,
     /// The exit status of a shell command, when the harness reports one.
     /// Claude Code runs `PostToolUse` for a call that succeeded only, and
-    /// reports no status. Codex also runs it for a command that exited with a
-    /// non-zero status.
+    /// reports no status. Codex runs it also for a command that exited with a
+    /// non-zero status, and its result holds the output text only, with no
+    /// status. So with Codex a failed command cannot be told from a success.
     pub exit_code: Option<i64>,
     /// What a Read returned, when the result holds it.
     pub read: Option<ReadResult>,
@@ -265,21 +266,12 @@ fn output_texts_of(response: &Value) -> Vec<String> {
     }
 }
 
-/// The exit status in a `tool_response`: the `exit_code` field of an object,
-/// or the field `metadata.exit_code` of it. A text that holds such an object
-/// as JSON counts as the object. Any other response has no status.
+/// The exit status in a `tool_response`: the `exit_code` field of an object.
+/// This serves a harness that reports a status. A Codex shell result is the
+/// output text only (docs/design/read-first-gate.md), so it has no status, and
+/// proctor does not read one from its text.
 fn exit_code_of(response: &Value) -> Option<i64> {
-    match response {
-        Value::Object(fields) => fields
-            .get("exit_code")
-            .or_else(|| fields.get("metadata")?.get("exit_code"))?
-            .as_i64(),
-        Value::String(text) => match serde_json::from_str::<Value>(text).ok()? {
-            object @ Value::Object(_) => exit_code_of(&object),
-            _ => None,
-        },
-        _ => None,
-    }
+    response.get("exit_code")?.as_i64()
 }
 
 #[derive(Serialize)]

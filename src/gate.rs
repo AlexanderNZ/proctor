@@ -304,6 +304,13 @@ const RETRY_NOTE: &str = "When you have done this, send the same tool call again
 /// with no after-hook, no gate can open.
 const NOT_INSTALLED_NOTE: &str = "proctor's post-tool hook has not run in this session. If it is not installed, proctor cannot see what you did, and this call stays refused. Ask a maintainer to add `proctor hook post-tool` to the harness hooks: see \"Harness setup\" in the proctor README.";
 
+/// How to read a file, for a harness with a Read tool.
+const READ_TOOL_HOW: &str = "Read each file in full with the Read tool (no offset or limit).";
+
+/// How to read a file, for a harness with no Read tool (Codex): a lone `cat`
+/// counts (docs/design/read-first-gate.md, "What counts as reading a file").
+const NO_READ_TOOL_HOW: &str = "Read each file in full, with no offset or limit. This harness has no Read tool: a plain `cat <file>` of the whole file, with no pipe and no option, counts.";
+
 /// The text a closed gate refuses `call` with: its reason, for a gate that
 /// opens on reads the files that the session and agent did not read yet, and
 /// for a patch with no readable file paths the reason why proctor refuses it.
@@ -312,10 +319,12 @@ fn refusal(gate: &Gate, call: &ToolCall, markers: &MarkerStore) -> String {
     let mut text = gate.reason.clone();
     if !unread.is_empty() {
         let names: Vec<String> = unread.iter().map(|file| file.as_text()).collect();
-        text = format!(
-            "{text}\nNot read yet: {}\nRead each file in full with the Read tool (no offset or limit).",
-            names.join(", ")
-        );
+        // An edit by `apply_patch` comes from Codex, which has no Read tool.
+        let how = match call.tool {
+            Tool::Patch { .. } => NO_READ_TOOL_HOW,
+            _ => READ_TOOL_HOW,
+        };
+        text = format!("{text}\nNot read yet: {}\n{how}", names.join(", "));
     }
     if let Tool::Patch {
         files: PatchedFiles::Unreadable(why),
@@ -371,7 +380,9 @@ pub fn decide(
 }
 
 /// Record one tool call that finished: leave the note that the after-hook ran,
-/// then open each gate that the call opens, when the call succeeded. This
+/// then open each gate that the call opens, unless the harness reported a
+/// non-zero exit status. Codex reports no status, so there every finished call
+/// opens the gate that it opens, also a failed one. This
 /// happens whatever `when` says: an opener outside the guarded repository also
 /// opens the gate. A full read of a file that a gate lists leaves a marker for
 /// that file, and that is all it writes for a read gate: the gate is open
