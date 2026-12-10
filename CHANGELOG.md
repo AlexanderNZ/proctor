@@ -5,3 +5,51 @@ This file lists the changes of each release of `proctor`. The format follows [Ke
 An entry starts with the subsection `### Consumer impact` when the release needs an action of a consumer: for example, a change of the format of a finding, a rule that is now on by default, or a change in the `.proctor/` configuration. The subsection names each action. `scripts/release.py` keeps the subsection in the entry of the release, and puts it first in the notes of the GitHub release.
 
 ## [Unreleased]
+
+## [0.1.0] - 2026-12-10
+
+### Features
+
+- feat(hook): add proctor hook pre-tool, the precondition gate (381c8b4)
+- feat(release): the release script and its tests (60a0635)
+- feat(release): the changelog and the empty release record (6df0909)
+- feat(nix): the proctor-bin package and the release-record and release-script checks (2a928b2)
+
+### Fixes
+
+- fix(ci): the MSRV is 1.88 (5d0b09f)
+- fix(hook): a broken gate stays inside where it could apply, and review findings F2-F6 (1377654)
+- fix(release): the record lists three Nix systems, every archive is checked, and the tests read the real targets (603e232)
+
+### Documentation
+
+- docs(design): propose the precondition gate (1b470f0)
+- docs(design): rule how a broken gate configuration behaves (62e9646)
+- docs(agents): every review answers the design-truth questions (a75801d)
+- docs(design): propose the release flow (bf1e30b)
+- docs(design): accept the release flow (8acf9e8)
+- docs(design): propose the read-first gate, the check engine and pattern rules (381e682)
+- docs(design): the check engine names the dependencies of the full format (72e98ab)
+- docs(design): the release job installs nothing from a registry and records only flake systems (6468346)
+- docs(design): rewrite the read-first gate design so it reads clearly (4cd7b8a)
+- docs(design): rewrite the check engine and pattern rule designs so they read clearly (9402aa4)
+- docs(design): each release publishes the crate to crates.io (84da13e)
+- docs(design): keep the release goals in one list (474d9eb)
+- docs(design): the publish dry run runs on the uncommitted release tree (0a91be0)
+
+### Tests
+
+- test(hook): kill the surviving mutants of the first mutation run (ac35919)
+
+### CI
+
+- ci(release): the release workflow builds five targets and releases from main (5643e7c)
+- ci(release): the release job installs nothing and a dry-run flag is not repeated (8a0c6e7)
+- ci(release): drop a comment that the fix-up made untrue (efba379)
+- ci(release): publish the crate to crates.io after the GitHub release (70a25a1)
+
+### Other changes
+
+- chore: proctor foundation: crate, flake checks, CI, agent pair and design decisions (f31071b)
+- build: accept the precondition gate design and add the toml dependency (99cee6b)
+- style(nix): format flake.nix with nixfmt (bb9ef0d)
