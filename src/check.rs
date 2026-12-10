@@ -238,7 +238,8 @@ mod tests {
 
     #[test]
     fn findings_come_out_by_file_then_line_then_rule_whatever_the_order_of_the_input() {
-        let swallows = "fn f(r: Result<(), E>) {\n    r.ok();\n}\nfn g(r: Result<(), E>) {\n    r.ok();\n}\n";
+        let swallows =
+            "fn f(r: Result<(), E>) {\n    r.ok();\n}\nfn g(r: Result<(), E>) {\n    r.ok();\n}\n";
         // Not in path order, and the rules are not in the order of their slugs.
         let sources = [source("src/z.rs", swallows), source("src/a.rs", swallows)];
         let enabled = [
