@@ -69,6 +69,24 @@ fn explain_prints_the_explanation_of_r7a_with_its_level_its_false_alarms_and_wha
 }
 
 #[test]
+fn explain_prints_the_explanation_of_r7b_with_its_level_its_false_alarms_and_what_it_misses() {
+    let output = explain("no-call-without-timeout");
+
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(String::from_utf8_lossy(&output.stderr), "");
+    let saved = fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("src/rules/no_call_without_timeout/explain.md"),
+    )
+    .unwrap();
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert_eq!(text, saved);
+    assert!(text.starts_with("# no-call-without-timeout (R7b)\n"), "{text}");
+    assert!(text.contains("Recommended level: `required`"), "{text}");
+    assert!(text.contains("## False alarms and what to do"), "{text}");
+    assert!(text.contains("## What it misses, by design"), "{text}");
+}
+
+#[test]
 fn explain_prints_the_explanation_of_f2_with_its_level_its_false_alarms_and_what_it_misses() {
     let output = explain("no-flag-argument");
 
@@ -114,6 +132,7 @@ fn an_unknown_slug_exits_2_and_lists_the_known_slugs_on_stderr() {
         "no-sleep-to-wait",
         "no-endless-loop",
         "no-flag-argument",
+        "no-call-without-timeout",
         "allow-needs-reason",
         "allow-names-unknown-rule",
         "allow-suppresses-nothing",
@@ -165,6 +184,14 @@ fn the_explanation_of_f2_repeats_its_summary_and_its_fix_word_for_word() {
     assert_explanation_repeats_summary_and_fix(
         "no-flag-argument",
         "pub fn f(flag: bool) {\n    if flag {\n        a();\n    } else {\n        b();\n    }\n}\n",
+    );
+}
+
+#[test]
+fn the_explanation_of_r7b_repeats_its_summary_and_its_fix_word_for_word() {
+    assert_explanation_repeats_summary_and_fix(
+        "no-call-without-timeout",
+        "fn g() -> reqwest::Client {\n    reqwest::Client::new()\n}\n",
     );
 }
 
