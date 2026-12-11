@@ -732,6 +732,22 @@ fn sarif_places_a_finding_by_file_line_and_columns_counted_in_characters() {
 }
 
 #[test]
+fn sarif_counts_the_width_of_a_finding_in_characters_not_bytes() {
+    let repo = Repo::with_rules(R1_REQUIRED);
+    // The three two-byte letters in the matched code make it 34 bytes wide and 31 characters wide.
+    repo.track(
+        "src/lib.rs",
+        "fn drop_it(r: Result<(), E>) {\n    if let Err(_) = r { /* \u{e9}\u{e9}\u{e9} */ }\n}\n",
+    );
+
+    let log = sarif(&repo, &[]);
+
+    let region = &results(&log)[0]["locations"][0]["physicalLocation"]["region"];
+    assert_eq!(region["startColumn"], 5);
+    assert_eq!(region["endColumn"], 36, "{region}");
+}
+
+#[test]
 fn sarif_writes_a_file_name_as_a_uri() {
     let repo = Repo::with_rules(R1_REQUIRED);
     repo.track("src/my file#1.rs", SWALLOWS);
