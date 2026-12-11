@@ -95,7 +95,9 @@ impl Language {
             .filter(|node| self.is_line_comment(&node.kind()))
             .map(|node| {
                 let start = node.range().start;
-                let line_start = source[..start].rfind('\n').map_or(0, |newline| newline + 1);
+                // The text before the comment on its line. It starts at the newline
+                // before the line (or at 0), and `trim` drops that newline.
+                let line_start = source[..start].rfind('\n').unwrap_or(0);
                 let position = node.start_pos();
                 LineComment {
                     line: position.line() + 1,

@@ -102,8 +102,9 @@ fn covered_line(comment: &LineComment) -> usize {
 /// that a comment covers as allowed, and add a finding for each comment that
 /// cannot suppress anything.
 ///
-/// No comment is read when no rule is on. A comment that names a rule that is
-/// not on is left alone: the rule does not run, so there is nothing to allow.
+/// No comment is read when no rule is on: a repository that turns no rule on is
+/// not affected by proctor. A comment that names a rule that is off suppresses
+/// nothing, so it is a finding like any other stale comment.
 #[must_use]
 pub fn apply<'a>(
     sources: &'a [Source],
@@ -114,10 +115,11 @@ pub fn apply<'a>(
         return findings;
     }
     for source in sources {
+        // Most files hold no such text: skip the parse that reads their comments.
+        if !source.text.contains("proctor:") {
+            continue;
+        }
         for comment in source.language.line_comments(&source.text) {
-            if !comment.text.contains("proctor:") {
-                continue;
-            }
             let Some(allow) = parse(&comment.text) else {
                 continue;
             };
@@ -139,9 +141,6 @@ pub fn apply<'a>(
                 findings.push(own(&NAMES_UNKNOWN_RULE));
                 continue;
             };
-            if !enabled.iter().any(|entry| entry.rule.id == rule.id) {
-                continue;
-            }
             if allow.reason.is_empty() {
                 findings.push(own(&NEEDS_REASON));
                 continue;

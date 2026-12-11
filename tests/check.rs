@@ -1084,6 +1084,26 @@ fn two_allows_for_one_finding_are_both_used_and_neither_is_stale() {
 }
 
 #[test]
+fn two_allows_for_one_finding_give_the_reason_of_the_first() {
+    let repo = Repo::with_rules(R1_REQUIRED);
+    repo.track(
+        "src/lib.rs",
+        concat!(
+            "fn f(r: Result<(), E>) {\n",
+            "    // proctor: allow no-swallowed-error: the first reason\n",
+            "    r.ok(); // proctor: allow no-swallowed-error: the second reason\n",
+            "}\n",
+        ),
+    );
+
+    let output = repo.check(&["--format", "jsonl"]);
+
+    let lines = json_lines(&stdout(&output));
+    assert_eq!(lines.len(), 1, "{}", stdout(&output));
+    assert_eq!(lines[0]["reason"], "the first reason");
+}
+
+#[test]
 fn an_allow_with_no_reason_suppresses_nothing_and_is_a_finding_of_its_own() {
     for comment in [
         "// proctor: allow no-swallowed-error",
@@ -1294,7 +1314,7 @@ fn an_allowed_report_only_finding_reaches_the_log_as_allowed() {
 }
 
 #[test]
-fn an_allow_for_a_rule_that_is_off_or_not_named_is_left_alone() {
+fn an_allow_is_left_alone_while_every_rule_is_off_or_not_named() {
     for rules in ["no-swallowed-error = \"off\"", ""] {
         let repo = Repo::with_rules(rules);
         repo.track("src/lib.rs", &allowed_above(ALLOW_R1));
