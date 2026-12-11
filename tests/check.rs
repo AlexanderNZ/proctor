@@ -1305,15 +1305,19 @@ fn the_same_csharp_catch_in_another_method_a_constructor_or_a_local_function_has
     repo.track(
         "src/A.cs",
         &format!(
-            "class A\n{{\n    A() {catch}    void First() {catch}    void Second()\n    {{\n        void Local() {catch}    }}\n}}\n"
+            "class A\n{{\n    A() {catch}    void First() {catch}    void Second()\n    {{\n        try {{ G(); }}\n        catch (IOException) {{ }}\n        void Local() {catch}    }}\n    int P\n    {{\n        get {catch}    }}\n}}\n"
         ),
     );
 
     let all = fingerprints(&repo.check(&["--format", "jsonl"]));
 
-    assert_eq!(all.len(), 3);
+    // Each function kind has a catch to differ from. The accessor catch has no
+    // function around it. The catch that sits straight in `Second` has the same
+    // function as the local function would have without its own kind. So the
+    // removal of any one kind makes two fingerprints equal.
+    assert_eq!(all.len(), 5);
     let distinct: std::collections::BTreeSet<&String> = all.iter().collect();
-    assert_eq!(distinct.len(), 3, "{all:?}");
+    assert_eq!(distinct.len(), 5, "{all:?}");
 }
 
 #[test]

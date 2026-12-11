@@ -35,7 +35,7 @@ A `catch (e)` that names the error and does real work, such as returning a fallb
 In C#:
 
 - an empty `catch`;
-- a `catch` that only logs: `Console.WriteLine(..)` or another `Console`, `Debug` or `Trace` call, or a call on `log`, `logger`, `Log` or `Logger` (with or without a leading `_`);
+- a `catch` that only logs: `Console.WriteLine(..)` or another `Console`, `Debug` or `Trace` call, or a call on a receiver named `log` or `logger`, in any letter case (with or without a leading `_`, and also a field such as `this.logger`);
 - a `catch` whose only content is a comment, also a `TODO` or `FIXME` comment;
 - a `catch` of `Exception`, or a bare `catch`, that has no `throw` in its body, whatever else it does.
 
