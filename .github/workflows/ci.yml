@@ -68,6 +68,11 @@ jobs:
   mutants:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
+    # Four runners each test a quarter of the mutants (cargo mutants --shard).
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3]
     steps:
       - uses: actions/checkout@v7
         with:
@@ -78,5 +83,5 @@ jobs:
       - name: Mutation test the changed code
         run: |
           git diff "origin/${{ github.base_ref }}...HEAD" > "$RUNNER_TEMP/pr.diff"
-          # Three mutants at a time on the 4-core runner: about 3x faster than one at a time.
-          nix develop -c cargo mutants --in-diff "$RUNNER_TEMP/pr.diff" --test-tool nextest --jobs 3
+          # Three mutants at a time on each 4-core runner.
+          nix develop -c cargo mutants --in-diff "$RUNNER_TEMP/pr.diff" --test-tool nextest --jobs 3 --shard ${{ matrix.shard }}/4
