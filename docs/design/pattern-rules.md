@@ -36,8 +36,8 @@ Searching the text won't find these reliably. `Err(_) => {}` can be spread over 
 **After.** The rule finds every one, every time:
 
 ```
-src/billing/refund.rs:212:9: required R1[no-swallowed-error] the error from `charge.refund()` is matched and dropped: `Err(_) => {}`
-  help: handle the error, return it with `?`, or say in code why it's safe to ignore
+src/billing/refund.rs:212:9: required R1[no-swallowed-error] the error from `charge.refund()` is dropped, not handled: `Err(_) => {}`
+  help: handle the error, pass it to the caller, or say in code why it's safe to ignore
 ```
 
 ## How proctor looks at code
@@ -91,7 +91,7 @@ Put the marker on the line where the finding starts, outside the code being matc
 
 These tests matter more than they look. Our mutation testing proves that Rust tests can fail by breaking the Rust code and checking a test notices, but it can't break a YAML file. So for pattern rules, the example files are what prove the rule works. A change to a pattern starts with a new example that fails.
 
-The words of a finding live in `rule.rs`, not in the YAML, so each rule says things one way, in one place. A pattern can capture a name to slot into the message, for example "`get_current_profile` says *current* but takes any `person_id`".
+The words of a finding live in `rule.rs`, not in the YAML, so each rule says things one way, in one place. They hold in every language that the rule runs on: R1's words say "handle the error, pass it to the caller, or say in code why it's safe to ignore", not "return it with `?`", which only Rust has. The explanation (`explain.md`) is a Markdown file that includes the rule's summary and fix, so it repeats them; a test (`tests/explain.rs`) fails when the explanation and `rule.rs` differ. The build has no way to put one text into the other without a new dependency or a change of the type of `explain`. A pattern can capture a name to slot into the message, for example "`get_current_profile` says *current* but takes any `person_id`".
 
 ## The first rule: never swallow an error (R1)
 
@@ -115,6 +115,7 @@ It deliberately does **not** flag `let _ = something();`. That's Rust's way of s
 - *Only logs* means that the body holds nothing but comments and calls that log: `System.out.…`, `System.err.…`, `e.printStackTrace()`, or a call on an object named `log`, `logger`, `LOG` or `LOGGER`.
 - A comment never counts as handling. So a `catch` whose only content is a `TODO` or `FIXME` comment is caught by the same shape as an empty one; the examples have a case for each.
 - *Does not rethrow* means that no `throw` statement is anywhere in the body, at any depth. A `catch` of `Exception` or `Throwable`, alone, in a multi-catch or with the `java.lang.` prefix, with no `throw`, is a finding whatever else the body does. A narrower type that does real work is not.
+- *Limits, on record.* R1 in Java reads the shape of the body, not what the code does. It does not flag a `catch` whose body is only `;`, because the `;` counts as something the body does. It does not flag a log call inside an `if` (or any other statement), because only a body of bare log calls and comments counts as only logging. It does not flag a fluent logger such as `logger.atWarn().log(..)`, because the receiver of `log` is the call `logger.atWarn()`, not a name in the list. A `throw` inside a lambda in a broad `catch`, as in `run(() -> { throw new RuntimeException(e); })`, counts as a rethrow, because the search for `throw` goes into every nested node and does not stop at a lambda, though the lambda may never run. Each of these is a missed finding, not a false one.
 
 **How TypeScript does it (#19).** `.ts`, `.mts` and `.cts` files are read with the TypeScript grammar, and `.tsx` files with the TSX grammar, because the first cannot read JSX. They are two languages (`typescript` and `tsx`) with their own examples. They share one YAML, `typescript.yml`, because the two grammars give the same node kinds for what the rule matches. A finding of a `catch` starts at the `catch` keyword, so a marker goes at the end of the line that holds `catch`.
 
@@ -125,9 +126,9 @@ It deliberately does **not** flag `let _ = something();`. That's Rust's way of s
 
 **How C# does it (#20).** `.cs` files are read with the C# grammar (`tree-sitter-c-sharp` 0.23, through ast-grep's `tree-sitter-c-sharp` feature). The language is `csharp`, with its own examples and `csharp.yml`. A finding starts at the `catch` keyword, so a marker goes at the end of the line that holds `catch`.
 
-- *Only logs* means that the body holds nothing but comments and calls that log: any call on `Console`, `Console.Error`, `Console.Out`, `Debug` or `Trace`, or a call on an object named `log` or `logger`, in any letter case and with or without a leading `_` (so `_logger`, `Log` and `this.logger` count). A call after `await` counts too.
+- *Only logs* means that the body holds nothing but comments and calls that log: any call on `Console`, `Console.Error`, `Console.Out`, `Debug` or `Trace` (these five in this letter case), or a call on a receiver whose last name is `log` or `logger`, in any letter case and with or without a leading `_` (so `log`, `Log`, `_logger` and `this.logger` count). A name that only ends in those letters, such as `auditLogger`, does not. A call after `await` counts too.
 - A comment never counts as handling, so a `catch` whose only content is a `TODO` or `FIXME` comment is caught by the same shape as an empty one.
-- *Does not rethrow* means that no `throw` statement is anywhere in the body, at any depth. `throw;` and `throw new …` both count as a `throw`. A `catch` of `Exception` (also `System.Exception` and `global::System.Exception`) and a bare `catch`, with no `throw`, are findings whatever else the body does. A narrower type that does real work is not.
+- *Does not rethrow* means that no `throw` statement is anywhere in the body, at any depth. `throw;` and `throw new …` both count as a `throw`, and so does the throw expression in `return value ?? throw new …` (the grammar has a `throw_expression` beside the `throw_statement`). A `catch` of `Exception` (also `System.Exception` and `global::System.Exception`) and a bare `catch`, with no `throw`, are findings whatever else the body does. A narrower type that does real work is not.
 - *A `when` filter narrows the `catch`.* `catch (Exception e) when (e is IOException)` is not broad, so it is not a finding for being broad. It is still a finding when its body is empty or only logs.
 
 ## A deliberate exception, said in code

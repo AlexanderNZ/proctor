@@ -28,7 +28,11 @@ rule:
             has:
               field: body
               has:
-                kind: throw_statement
+                # `throw;`, `throw new ..;` and the throw expression in
+                # `x ?? throw new ..` all rethrow.
+                any:
+                  - kind: throw_statement
+                  - kind: throw_expression
                 stopBy: end
 
 utils:

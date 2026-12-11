@@ -113,9 +113,9 @@ fn explain(slug: &str) -> String {
 /// the offending line and the fix, worked out by hand from the design.
 const SWALLOWS_AGENT: &str = "\
 R1 no-swallowed-error (required) at src/lib.rs:2:5
-fact: the error is matched and dropped
+fact: the error is dropped, not handled
 code: if let Err(_) = r {}
-fix: handle the error, or return it with `?` so the caller sees it
+fix: handle the error, or pass it to the caller so the caller sees it
 ";
 
 #[test]
@@ -254,9 +254,9 @@ fn a_finding_in_the_agent_format_is_at_most_700_characters_and_keeps_its_fix() {
         text.chars().count()
     );
     assert!(text.starts_with("R1 no-swallowed-error (required) at src/lib.rs:2:5\n"));
-    assert!(text.contains("\nfact: the error is matched and dropped\n"));
+    assert!(text.contains("\nfact: the error is dropped, not handled\n"));
     assert!(
-        text.ends_with("\nfix: handle the error, or return it with `?` so the caller sees it\n"),
+        text.ends_with("\nfix: handle the error, or pass it to the caller so the caller sees it\n"),
         "{text}"
     );
     assert!(text.contains("code: if let Err(_) = call(aaaa"), "{text}");
@@ -607,7 +607,7 @@ const ONE_FINDING_SARIF: &str = r#"{
             }
           ],
           "message": {
-            "text": "the error is matched and dropped; fix: handle the error, return it with `?`, or say in code why it's safe to ignore"
+            "text": "the error is dropped, not handled; fix: handle the error, pass it to the caller, or say in code why it's safe to ignore"
           },
           "partialFingerprints": {
             "proctorFingerprint/v1": "e5f32a27193d364c8c435bd36051db23173c0d0002aeef47de158dd718f629bc"
@@ -820,7 +820,7 @@ fn a_sarif_message_holds_the_fact_and_the_fix() {
 
     assert_eq!(
         results(&log)[0]["message"]["text"],
-        "the error is matched and dropped; fix: handle the error, return it with `?`, or say in code why it's safe to ignore"
+        "the error is dropped, not handled; fix: handle the error, pass it to the caller, or say in code why it's safe to ignore"
     );
 }
 

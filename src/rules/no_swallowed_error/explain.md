@@ -35,9 +35,9 @@ A `catch (e)` that names the error and does real work, such as returning a fallb
 In C#:
 
 - an empty `catch`;
-- a `catch` that only logs: `Console.WriteLine(..)` or another `Console`, `Debug` or `Trace` call, or a call on a receiver named `log` or `logger`, in any letter case (with or without a leading `_`, and also a field such as `this.logger`);
+- a `catch` that only logs: `Console.WriteLine(..)` or another `Console`, `Debug` or `Trace` call, or a call on a receiver whose name is `log` or `logger`, in any letter case, with or without a leading `_` (so `log`, `Log`, `LOGGER` and `_logger`), also at the end of a dotted path such as `this.logger`. A name that only ends in those letters, such as `auditLogger`, is not a logger here;
 - a `catch` whose only content is a comment, also a `TODO` or `FIXME` comment;
-- a `catch` of `Exception`, or a bare `catch`, that has no `throw` in its body, whatever else it does.
+- a `catch` of `Exception`, or a bare `catch`, that has no `throw` in its body, whatever else it does. A throw expression, as in `return value ?? throw new InvalidOperationException(..)`, counts as a `throw`.
 
 A `catch` of a narrower type that does real work, such as returning a fallback value, is handling and is left alone. So is a `catch (Exception e) when (..)`: the `when` filter narrows it.
 
@@ -119,4 +119,4 @@ catch (PaymentException e)
 
 ## The fix
 
-Handle the error, return it with `?`, or say in code why it's safe to ignore.
+Handle the error, pass it to the caller, or say in code why it's safe to ignore.

@@ -8,12 +8,12 @@ pub const RULE: RuleSpec = RuleSpec {
     id: "no-swallowed-error",
     code: "R1",
     summary: "an error is caught and then dropped, so nobody learns that it happened",
-    message: "the error is matched and dropped",
-    fix: "handle the error, return it with `?`, or say in code why it's safe to ignore",
+    message: "the error is dropped, not handled",
+    fix: "handle the error, pass it to the caller, or say in code why it's safe to ignore",
     explain: include_str!("explain.md"),
     agent: AgentWords {
-        message: "the error is matched and dropped",
-        fix: "handle the error, or return it with `?` so the caller sees it",
+        message: "the error is dropped, not handled",
+        fix: "handle the error, or pass it to the caller so the caller sees it",
     },
     kind: RuleKind::Pattern(&[
         LanguagePattern {

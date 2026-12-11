@@ -75,3 +75,65 @@ fn explain_without_a_slug_is_a_usage_error_with_exit_2() {
 
     assert_eq!(output.status.code(), Some(2));
 }
+
+/// The summary and the fix of R1 are in two places that a reader sees: the findings
+/// (`--format sarif` holds the summary of each rule, and the fix of each finding) and the
+/// explanation. They must say the same.
+#[test]
+fn the_explanation_of_r1_repeats_its_summary_and_its_fix_word_for_word() {
+    let repo = assert_fs::TempDir::new().unwrap();
+    let git = |args: &[&str]| {
+        let output = std::process::Command::new("git")
+            .args(args)
+            .current_dir(repo.path())
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+    };
+    git(&["init", "--quiet"]);
+    fs::create_dir_all(repo.path().join(".proctor")).unwrap();
+    fs::write(
+        repo.path().join(".proctor/config.toml"),
+        "[rules]\nno-swallowed-error = \"required\"\n",
+    )
+    .unwrap();
+    fs::write(
+        repo.path().join("lib.rs"),
+        "fn f(r: Result<(), E>) {\n    if let Err(_) = r {}\n}\n",
+    )
+    .unwrap();
+    git(&["add", "."]);
+    let sarif = Command::cargo_bin("proctor")
+        .unwrap()
+        .args(["check", "--format", "sarif"])
+        .current_dir(repo.path())
+        .env("XDG_STATE_HOME", repo.path().join("state"))
+        .output()
+        .unwrap();
+    let log: serde_json::Value = serde_json::from_slice(&sarif.stdout).unwrap();
+    let run = &log["runs"][0];
+    let rule = run["tool"]["driver"]["rules"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|rule| rule["id"] == "no-swallowed-error")
+        .unwrap();
+    let summary = rule["shortDescription"]["text"].as_str().unwrap();
+    let message = run["results"][0]["message"]["text"].as_str().unwrap();
+    let fix = message.split_once("; fix: ").unwrap().1;
+
+    let text = String::from_utf8(explain("no-swallowed-error").stdout).unwrap();
+
+    // The summary is the line after the title.
+    let summary_line = text.lines().nth(2).unwrap();
+    assert_eq!(summary_line, format!("{}.", capitalised(summary)));
+    // The fix is the last section.
+    let section = text.rsplit_once("## The fix\n\n").unwrap().1;
+    assert_eq!(section, format!("{}.\n", capitalised(fix)));
+}
+
+fn capitalised(text: &str) -> String {
+    let mut chars = text.chars();
+    let first = chars.next().unwrap();
+    first.to_uppercase().chain(chars).collect()
+}

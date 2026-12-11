@@ -16,9 +16,9 @@ const CUT: char = '…';
 ///
 /// ```text
 /// R1 no-swallowed-error (required) at src/lib.rs:2:5
-/// fact: the error is matched and dropped
+/// fact: the error is dropped, not handled
 /// code: if let Err(_) = r {}
-/// fix: handle the error, or return it with `?` so the caller sees it
+/// fix: handle the error, or pass it to the caller so the caller sees it
 /// ```
 ///
 /// A finding has at most [`FINDING_LIMIT`] characters, and the whole text has

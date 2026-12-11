@@ -18,7 +18,7 @@ A rule nobody checks is a wish.
 
 ```
 $ proctor check --format concise
-src/billing/refund.rs:212:9: required R1[no-swallowed-error] the error is matched and dropped; fix: handle the error, return it with `?`, or say in code why it's safe to ignore
+src/billing/refund.rs:212:9: required R1[no-swallowed-error] the error is dropped, not handled; fix: handle the error, pass it to the caller, or say in code why it's safe to ignore
 src/people/service.rs:88:5: flagged R4[name-promises-more] the name says "current" but the function takes any `person_id`; fix: rename it, or take no id
 2 findings (1 required, 1 flagged, 0 report-only) in 143 files, 0 allowed, 0.21s
 ```
@@ -153,9 +153,9 @@ The first slice differs from the first sketch of this design in these places:
 
   ```
   R1 no-swallowed-error (required) at src/lib.rs:2:5
-  fact: the error is matched and dropped
+  fact: the error is dropped, not handled
   code: if let Err(_) = r {}
-  fix: handle the error, or return it with `?` so the caller sees it
+  fix: handle the error, or pass it to the caller so the caller sees it
   ```
 
   The `fact` and the `fix` are the rule's `agent` words (`RuleSpec::agent`), not its `message` and `fix`: R1's own fix for a person says "or say in code why it's safe to ignore", and the agent must not read a way out. The `code` line is the offending line, trimmed. A block has at most 700 characters, and the offending line is cut first (with `…`) to make it fit. A run has at most 4,000 characters. When not every finding fits, the text ends with `N more findings not shown: fix the ones above, then run `proctor check` again`, and the findings shown are the first ones in the order of the output. A report-only finding has no block, even with `--include-report-only`, because report-only mode is silent to the agent. An allowed finding has no block either. The three rules about `allow` comments have agent words that say to delete the comment: the agent text never names `allow` as a way to switch a finding off. The slug of a rule is its name, so `allow-needs-reason` still shows in the first line of such a finding. A test runs every rule's `bad` example and every `allow` rule through the format and checks that the words of the rules hold nothing about switching off, allowing or ignoring. The "stop and report after the third return of the same finding" rule needs state across runs, so it belongs to the hook design, not to this format.

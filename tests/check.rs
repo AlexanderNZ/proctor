@@ -76,28 +76,29 @@ fn r1_concise(path: &str, places: &[(usize, usize)]) -> String {
 const R1_CSHARP_BAD: &str = "src/rules/no_swallowed_error/examples/csharp/bad.cs";
 const R1_CSHARP_GOOD: &str = "src/rules/no_swallowed_error/examples/csharp/good.cs";
 
-const R1_MESSAGE: &str = "the error is matched and dropped";
-const R1_FIX: &str = "handle the error, return it with `?`, or say in code why it's safe to ignore";
+const R1_MESSAGE: &str = "the error is dropped, not handled";
+const R1_FIX: &str =
+    "handle the error, pass it to the caller, or say in code why it's safe to ignore";
 
 /// The concise output for a copy of R1's `bad.rs` at `src/bad.rs`. Each line
 /// was worked out by hand from the marked lines of the example: the line of the
 /// marker, and the column where the dropped handler starts (9 for a match arm
 /// in a function, 5 for an `if let` or a statement).
 const BAD_RS_CONCISE: &str = "\
-src/bad.rs:9:9: required R1[no-swallowed-error] the error is matched and dropped; fix: handle the error, return it with `?`, or say in code why it's safe to ignore
-src/bad.rs:16:9: required R1[no-swallowed-error] the error is matched and dropped; fix: handle the error, return it with `?`, or say in code why it's safe to ignore
-src/bad.rs:23:9: required R1[no-swallowed-error] the error is matched and dropped; fix: handle the error, return it with `?`, or say in code why it's safe to ignore
-src/bad.rs:33:9: required R1[no-swallowed-error] the error is matched and dropped; fix: handle the error, return it with `?`, or say in code why it's safe to ignore
-src/bad.rs:41:9: required R1[no-swallowed-error] the error is matched and dropped; fix: handle the error, return it with `?`, or say in code why it's safe to ignore
-src/bad.rs:46:5: required R1[no-swallowed-error] the error is matched and dropped; fix: handle the error, return it with `?`, or say in code why it's safe to ignore
-src/bad.rs:50:5: required R1[no-swallowed-error] the error is matched and dropped; fix: handle the error, return it with `?`, or say in code why it's safe to ignore
-src/bad.rs:59:9: required R1[no-swallowed-error] the error is matched and dropped; fix: handle the error, return it with `?`, or say in code why it's safe to ignore
-src/bad.rs:66:9: required R1[no-swallowed-error] the error is matched and dropped; fix: handle the error, return it with `?`, or say in code why it's safe to ignore
-src/bad.rs:75:9: required R1[no-swallowed-error] the error is matched and dropped; fix: handle the error, return it with `?`, or say in code why it's safe to ignore
-src/bad.rs:83:5: required R1[no-swallowed-error] the error is matched and dropped; fix: handle the error, return it with `?`, or say in code why it's safe to ignore
-src/bad.rs:90:5: required R1[no-swallowed-error] the error is matched and dropped; fix: handle the error, return it with `?`, or say in code why it's safe to ignore
-src/bad.rs:96:5: required R1[no-swallowed-error] the error is matched and dropped; fix: handle the error, return it with `?`, or say in code why it's safe to ignore
-src/bad.rs:100:5: required R1[no-swallowed-error] the error is matched and dropped; fix: handle the error, return it with `?`, or say in code why it's safe to ignore
+src/bad.rs:9:9: required R1[no-swallowed-error] the error is dropped, not handled; fix: handle the error, pass it to the caller, or say in code why it's safe to ignore
+src/bad.rs:16:9: required R1[no-swallowed-error] the error is dropped, not handled; fix: handle the error, pass it to the caller, or say in code why it's safe to ignore
+src/bad.rs:23:9: required R1[no-swallowed-error] the error is dropped, not handled; fix: handle the error, pass it to the caller, or say in code why it's safe to ignore
+src/bad.rs:33:9: required R1[no-swallowed-error] the error is dropped, not handled; fix: handle the error, pass it to the caller, or say in code why it's safe to ignore
+src/bad.rs:41:9: required R1[no-swallowed-error] the error is dropped, not handled; fix: handle the error, pass it to the caller, or say in code why it's safe to ignore
+src/bad.rs:46:5: required R1[no-swallowed-error] the error is dropped, not handled; fix: handle the error, pass it to the caller, or say in code why it's safe to ignore
+src/bad.rs:50:5: required R1[no-swallowed-error] the error is dropped, not handled; fix: handle the error, pass it to the caller, or say in code why it's safe to ignore
+src/bad.rs:59:9: required R1[no-swallowed-error] the error is dropped, not handled; fix: handle the error, pass it to the caller, or say in code why it's safe to ignore
+src/bad.rs:66:9: required R1[no-swallowed-error] the error is dropped, not handled; fix: handle the error, pass it to the caller, or say in code why it's safe to ignore
+src/bad.rs:75:9: required R1[no-swallowed-error] the error is dropped, not handled; fix: handle the error, pass it to the caller, or say in code why it's safe to ignore
+src/bad.rs:83:5: required R1[no-swallowed-error] the error is dropped, not handled; fix: handle the error, pass it to the caller, or say in code why it's safe to ignore
+src/bad.rs:90:5: required R1[no-swallowed-error] the error is dropped, not handled; fix: handle the error, pass it to the caller, or say in code why it's safe to ignore
+src/bad.rs:96:5: required R1[no-swallowed-error] the error is dropped, not handled; fix: handle the error, pass it to the caller, or say in code why it's safe to ignore
+src/bad.rs:100:5: required R1[no-swallowed-error] the error is dropped, not handled; fix: handle the error, pass it to the caller, or say in code why it's safe to ignore
 ";
 
 /// The concise output for a copy of R1's `bad.java` at `src/Bad.java`. Each line
@@ -105,52 +106,52 @@ src/bad.rs:100:5: required R1[no-swallowed-error] the error is matched and dropp
 /// marker, and the column of the `catch` (11 after `} ` in a method, 15 in the
 /// nested one).
 const BAD_JAVA_CONCISE: &str = "\
-src/Bad.java:12:11: required R1[no-swallowed-error] the error is matched and dropped; fix: handle the error, return it with `?`, or say in code why it's safe to ignore
-src/Bad.java:18:11: required R1[no-swallowed-error] the error is matched and dropped; fix: handle the error, return it with `?`, or say in code why it's safe to ignore
-src/Bad.java:25:11: required R1[no-swallowed-error] the error is matched and dropped; fix: handle the error, return it with `?`, or say in code why it's safe to ignore
-src/Bad.java:33:11: required R1[no-swallowed-error] the error is matched and dropped; fix: handle the error, return it with `?`, or say in code why it's safe to ignore
-src/Bad.java:41:11: required R1[no-swallowed-error] the error is matched and dropped; fix: handle the error, return it with `?`, or say in code why it's safe to ignore
-src/Bad.java:49:11: required R1[no-swallowed-error] the error is matched and dropped; fix: handle the error, return it with `?`, or say in code why it's safe to ignore
-src/Bad.java:57:11: required R1[no-swallowed-error] the error is matched and dropped; fix: handle the error, return it with `?`, or say in code why it's safe to ignore
-src/Bad.java:65:11: required R1[no-swallowed-error] the error is matched and dropped; fix: handle the error, return it with `?`, or say in code why it's safe to ignore
-src/Bad.java:73:11: required R1[no-swallowed-error] the error is matched and dropped; fix: handle the error, return it with `?`, or say in code why it's safe to ignore
-src/Bad.java:81:11: required R1[no-swallowed-error] the error is matched and dropped; fix: handle the error, return it with `?`, or say in code why it's safe to ignore
-src/Bad.java:91:11: required R1[no-swallowed-error] the error is matched and dropped; fix: handle the error, return it with `?`, or say in code why it's safe to ignore
-src/Bad.java:99:11: required R1[no-swallowed-error] the error is matched and dropped; fix: handle the error, return it with `?`, or say in code why it's safe to ignore
-src/Bad.java:107:11: required R1[no-swallowed-error] the error is matched and dropped; fix: handle the error, return it with `?`, or say in code why it's safe to ignore
-src/Bad.java:115:11: required R1[no-swallowed-error] the error is matched and dropped; fix: handle the error, return it with `?`, or say in code why it's safe to ignore
-src/Bad.java:123:11: required R1[no-swallowed-error] the error is matched and dropped; fix: handle the error, return it with `?`, or say in code why it's safe to ignore
-src/Bad.java:134:11: required R1[no-swallowed-error] the error is matched and dropped; fix: handle the error, return it with `?`, or say in code why it's safe to ignore
-src/Bad.java:142:11: required R1[no-swallowed-error] the error is matched and dropped; fix: handle the error, return it with `?`, or say in code why it's safe to ignore
-src/Bad.java:153:15: required R1[no-swallowed-error] the error is matched and dropped; fix: handle the error, return it with `?`, or say in code why it's safe to ignore
+src/Bad.java:12:11: required R1[no-swallowed-error] the error is dropped, not handled; fix: handle the error, pass it to the caller, or say in code why it's safe to ignore
+src/Bad.java:18:11: required R1[no-swallowed-error] the error is dropped, not handled; fix: handle the error, pass it to the caller, or say in code why it's safe to ignore
+src/Bad.java:25:11: required R1[no-swallowed-error] the error is dropped, not handled; fix: handle the error, pass it to the caller, or say in code why it's safe to ignore
+src/Bad.java:33:11: required R1[no-swallowed-error] the error is dropped, not handled; fix: handle the error, pass it to the caller, or say in code why it's safe to ignore
+src/Bad.java:41:11: required R1[no-swallowed-error] the error is dropped, not handled; fix: handle the error, pass it to the caller, or say in code why it's safe to ignore
+src/Bad.java:49:11: required R1[no-swallowed-error] the error is dropped, not handled; fix: handle the error, pass it to the caller, or say in code why it's safe to ignore
+src/Bad.java:57:11: required R1[no-swallowed-error] the error is dropped, not handled; fix: handle the error, pass it to the caller, or say in code why it's safe to ignore
+src/Bad.java:65:11: required R1[no-swallowed-error] the error is dropped, not handled; fix: handle the error, pass it to the caller, or say in code why it's safe to ignore
+src/Bad.java:73:11: required R1[no-swallowed-error] the error is dropped, not handled; fix: handle the error, pass it to the caller, or say in code why it's safe to ignore
+src/Bad.java:81:11: required R1[no-swallowed-error] the error is dropped, not handled; fix: handle the error, pass it to the caller, or say in code why it's safe to ignore
+src/Bad.java:91:11: required R1[no-swallowed-error] the error is dropped, not handled; fix: handle the error, pass it to the caller, or say in code why it's safe to ignore
+src/Bad.java:99:11: required R1[no-swallowed-error] the error is dropped, not handled; fix: handle the error, pass it to the caller, or say in code why it's safe to ignore
+src/Bad.java:107:11: required R1[no-swallowed-error] the error is dropped, not handled; fix: handle the error, pass it to the caller, or say in code why it's safe to ignore
+src/Bad.java:115:11: required R1[no-swallowed-error] the error is dropped, not handled; fix: handle the error, pass it to the caller, or say in code why it's safe to ignore
+src/Bad.java:123:11: required R1[no-swallowed-error] the error is dropped, not handled; fix: handle the error, pass it to the caller, or say in code why it's safe to ignore
+src/Bad.java:134:11: required R1[no-swallowed-error] the error is dropped, not handled; fix: handle the error, pass it to the caller, or say in code why it's safe to ignore
+src/Bad.java:142:11: required R1[no-swallowed-error] the error is dropped, not handled; fix: handle the error, pass it to the caller, or say in code why it's safe to ignore
+src/Bad.java:153:15: required R1[no-swallowed-error] the error is dropped, not handled; fix: handle the error, pass it to the caller, or say in code why it's safe to ignore
 ";
 
 /// The concise output for a copy of R1's `bad.cs` at `src/Bad.cs`. Each line was
 /// worked out by hand from the marked lines of the example: the line of the
 /// marker, and the column of the `catch` (9 in a method, 13 in the nested one).
 const BAD_CSHARP_CONCISE: &str = "\
-src/Bad.cs:17:9: required R1[no-swallowed-error] the error is matched and dropped; fix: handle the error, return it with `?`, or say in code why it's safe to ignore
-src/Bad.cs:26:9: required R1[no-swallowed-error] the error is matched and dropped; fix: handle the error, return it with `?`, or say in code why it's safe to ignore
-src/Bad.cs:37:9: required R1[no-swallowed-error] the error is matched and dropped; fix: handle the error, return it with `?`, or say in code why it's safe to ignore
-src/Bad.cs:46:9: required R1[no-swallowed-error] the error is matched and dropped; fix: handle the error, return it with `?`, or say in code why it's safe to ignore
-src/Bad.cs:58:9: required R1[no-swallowed-error] the error is matched and dropped; fix: handle the error, return it with `?`, or say in code why it's safe to ignore
-src/Bad.cs:70:9: required R1[no-swallowed-error] the error is matched and dropped; fix: handle the error, return it with `?`, or say in code why it's safe to ignore
-src/Bad.cs:82:9: required R1[no-swallowed-error] the error is matched and dropped; fix: handle the error, return it with `?`, or say in code why it's safe to ignore
-src/Bad.cs:94:9: required R1[no-swallowed-error] the error is matched and dropped; fix: handle the error, return it with `?`, or say in code why it's safe to ignore
-src/Bad.cs:106:9: required R1[no-swallowed-error] the error is matched and dropped; fix: handle the error, return it with `?`, or say in code why it's safe to ignore
-src/Bad.cs:118:9: required R1[no-swallowed-error] the error is matched and dropped; fix: handle the error, return it with `?`, or say in code why it's safe to ignore
-src/Bad.cs:130:9: required R1[no-swallowed-error] the error is matched and dropped; fix: handle the error, return it with `?`, or say in code why it's safe to ignore
-src/Bad.cs:144:9: required R1[no-swallowed-error] the error is matched and dropped; fix: handle the error, return it with `?`, or say in code why it's safe to ignore
-src/Bad.cs:156:9: required R1[no-swallowed-error] the error is matched and dropped; fix: handle the error, return it with `?`, or say in code why it's safe to ignore
-src/Bad.cs:165:9: required R1[no-swallowed-error] the error is matched and dropped; fix: handle the error, return it with `?`, or say in code why it's safe to ignore
-src/Bad.cs:177:9: required R1[no-swallowed-error] the error is matched and dropped; fix: handle the error, return it with `?`, or say in code why it's safe to ignore
-src/Bad.cs:189:9: required R1[no-swallowed-error] the error is matched and dropped; fix: handle the error, return it with `?`, or say in code why it's safe to ignore
-src/Bad.cs:201:9: required R1[no-swallowed-error] the error is matched and dropped; fix: handle the error, return it with `?`, or say in code why it's safe to ignore
-src/Bad.cs:213:9: required R1[no-swallowed-error] the error is matched and dropped; fix: handle the error, return it with `?`, or say in code why it's safe to ignore
-src/Bad.cs:225:9: required R1[no-swallowed-error] the error is matched and dropped; fix: handle the error, return it with `?`, or say in code why it's safe to ignore
-src/Bad.cs:237:9: required R1[no-swallowed-error] the error is matched and dropped; fix: handle the error, return it with `?`, or say in code why it's safe to ignore
-src/Bad.cs:254:9: required R1[no-swallowed-error] the error is matched and dropped; fix: handle the error, return it with `?`, or say in code why it's safe to ignore
-src/Bad.cs:272:13: required R1[no-swallowed-error] the error is matched and dropped; fix: handle the error, return it with `?`, or say in code why it's safe to ignore
+src/Bad.cs:17:9: required R1[no-swallowed-error] the error is dropped, not handled; fix: handle the error, pass it to the caller, or say in code why it's safe to ignore
+src/Bad.cs:26:9: required R1[no-swallowed-error] the error is dropped, not handled; fix: handle the error, pass it to the caller, or say in code why it's safe to ignore
+src/Bad.cs:37:9: required R1[no-swallowed-error] the error is dropped, not handled; fix: handle the error, pass it to the caller, or say in code why it's safe to ignore
+src/Bad.cs:46:9: required R1[no-swallowed-error] the error is dropped, not handled; fix: handle the error, pass it to the caller, or say in code why it's safe to ignore
+src/Bad.cs:58:9: required R1[no-swallowed-error] the error is dropped, not handled; fix: handle the error, pass it to the caller, or say in code why it's safe to ignore
+src/Bad.cs:70:9: required R1[no-swallowed-error] the error is dropped, not handled; fix: handle the error, pass it to the caller, or say in code why it's safe to ignore
+src/Bad.cs:82:9: required R1[no-swallowed-error] the error is dropped, not handled; fix: handle the error, pass it to the caller, or say in code why it's safe to ignore
+src/Bad.cs:94:9: required R1[no-swallowed-error] the error is dropped, not handled; fix: handle the error, pass it to the caller, or say in code why it's safe to ignore
+src/Bad.cs:106:9: required R1[no-swallowed-error] the error is dropped, not handled; fix: handle the error, pass it to the caller, or say in code why it's safe to ignore
+src/Bad.cs:118:9: required R1[no-swallowed-error] the error is dropped, not handled; fix: handle the error, pass it to the caller, or say in code why it's safe to ignore
+src/Bad.cs:130:9: required R1[no-swallowed-error] the error is dropped, not handled; fix: handle the error, pass it to the caller, or say in code why it's safe to ignore
+src/Bad.cs:144:9: required R1[no-swallowed-error] the error is dropped, not handled; fix: handle the error, pass it to the caller, or say in code why it's safe to ignore
+src/Bad.cs:156:9: required R1[no-swallowed-error] the error is dropped, not handled; fix: handle the error, pass it to the caller, or say in code why it's safe to ignore
+src/Bad.cs:165:9: required R1[no-swallowed-error] the error is dropped, not handled; fix: handle the error, pass it to the caller, or say in code why it's safe to ignore
+src/Bad.cs:177:9: required R1[no-swallowed-error] the error is dropped, not handled; fix: handle the error, pass it to the caller, or say in code why it's safe to ignore
+src/Bad.cs:189:9: required R1[no-swallowed-error] the error is dropped, not handled; fix: handle the error, pass it to the caller, or say in code why it's safe to ignore
+src/Bad.cs:201:9: required R1[no-swallowed-error] the error is dropped, not handled; fix: handle the error, pass it to the caller, or say in code why it's safe to ignore
+src/Bad.cs:213:9: required R1[no-swallowed-error] the error is dropped, not handled; fix: handle the error, pass it to the caller, or say in code why it's safe to ignore
+src/Bad.cs:225:9: required R1[no-swallowed-error] the error is dropped, not handled; fix: handle the error, pass it to the caller, or say in code why it's safe to ignore
+src/Bad.cs:237:9: required R1[no-swallowed-error] the error is dropped, not handled; fix: handle the error, pass it to the caller, or say in code why it's safe to ignore
+src/Bad.cs:254:9: required R1[no-swallowed-error] the error is dropped, not handled; fix: handle the error, pass it to the caller, or say in code why it's safe to ignore
+src/Bad.cs:272:13: required R1[no-swallowed-error] the error is dropped, not handled; fix: handle the error, pass it to the caller, or say in code why it's safe to ignore
 ";
 
 /// A throwaway git repository.
@@ -1382,8 +1383,8 @@ fn a_report_only_finding_with_no_state_folder_to_name_warns_and_exits_0() {
 const SWALLOWS_JSONL: &str = concat!(
     r#"{"schema":"proctor.finding/1","rule":"no-swallowed-error","code":"R1","level":"required","#,
     r#""path":"src/lib.rs","line":2,"column":5,"#,
-    r#""message":"the error is matched and dropped","#,
-    r#""fix":"handle the error, return it with `?`, or say in code why it's safe to ignore","#,
+    r#""message":"the error is dropped, not handled","#,
+    r#""fix":"handle the error, pass it to the caller, or say in code why it's safe to ignore","#,
     r#""fingerprint":"e5f32a27193d364c8c435bd36051db23173c0d0002aeef47de158dd718f629bc"}"#,
     "\n"
 );
@@ -1701,8 +1702,8 @@ fn an_allowed_finding_never_fails_the_check_even_with_strict() {
 const ALLOWED_JSONL: &str = concat!(
     r#"{"schema":"proctor.finding/1","rule":"no-swallowed-error","code":"R1","level":"required","#,
     r#""path":"src/lib.rs","line":3,"column":5,"#,
-    r#""message":"the error is matched and dropped","#,
-    r#""fix":"handle the error, return it with `?`, or say in code why it's safe to ignore","#,
+    r#""message":"the error is dropped, not handled","#,
+    r#""fix":"handle the error, pass it to the caller, or say in code why it's safe to ignore","#,
     r#""fingerprint":"e5f32a27193d364c8c435bd36051db23173c0d0002aeef47de158dd718f629bc","#,
     r#""allowed":true,"reason":"a missing entry is the normal case"}"#,
     "\n"
@@ -1783,13 +1784,13 @@ fn no_allow_comment_is_read_while_no_rule_is_on() {
 /// hand from how the Rust compiler shows an error: the title with the rule's code, the place,
 /// the code with the problem underlined, the fix as `help:`, and the pointer to `explain`.
 const SWALLOWS_FULL: &str = "\
-error[R1]: the error is matched and dropped
+error[R1]: the error is dropped, not handled
  --> src/lib.rs:2:5
   |
 2 |     if let Err(_) = r {}
   |     ^^^^^^^^^^^^^^^^^^^^
   |
-help: handle the error, return it with `?`, or say in code why it's safe to ignore
+help: handle the error, pass it to the caller, or say in code why it's safe to ignore
 see: proctor explain no-swallowed-error
 
 ";
@@ -1798,130 +1799,130 @@ see: proctor explain no-swallowed-error
 /// Each block was read against the marked line of the example: the line number, the column
 /// where the underline starts, and the first line of the dropped handler under it.
 const BAD_RS_FULL: &str = "\
-error[R1]: the error is matched and dropped
+error[R1]: the error is dropped, not handled
  --> src/bad.rs:9:9
   |
 9 |         Err(_) => {} // proctor: expect
   |         ^^^^^^^^^^^^
   |
-help: handle the error, return it with `?`, or say in code why it's safe to ignore
+help: handle the error, pass it to the caller, or say in code why it's safe to ignore
 see: proctor explain no-swallowed-error
 
-error[R1]: the error is matched and dropped
+error[R1]: the error is dropped, not handled
   --> src/bad.rs:16:9
    |
 16 |         Err(_) => (), // proctor: expect
    |         ^^^^^^^^^^^^^
    |
-help: handle the error, return it with `?`, or say in code why it's safe to ignore
+help: handle the error, pass it to the caller, or say in code why it's safe to ignore
 see: proctor explain no-swallowed-error
 
-error[R1]: the error is matched and dropped
+error[R1]: the error is dropped, not handled
   --> src/bad.rs:23:9
    |
 23 |         Err(error) => { // proctor: expect
    |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
    |
-help: handle the error, return it with `?`, or say in code why it's safe to ignore
+help: handle the error, pass it to the caller, or say in code why it's safe to ignore
 see: proctor explain no-swallowed-error
 
-error[R1]: the error is matched and dropped
+error[R1]: the error is dropped, not handled
   --> src/bad.rs:33:9
    |
 33 |         Err(e) if input.is_empty() => {} // proctor: expect
    |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
    |
-help: handle the error, return it with `?`, or say in code why it's safe to ignore
+help: handle the error, pass it to the caller, or say in code why it's safe to ignore
 see: proctor explain no-swallowed-error
 
-error[R1]: the error is matched and dropped
+error[R1]: the error is dropped, not handled
   --> src/bad.rs:41:9
    |
 41 |         Result::Err(_) => {} // proctor: expect
    |         ^^^^^^^^^^^^^^^^^^^^
    |
-help: handle the error, return it with `?`, or say in code why it's safe to ignore
+help: handle the error, pass it to the caller, or say in code why it's safe to ignore
 see: proctor explain no-swallowed-error
 
-error[R1]: the error is matched and dropped
+error[R1]: the error is dropped, not handled
   --> src/bad.rs:46:5
    |
 46 |     if let Err(_) = cache.remove(key) {} // proctor: expect
    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
    |
-help: handle the error, return it with `?`, or say in code why it's safe to ignore
+help: handle the error, pass it to the caller, or say in code why it's safe to ignore
 see: proctor explain no-swallowed-error
 
-error[R1]: the error is matched and dropped
+error[R1]: the error is dropped, not handled
   --> src/bad.rs:50:5
    |
 50 |     if let Err(_) = cache.remove(key) { // proctor: expect
    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
    |
-help: handle the error, return it with `?`, or say in code why it's safe to ignore
+help: handle the error, pass it to the caller, or say in code why it's safe to ignore
 see: proctor explain no-swallowed-error
 
-error[R1]: the error is matched and dropped
+error[R1]: the error is dropped, not handled
   --> src/bad.rs:59:9
    |
 59 |         Err(error) => println!(\"cannot read {path}: {error}\"), // proctor: expect
    |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
    |
-help: handle the error, return it with `?`, or say in code why it's safe to ignore
+help: handle the error, pass it to the caller, or say in code why it's safe to ignore
 see: proctor explain no-swallowed-error
 
-error[R1]: the error is matched and dropped
+error[R1]: the error is dropped, not handled
   --> src/bad.rs:66:9
    |
 66 |         Err(error) => { // proctor: expect
    |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
    |
-help: handle the error, return it with `?`, or say in code why it's safe to ignore
+help: handle the error, pass it to the caller, or say in code why it's safe to ignore
 see: proctor explain no-swallowed-error
 
-error[R1]: the error is matched and dropped
+error[R1]: the error is dropped, not handled
   --> src/bad.rs:75:9
    |
 75 |         Err(error) => { // proctor: expect
    |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
    |
-help: handle the error, return it with `?`, or say in code why it's safe to ignore
+help: handle the error, pass it to the caller, or say in code why it's safe to ignore
 see: proctor explain no-swallowed-error
 
-error[R1]: the error is matched and dropped
+error[R1]: the error is dropped, not handled
   --> src/bad.rs:83:5
    |
 83 |     if let Err(error) = queue.push(job) { // proctor: expect
    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
    |
-help: handle the error, return it with `?`, or say in code why it's safe to ignore
+help: handle the error, pass it to the caller, or say in code why it's safe to ignore
 see: proctor explain no-swallowed-error
 
-error[R1]: the error is matched and dropped
+error[R1]: the error is dropped, not handled
   --> src/bad.rs:90:5
    |
 90 |     if let Err(error) = queue.push(job) { // proctor: expect
    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
    |
-help: handle the error, return it with `?`, or say in code why it's safe to ignore
+help: handle the error, pass it to the caller, or say in code why it's safe to ignore
 see: proctor explain no-swallowed-error
 
-error[R1]: the error is matched and dropped
+error[R1]: the error is dropped, not handled
   --> src/bad.rs:96:5
    |
 96 |     fs::remove_file(path).ok(); // proctor: expect
    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^
    |
-help: handle the error, return it with `?`, or say in code why it's safe to ignore
+help: handle the error, pass it to the caller, or say in code why it's safe to ignore
 see: proctor explain no-swallowed-error
 
-error[R1]: the error is matched and dropped
+error[R1]: the error is dropped, not handled
    --> src/bad.rs:100:5
     |
 100 |     fs::read_dir(dir) // proctor: expect
     |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
     |
-help: handle the error, return it with `?`, or say in code why it's safe to ignore
+help: handle the error, pass it to the caller, or say in code why it's safe to ignore
 see: proctor explain no-swallowed-error
 
 ";
@@ -2040,13 +2041,13 @@ fn the_full_format_underlines_from_the_column_when_a_wide_character_comes_first(
     assert_eq!(
         stdout(&output),
         "\
-error[R1]: the error is matched and dropped
+error[R1]: the error is dropped, not handled
  --> src/lib.rs:2:13
   |
 2 |     /* é */ if let Err(_) = r {}
   |             ^^^^^^^^^^^^^^^^^^^^
   |
-help: handle the error, return it with `?`, or say in code why it's safe to ignore
+help: handle the error, pass it to the caller, or say in code why it's safe to ignore
 see: proctor explain no-swallowed-error
 
 "

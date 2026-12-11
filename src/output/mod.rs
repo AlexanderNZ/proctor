@@ -68,13 +68,13 @@ pub fn render(format: Format, findings: &[Finding<'_>]) -> String {
 /// One block per finding, in the order given, each followed by a blank line:
 ///
 /// ```text
-/// error[R1]: the error is matched and dropped
+/// error[R1]: the error is dropped, not handled
 ///  --> src/lib.rs:2:5
 ///   |
 /// 2 |     if let Err(_) = r {}
 ///   |     ^^^^^^^^^^^^^^^^^^^^
 ///   |
-/// help: handle the error, return it with `?`, or say in code why it's safe to ignore
+/// help: handle the error, pass it to the caller, or say in code why it's safe to ignore
 /// see: proctor explain no-swallowed-error
 /// ```
 ///

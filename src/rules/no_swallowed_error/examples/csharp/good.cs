@@ -123,6 +123,42 @@ class Good
         }
     }
 
+    int BroadCatchThatRethrowsInAThrowExpression(string path)
+    {
+        try
+        {
+            return File.ReadAllBytes(path).Length;
+        }
+        catch (Exception e)
+        {
+            return Fallback(path) ?? throw new InvalidOperationException("cannot read " + path, e);
+        }
+    }
+
+    int BareCatchThatRethrowsInAThrowExpression(Func<int?> read)
+    {
+        try
+        {
+            return read() ?? 0;
+        }
+        catch
+        {
+            return read() ?? throw new InvalidOperationException("cannot read");
+        }
+    }
+
+    void NarrowCatchThatCallsAReceiverThatOnlyEndsInLogger(string path)
+    {
+        try
+        {
+            File.Delete(path);
+        }
+        catch (IOException e)
+        {
+            auditLogger.Record(e);
+        }
+    }
+
     int ExceptionTypesWhoseNameOnlyStartsWithException(string path)
     {
         try
