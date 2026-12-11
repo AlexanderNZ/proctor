@@ -114,6 +114,9 @@ The point is to read the whole document, not to skim the first screen, so the ru
 
 - **A Read that succeeded and returned every line of the file** counts. Asking for the whole file isn't enough: Claude Code's Read tool stops at about 2,000 lines even with no `offset` or `limit`, and a document that long doesn't count from one read. A captured Claude Code 2.1.336 event settles how: the Read result is `{ type: "text", file: { filePath, content, numLines, startLine, totalLines } }`, and a read is complete when `startLine` is 1 and `numLines` equals `totalLines`. (`totalLines` counts the empty line after a final newline.) The request's `offset` and `limit` don't matter; the result decides.
 - **A shell `cat` of the file, on its own, that exits 0** counts, for harnesses that have no Read tool, such as Codex. `cat AGENTS.md | head` doesn't. proctor compares the output with the file on disk, so output the harness shortened doesn't count either.
+  - The file of the `cat` can be a path relative to the working folder, a `./` path or an absolute path. On Windows it can also be a `C:/...` path, or a Git Bash drive path `/c/...`, which proctor reads as `C:/...`.
+  - An unquoted path with backslashes never counts: a POSIX shell reads each `\` as an escape, so `cat C:\repo\AGENTS.md` names another file.
+  - Limit: proctor reads a `cat` command as Git Bash does, the shell Claude Code uses on Windows. A harness whose shell on native Windows is PowerShell or cmd, where backslash paths are normal, is not supported for `cat` reads. Its agent reads with the Read tool where it has one.
 - A partial read, a failed read, or a read of some other file changes nothing.
 
 proctor remembers each full read for that session and agent, so the agent can read the files in any order. When the last one is read, the gate opens. A subagent has its own count: it reads the files itself, just as it runs its own `codegraph explore` today.
