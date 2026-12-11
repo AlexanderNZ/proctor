@@ -301,10 +301,13 @@ fn a_registry_entry_that_is_not_a_pattern_rule_fails() {
 
 /// The problems of R1 with its Rust YAML replaced by `yaml`.
 fn problems_with_rust_yaml(yaml: &'static str) -> Vec<String> {
-    let patterns: &'static [LanguagePattern] = Box::leak(Box::new([LanguagePattern {
-        language: Language::Rust,
-        yaml,
-    }]));
+    problems_with_yaml(Language::Rust, yaml)
+}
+
+/// The problems of R1 when `yaml` is its only pattern, for `language`.
+fn problems_with_yaml(language: Language, yaml: &'static str) -> Vec<String> {
+    let patterns: &'static [LanguagePattern] =
+        Box::leak(Box::new([LanguagePattern { language, yaml }]));
     let registry = [RuleSpec {
         kind: RuleKind::Pattern(patterns),
         ..REGISTRY[0]
@@ -344,6 +347,39 @@ fn a_yaml_with_a_rule_that_ast_grep_refuses_fails() {
     assert!(
         problems[0].starts_with("no-swallowed-error: the rust pattern does not parse: ")
             && problems[0].contains("no_such_node_kind"),
+        "{problems:?}"
+    );
+}
+
+#[test]
+fn a_java_pattern_that_finds_nothing_leaves_every_marked_line_of_the_java_bad_example_unflagged() {
+    let problems = problems_with_yaml(
+        Language::Java,
+        "rule:\n  kind: catch_clause\n  regex: '^never$'\n",
+    );
+
+    assert_eq!(problems.len(), 18, "{problems:?}");
+    assert_eq!(
+        problems[0],
+        "no-swallowed-error: no_swallowed_error/examples/java/bad.java:12 is marked but not flagged"
+    );
+    assert!(
+        problems
+            .iter()
+            .all(|problem| problem.ends_with("is marked but not flagged")),
+        "{problems:?}"
+    );
+}
+
+#[test]
+fn a_java_pattern_that_flags_every_catch_flags_the_java_good_example() {
+    let problems = problems_with_yaml(Language::Java, "rule:\n  kind: catch_clause\n");
+
+    assert!(
+        problems.contains(
+            &"no-swallowed-error: no_swallowed_error/examples/java/good.java:14 is flagged but not marked"
+                .to_owned()
+        ),
         "{problems:?}"
     );
 }

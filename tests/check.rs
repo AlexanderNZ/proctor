@@ -21,6 +21,9 @@ const SWALLOWS: &str = "fn drop_it(r: Result<(), E>) {\n    if let Err(_) = r {}
 const R1_BAD: &str = "src/rules/no_swallowed_error/examples/rust/bad.rs";
 const R1_GOOD: &str = "src/rules/no_swallowed_error/examples/rust/good.rs";
 
+const R1_JAVA_BAD: &str = "src/rules/no_swallowed_error/examples/java/bad.java";
+const R1_JAVA_GOOD: &str = "src/rules/no_swallowed_error/examples/java/good.java";
+
 const R1_MESSAGE: &str = "the error is matched and dropped";
 const R1_FIX: &str = "handle the error, return it with `?`, or say in code why it's safe to ignore";
 
@@ -43,6 +46,31 @@ src/bad.rs:83:5: required R1[no-swallowed-error] the error is matched and droppe
 src/bad.rs:90:5: required R1[no-swallowed-error] the error is matched and dropped; fix: handle the error, return it with `?`, or say in code why it's safe to ignore
 src/bad.rs:96:5: required R1[no-swallowed-error] the error is matched and dropped; fix: handle the error, return it with `?`, or say in code why it's safe to ignore
 src/bad.rs:100:5: required R1[no-swallowed-error] the error is matched and dropped; fix: handle the error, return it with `?`, or say in code why it's safe to ignore
+";
+
+/// The concise output for a copy of R1's `bad.java` at `src/Bad.java`. Each line
+/// was worked out by hand from the marked lines of the example: the line of the
+/// marker, and the column of the `catch` (11 after `} ` in a method, 15 in the
+/// nested one).
+const BAD_JAVA_CONCISE: &str = "\
+src/Bad.java:12:11: required R1[no-swallowed-error] the error is matched and dropped; fix: handle the error, return it with `?`, or say in code why it's safe to ignore
+src/Bad.java:18:11: required R1[no-swallowed-error] the error is matched and dropped; fix: handle the error, return it with `?`, or say in code why it's safe to ignore
+src/Bad.java:25:11: required R1[no-swallowed-error] the error is matched and dropped; fix: handle the error, return it with `?`, or say in code why it's safe to ignore
+src/Bad.java:33:11: required R1[no-swallowed-error] the error is matched and dropped; fix: handle the error, return it with `?`, or say in code why it's safe to ignore
+src/Bad.java:41:11: required R1[no-swallowed-error] the error is matched and dropped; fix: handle the error, return it with `?`, or say in code why it's safe to ignore
+src/Bad.java:49:11: required R1[no-swallowed-error] the error is matched and dropped; fix: handle the error, return it with `?`, or say in code why it's safe to ignore
+src/Bad.java:57:11: required R1[no-swallowed-error] the error is matched and dropped; fix: handle the error, return it with `?`, or say in code why it's safe to ignore
+src/Bad.java:65:11: required R1[no-swallowed-error] the error is matched and dropped; fix: handle the error, return it with `?`, or say in code why it's safe to ignore
+src/Bad.java:73:11: required R1[no-swallowed-error] the error is matched and dropped; fix: handle the error, return it with `?`, or say in code why it's safe to ignore
+src/Bad.java:81:11: required R1[no-swallowed-error] the error is matched and dropped; fix: handle the error, return it with `?`, or say in code why it's safe to ignore
+src/Bad.java:91:11: required R1[no-swallowed-error] the error is matched and dropped; fix: handle the error, return it with `?`, or say in code why it's safe to ignore
+src/Bad.java:99:11: required R1[no-swallowed-error] the error is matched and dropped; fix: handle the error, return it with `?`, or say in code why it's safe to ignore
+src/Bad.java:107:11: required R1[no-swallowed-error] the error is matched and dropped; fix: handle the error, return it with `?`, or say in code why it's safe to ignore
+src/Bad.java:115:11: required R1[no-swallowed-error] the error is matched and dropped; fix: handle the error, return it with `?`, or say in code why it's safe to ignore
+src/Bad.java:123:11: required R1[no-swallowed-error] the error is matched and dropped; fix: handle the error, return it with `?`, or say in code why it's safe to ignore
+src/Bad.java:134:11: required R1[no-swallowed-error] the error is matched and dropped; fix: handle the error, return it with `?`, or say in code why it's safe to ignore
+src/Bad.java:142:11: required R1[no-swallowed-error] the error is matched and dropped; fix: handle the error, return it with `?`, or say in code why it's safe to ignore
+src/Bad.java:153:15: required R1[no-swallowed-error] the error is matched and dropped; fix: handle the error, return it with `?`, or say in code why it's safe to ignore
 ";
 
 /// A throwaway git repository.
@@ -469,6 +497,56 @@ fn a_copy_of_the_good_example_has_no_finding() {
 }
 
 #[test]
+fn a_copy_of_the_java_bad_example_reports_every_marked_case_and_exits_1() {
+    let repo = Repo::with_rules(R1_REQUIRED);
+    repo.track("src/Bad.java", &example(R1_JAVA_BAD));
+
+    let output = repo.check(&[]);
+
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(stdout(&output), BAD_JAVA_CONCISE);
+}
+
+#[test]
+fn a_copy_of_the_java_good_example_has_no_finding() {
+    let repo = Repo::with_rules(R1_REQUIRED);
+    repo.track("src/Good.java", &example(R1_JAVA_GOOD));
+
+    let output = repo.check(&[]);
+
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(stdout(&output), "");
+}
+
+#[test]
+fn java_code_is_read_by_its_extension_and_rust_code_is_not_read_as_java() {
+    let repo = Repo::with_rules(R1_REQUIRED);
+    // An empty catch in a file that is not `.java` is not checked as Java, and Rust syntax in a
+    // `.java` file is not a Rust finding.
+    repo.track("notes.txt", &example(R1_JAVA_BAD));
+    repo.track("src/Wrong.java", SWALLOWS);
+
+    let output = repo.check(&[]);
+
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(stdout(&output), "");
+}
+
+#[test]
+fn a_reasoned_allow_comment_covers_a_java_catch() {
+    let repo = Repo::with_rules(R1_REQUIRED);
+    repo.track(
+        "src/Allowed.java",
+        "class A {\n    void f() {\n        try {\n            g();\n        // proctor: allow no-swallowed-error: g fails when the cache is cold, which is normal\n        } catch (RuntimeException e) {}\n    }\n}\n",
+    );
+
+    let output = repo.check(&[]);
+
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(stdout(&output), "");
+}
+
+#[test]
 fn findings_are_sorted_by_file_then_line_and_the_same_on_every_run() {
     let repo = Repo::with_rules(R1_REQUIRED);
     let twice = "fn a(r: Result<(), E>) {\n    r.ok();\n}\nfn b(r: Result<(), E>) {\n    if let Err(_) = r {}\n}\n";
@@ -882,6 +960,25 @@ fn the_same_code_in_another_function_or_another_file_has_another_fingerprint() {
     let body = "(r: Result<(), E>) {\n    if let Err(_) = r {}\n}\n";
     repo.track("src/lib.rs", &format!("fn first{body}fn second{body}"));
     repo.track("src/other.rs", &format!("fn first{body}"));
+
+    let all = fingerprints(&repo.check(&["--format", "jsonl"]));
+
+    assert_eq!(all.len(), 3);
+    let distinct: std::collections::BTreeSet<&String> = all.iter().collect();
+    assert_eq!(distinct.len(), 3, "{all:?}");
+}
+
+#[test]
+fn the_same_java_catch_in_another_method_or_a_constructor_has_another_fingerprint() {
+    let repo = Repo::with_rules(R1_REQUIRED);
+    let catch =
+        "{\n        try {\n            g();\n        } catch (RuntimeException e) {}\n    }\n";
+    repo.track(
+        "src/A.java",
+        &format!(
+            "class A {{\n    A() {catch}    void first() {catch}    void second() {catch}}}\n"
+        ),
+    );
 
     let all = fingerprints(&repo.check(&["--format", "jsonl"]));
 

@@ -4,11 +4,11 @@
 use ast_grep_core::{Doc, Node};
 use ast_grep_language::{LanguageExt, SupportLang};
 
-/// A language that proctor parses. Java, TypeScript and C# arrive with their
-/// tickets.
+/// A language that proctor parses. TypeScript and C# arrive with their tickets.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Language {
     Rust,
+    Java,
 }
 
 /// A line comment in a source file: `//` to the end of its line.
@@ -29,7 +29,7 @@ pub struct LineComment {
 
 impl Language {
     /// Every language, in the order that the docs list them.
-    pub const ALL: &'static [Self] = &[Self::Rust];
+    pub const ALL: &'static [Self] = &[Self::Rust, Self::Java];
 
     /// The language of a source file, from its extension, or `None` for a file
     /// that proctor does not check.
@@ -48,6 +48,7 @@ impl Language {
     pub fn name(self) -> &'static str {
         match self {
             Self::Rust => "rust",
+            Self::Java => "java",
         }
     }
 
@@ -56,6 +57,7 @@ impl Language {
     pub fn extension(self) -> &'static str {
         match self {
             Self::Rust => "rs",
+            Self::Java => "java",
         }
     }
 
@@ -65,6 +67,7 @@ impl Language {
     pub fn is_function(self, kind: &str) -> bool {
         match self {
             Self::Rust => kind == "function_item",
+            Self::Java => matches!(kind, "method_declaration" | "constructor_declaration"),
         }
     }
 
@@ -72,7 +75,7 @@ impl Language {
     /// `//` and ends with its line.
     fn is_line_comment(self, kind: &str) -> bool {
         match self {
-            Self::Rust => kind == "line_comment",
+            Self::Rust | Self::Java => kind == "line_comment",
         }
     }
 
@@ -114,6 +117,7 @@ impl Language {
     pub(crate) fn grammar(self) -> SupportLang {
         match self {
             Self::Rust => SupportLang::Rust,
+            Self::Java => SupportLang::Java,
         }
     }
 }

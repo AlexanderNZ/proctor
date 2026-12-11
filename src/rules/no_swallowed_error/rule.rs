@@ -11,8 +11,14 @@ pub const RULE: RuleSpec = RuleSpec {
     message: "the error is matched and dropped",
     fix: "handle the error, return it with `?`, or say in code why it's safe to ignore",
     explain: include_str!("explain.md"),
-    kind: RuleKind::Pattern(&[LanguagePattern {
-        language: Language::Rust,
-        yaml: include_str!("rust.yml"),
-    }]),
+    kind: RuleKind::Pattern(&[
+        LanguagePattern {
+            language: Language::Rust,
+            yaml: include_str!("rust.yml"),
+        },
+        LanguagePattern {
+            language: Language::Java,
+            yaml: include_str!("java.yml"),
+        },
+    ]),
 };

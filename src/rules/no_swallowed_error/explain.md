@@ -13,6 +13,15 @@ In Rust:
 
 A comment in the handler does not count as handling. The rule leaves `let _ = something();` alone: that is how Rust says "ignored on purpose", and whether that is allowed is a different rule.
 
+In Java:
+
+- an empty `catch`;
+- a `catch` that only logs: `System.out.println(..)`, `System.err.println(..)`, `e.printStackTrace()`, or a call on `log`, `logger`, `LOG` or `LOGGER`;
+- a `catch` whose only content is a comment, also a `TODO` or `FIXME` comment;
+- a `catch` of `Exception` or `Throwable` (also in a multi-catch) that has no `throw` in its body, whatever else it does.
+
+A `catch` of a narrower type that does real work, such as returning a fallback value, is handling and is left alone.
+
 ## Why it matters
 
 A failure that nobody sees still happens. The program carries on in a state that its author did not plan for, and the first sign of trouble is a symptom far from its cause. A 2014 study of production failures in distributed systems (Yuan et al., "Simple Testing Can Prevent Most Critical Failures", OSDI) found that 92% of the catastrophic failures came from errors that were signalled and then handled badly, and 35% came from handlers this simple: empty, only logging, or a TODO.
@@ -28,11 +37,27 @@ match charge.refund() {
 }
 ```
 
+```java
+try {
+    charge.refund();
+} catch (Exception e) {
+    // TODO
+}
+```
+
 ## Good
 
 ```rust
 let receipt = charge.refund()?;
 send(receipt);
+```
+
+```java
+try {
+    charge.refund();
+} catch (PaymentException e) {
+    throw new IllegalStateException("refund failed", e);
+}
 ```
 
 ## The fix
