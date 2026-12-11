@@ -68,7 +68,7 @@ These follow the research recommendations and need no new ruling. Any line can b
 
 **Nix, direnv and CI** 
 - Development toolchain from nixpkgs (rustc 1.99.1); no rust-overlay and no `rust-toolchain.toml` until an exact pin is needed. The supported MSRV is separate and tested (Scope rule 9).
-- crane for the flake package and checks: the package builds with `doCheck = false`, the source is a `lib.fileset` of Rust files, and the tree-sitter C builds sit in a cached dependency derivation.
+- crane for the flake package and checks: the package builds with `doCheck = false`, the source is crane's Cargo source filter (Rust files, Cargo files and `*.toml` configuration) plus every file under `src/rules/`, and the tree-sitter C builds sit in a cached dependency derivation.
 - Flake checks: package, clippy (`-D warnings`), fmt, nextest, doc, cargo-deny (licences, bans, sources: "dependencies are permanent" as a check), cargo-audit.
 - `clippy.toml` with `allow-unwrap-in-tests` and `allow-expect-in-tests`.
 - `.envrc` as delegate: `use flake` plus `source_env_if_exists .envrc.local`. `.direnv/` in `.gitignore`.

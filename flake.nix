@@ -77,8 +77,8 @@
           # Rust sources, Cargo files and the *.toml configuration, so a docs edit does not rebuild,
           # plus every file under src/rules/: the binary embeds each rule's YAML and explain.md with
           # include_str!, and the example test reads each rule's examples (docs/design/pattern-rules.md).
-          # The rules folder is matched from the flake root, so a checkout whose own path holds
-          # "/src/rules/" does not keep every file.
+          # The rules folder is matched from the flake root, so a file in another folder whose path
+          # holds "src/rules/" (for example docs/src/rules/) is not kept.
           rulesPrefix = toString ./src/rules + "/";
           src = nixpkgs.lib.cleanSourceWith {
             src = ./.;
