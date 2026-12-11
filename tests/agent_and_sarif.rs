@@ -394,6 +394,21 @@ fn findings_with_one_longer(repo: &Repo, count: usize, tuned: usize, pad: usize)
     repo.add_all();
 }
 
+/// `whole` less `part`, which must leave at least `slack`, so that a boundary test can step
+/// below the boundary. A boundary that is too small to step below fails the test with a message that says why, and
+/// not with an underflow in a subtraction. This happens when the agent words of a rule grow
+/// until a block of one finding is too long for the cap of a run.
+fn boundary(whole: usize, part: usize, slack: usize, what: &str) -> usize {
+    whole
+        .checked_sub(part)
+        .filter(|&left| left >= slack)
+        .unwrap_or_else(|| {
+            panic!(
+                "{what}: {part} of {whole} characters are used, so there is no room for the {slack} below the boundary; use fewer findings or shorter agent words"
+            )
+        })
+}
+
 /// The characters of one block, found from a run of one finding.
 fn one_block() -> usize {
     let repo = Repo::with_rules(R1_REQUIRED);
@@ -406,7 +421,7 @@ fn a_run_of_exactly_4000_characters_shows_every_finding_and_one_more_character_l
     let one = one_block();
     // 20 blocks and the 19 blank lines between them come to 4000 characters
     // when the last block is `pad` characters longer.
-    let exact = 4000 - 20 * one - 19;
+    let exact = boundary(4000, 20 * one + 19, 1, "20 blocks and 19 blank lines");
     for pad in [exact - 1, exact, exact + 1] {
         let repo = Repo::with_rules(R1_REQUIRED);
         findings_with_one_longer(&repo, 20, 20, pad);
@@ -428,7 +443,12 @@ fn the_note_about_the_findings_left_out_counts_in_the_cap_to_the_character() {
     let one = one_block();
     // 25 findings: the 20th block decides whether the first 20 fit with the note after them.
     let note_five = note(5).chars().count();
-    let edge = 4000 - 20 * one - 20 - note_five;
+    let edge = boundary(
+        4000,
+        20 * one + 20 + note_five,
+        2,
+        "20 blocks, 20 blank lines and the note",
+    );
     for pad in [edge - 2, edge - 1, edge, edge + 1, edge + 2] {
         let repo = Repo::with_rules(R1_REQUIRED);
         findings_with_one_longer(&repo, 25, 20, pad);
