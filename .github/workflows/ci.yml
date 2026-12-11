@@ -42,6 +42,10 @@ jobs:
       - name: Test
         run: cargo test --locked
 
+      # proctor checks itself with the rules in .proctor/config.toml (docs/design/check-engine.md).
+      - name: proctor checks proctor
+        run: cargo run --locked --quiet -- check
+
   # The flake: package, clippy, fmt, nextest, doc, cargo-deny and cargo-audit.
   nix:
     runs-on: ${{ matrix.os }}
@@ -56,6 +60,9 @@ jobs:
 
       - name: Check the flake
         run: nix flake check -L
+
+      - name: proctor checks proctor
+        run: nix run .#proctor -- check
 
   # Surviving mutants in the changed code fail the pull request (docs/foundations.md).
   mutants:
