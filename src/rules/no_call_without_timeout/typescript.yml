@@ -1,0 +1,196 @@
+# R7b no-call-without-timeout, in TypeScript and TSX: an axios call or client
+# with no time limit. axios's default `timeout` is 0, which means none. Only a
+# file that imports axios under its own name counts. `fetch` is not flagged:
+# its limits depend on where the code runs. The words of a finding are in
+# rule.rs. The examples are the tests.
+#
+# The grammar reads `await axios.get<T>(url)` as a call of `await axios.get`,
+# so each callee below can start with `await`.
+rule:
+  kind: call_expression
+  all:
+    - matches: in-a-file-that-imports-axios
+    - any:
+        # Calls with no config.
+        # `axios.create()`.
+        - all:
+            - matches: calls-create
+            - has:
+                field: arguments
+                not:
+                  has:
+                    matches: argument
+        # `axios(url)`: one argument that is not a config object.
+        - all:
+            - matches: calls-axios
+            - has:
+                field: arguments
+                has:
+                  all:
+                    - matches: only-argument
+                    - not:
+                        kind: object
+        # `get`, `delete`, `head` and `options` with only a URL.
+        - all:
+            - matches: calls-get-delete-head-options
+            - has:
+                field: arguments
+                has:
+                  matches: only-argument
+        # `post`, `put` and `patch` with no third argument. The second
+        # argument is the request body, not a config.
+        - all:
+            - matches: calls-post-put-patch
+            - has:
+                field: arguments
+                has:
+                  matches: only-argument
+        - all:
+            - matches: calls-post-put-patch
+            - has:
+                field: arguments
+                has:
+                  all:
+                    - matches: last-argument
+                    - nthChild:
+                        position: 2
+                        ofRule:
+                          matches: argument
+        # Calls whose config, the last argument, is an object written in
+        # place with no `timeout` key.
+        # `axios.create(config)` and `axios.request(config)`.
+        - all:
+            - any:
+                - matches: calls-create
+                - matches: calls-request
+            - has:
+                field: arguments
+                has:
+                  all:
+                    - matches: only-argument
+                    - matches: config-with-no-timeout
+        # `axios(config)` and `axios(url, config)`.
+        - all:
+            - matches: calls-axios
+            - has:
+                field: arguments
+                has:
+                  all:
+                    - matches: only-argument
+                    - matches: config-with-no-timeout
+        - all:
+            - matches: calls-axios
+            - has:
+                field: arguments
+                has:
+                  all:
+                    - matches: last-argument
+                    - nthChild:
+                        position: 2
+                        ofRule:
+                          matches: argument
+                    - matches: config-with-no-timeout
+        # `get`, `delete`, `head` and `options`: the second argument.
+        - all:
+            - matches: calls-get-delete-head-options
+            - has:
+                field: arguments
+                has:
+                  all:
+                    - matches: last-argument
+                    - nthChild:
+                        position: 2
+                        ofRule:
+                          matches: argument
+                    - matches: config-with-no-timeout
+        # `post`, `put` and `patch`: the third argument.
+        - all:
+            - matches: calls-post-put-patch
+            - has:
+                field: arguments
+                has:
+                  all:
+                    - matches: last-argument
+                    - nthChild:
+                        position: 3
+                        ofRule:
+                          matches: argument
+                    - matches: config-with-no-timeout
+
+utils:
+  # A file with `import axios from "axios"`, also with named imports beside
+  # it. An import under another name is not recognised.
+  in-a-file-that-imports-axios:
+    inside:
+      kind: program
+      stopBy: end
+      has:
+        kind: import_statement
+        all:
+          - has:
+              field: source
+              regex: '^["'']axios["'']$'
+          - has:
+              kind: import_clause
+              has:
+                kind: identifier
+                regex: '^axios$'
+  # The callee: `axios`, or a method of `axios`.
+  calls-axios:
+    has:
+      field: function
+      regex: '^(await\s+)?axios$'
+  calls-create:
+    has:
+      field: function
+      regex: '^(await\s+)?axios\s*\.\s*create$'
+  calls-request:
+    has:
+      field: function
+      regex: '^(await\s+)?axios\s*\.\s*request$'
+  calls-get-delete-head-options:
+    has:
+      field: function
+      regex: '^(await\s+)?axios\s*\.\s*(get|delete|head|options)$'
+  calls-post-put-patch:
+    has:
+      field: function
+      regex: '^(await\s+)?axios\s*\.\s*(post|put|patch)$'
+  # An argument of a call. A comment in the argument list is not one, and
+  # nor are its brackets and commas.
+  argument:
+    regex: '.'
+    not:
+      any:
+        - kind: comment
+        - regex: '^[(),]$'
+  # The argument that no other argument follows.
+  last-argument:
+    matches: argument
+    nthChild:
+      position: 1
+      reverse: true
+      ofRule:
+        matches: argument
+  # The one argument of a call.
+  only-argument:
+    matches: last-argument
+    nthChild:
+      position: 1
+      ofRule:
+        matches: argument
+  # An object written in place with no `timeout` key at its top level. An
+  # object with a spread may get its timeout from the spread, so it is not
+  # read.
+  config-with-no-timeout:
+    kind: object
+    not:
+      has:
+        any:
+          - kind: pair
+            has:
+              field: key
+              regex: '^(timeout|"timeout"|''timeout'')$'
+          - kind: shorthand_property_identifier
+            regex: '^timeout$'
+          - kind: spread_element

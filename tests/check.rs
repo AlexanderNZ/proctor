@@ -2238,3 +2238,133 @@ fn a_copy_of_the_r7b_java_good_example_has_no_finding() {
     assert_eq!(output.status.code(), Some(0));
     assert_eq!(stdout(&output), "");
 }
+
+const R7B_TS_BAD: &str = "src/rules/no_call_without_timeout/examples/typescript/bad.ts";
+const R7B_TS_GOOD: &str = "src/rules/no_call_without_timeout/examples/typescript/good.ts";
+const R7B_TSX_BAD: &str = "src/rules/no_call_without_timeout/examples/tsx/bad.tsx";
+const R7B_TSX_GOOD: &str = "src/rules/no_call_without_timeout/examples/tsx/good.tsx";
+
+/// The same for a copy of R7b's `bad.ts`: the column of `axios` (3 at the start of a statement, 9
+/// after `await `), or 3 for `await axios.get<string>(url)`, which the grammar reads as a call of
+/// `await axios.get`.
+const R7B_BAD_TS_PLACES: [(usize, usize); 24] = [
+    (13, 3),
+    (14, 9),
+    (15, 9),
+    (16, 3),
+    (17, 9),
+    (18, 9),
+    (19, 9),
+    (20, 9),
+    (21, 9),
+    (22, 9),
+    (27, 3),
+    (28, 9),
+    (29, 9),
+    (30, 9),
+    (31, 9),
+    (32, 9),
+    (33, 9),
+    (34, 9),
+    (35, 9),
+    (36, 9),
+    (37, 9),
+    (42, 9),
+    (47, 9),
+    (52, 9),
+];
+
+/// The same for a copy of R7b's `bad.tsx`: 5 in the effect, 11 after `await `.
+const R7B_BAD_TSX_PLACES: [(usize, usize); 2] = [(12, 5), (16, 11)];
+
+#[test]
+fn a_copy_of_the_r7b_typescript_bad_example_reports_every_marked_case_and_exits_1() {
+    let repo = Repo::with_rules(R7B_REQUIRED);
+    repo.track("src/bad.ts", &example(R7B_TS_BAD));
+
+    let output = repo.check(&[]);
+
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(
+        stdout(&output),
+        r7b_concise("src/bad.ts", &R7B_BAD_TS_PLACES)
+    );
+}
+
+#[test]
+fn a_copy_of_the_r7b_typescript_good_example_has_no_finding() {
+    let repo = Repo::with_rules(R7B_REQUIRED);
+    repo.track("src/good.ts", &example(R7B_TS_GOOD));
+
+    let output = repo.check(&[]);
+
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(stdout(&output), "");
+}
+
+#[test]
+fn a_copy_of_the_r7b_tsx_bad_example_reports_every_marked_case_and_exits_1() {
+    let repo = Repo::with_rules(R7B_REQUIRED);
+    repo.track("src/Bad.tsx", &example(R7B_TSX_BAD));
+
+    let output = repo.check(&[]);
+
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(
+        stdout(&output),
+        r7b_concise("src/Bad.tsx", &R7B_BAD_TSX_PLACES)
+    );
+}
+
+#[test]
+fn a_copy_of_the_r7b_tsx_good_example_has_no_finding() {
+    let repo = Repo::with_rules(R7B_REQUIRED);
+    repo.track("src/Good.tsx", &example(R7B_TSX_GOOD));
+
+    let output = repo.check(&[]);
+
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(stdout(&output), "");
+}
+
+#[test]
+fn r7b_leaves_a_same_named_get_alone_in_a_typescript_file_that_does_not_import_axios() {
+    let repo = Repo::with_rules(R7B_REQUIRED);
+    repo.track(
+        "src/client.ts",
+        "const axios = { get: (url: string) => url };\n\nexport function load(url: string): string {\n  return axios.get(url);\n}\n",
+    );
+
+    let output = repo.check(&[]);
+
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(stdout(&output), "");
+}
+
+#[test]
+fn r7b_leaves_a_get_alone_when_the_name_axios_is_imported_from_another_module() {
+    let repo = Repo::with_rules(R7B_REQUIRED);
+    repo.track(
+        "src/client.ts",
+        "import axios from \"./http\";\n\nexport async function load(url: string): Promise<void> {\n  await axios.get(url);\n}\n",
+    );
+
+    let output = repo.check(&[]);
+
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(stdout(&output), "");
+}
+
+#[test]
+fn r7b_has_no_csharp_pattern_so_a_new_http_client_gives_no_finding() {
+    let repo = Repo::with_rules(R7B_REQUIRED);
+    repo.track(
+        "src/Fetch.cs",
+        "using System.Net.Http;\n\nclass Fetch\n{\n    readonly HttpClient client = new HttpClient();\n}\n",
+    );
+
+    let output = repo.check(&[]);
+
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(stdout(&output), "");
+}
