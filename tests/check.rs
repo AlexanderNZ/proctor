@@ -881,7 +881,7 @@ fn the_same_code_in_another_function_or_another_file_has_another_fingerprint() {
 }
 
 #[test]
-fn a_report_only_finding_that_cannot_be_logged_exits_2_and_names_the_folder() {
+fn a_report_only_finding_that_cannot_be_logged_warns_on_stderr_and_still_exits_0() {
     let repo = Repo::with_rules(R1_REPORT_ONLY);
     repo.track("src/lib.rs", SWALLOWS);
     // A file where the state folder belongs: no log folder can be made inside it.
@@ -891,42 +891,69 @@ fn a_report_only_finding_that_cannot_be_logged_exits_2_and_names_the_folder() {
     let output = Command::cargo_bin("proctor")
         .unwrap()
         .arg("check")
+        .arg("--strict")
         .env("XDG_STATE_HOME", &blocker)
         .current_dir(repo.path())
         .output()
         .unwrap();
 
-    assert_eq!(output.status.code(), Some(2));
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
     assert_eq!(stdout(&output), "");
+    let message = stderr(&output);
+    assert!(message.contains("warning"), "{message}");
+    assert!(message.contains("not-a-folder"), "{message}");
     assert!(
-        stderr(&output).contains("not-a-folder"),
-        "{}",
-        stderr(&output)
+        message.contains("1 finding (0 required, 0 flagged, 1 report-only)"),
+        "the summary still ends the run: {message}"
     );
 }
 
 #[test]
-fn a_report_only_finding_with_no_state_folder_to_name_exits_2() {
+fn a_report_only_finding_with_no_state_folder_to_name_warns_and_exits_0() {
     let repo = Repo::with_rules(R1_REPORT_ONLY);
     repo.track("src/lib.rs", SWALLOWS);
-    let run = |without_findings: bool| {
-        let mut command = Command::cargo_bin("proctor").unwrap();
-        let _ = command
+    let run = || {
+        Command::cargo_bin("proctor")
+            .unwrap()
             .arg("check")
             .env_remove("XDG_STATE_HOME")
             .env_remove("HOME")
             .env_remove("LOCALAPPDATA")
-            .current_dir(repo.path());
-        if without_findings {
-            repo.write("src/lib.rs", "fn fine() {}\n");
-        }
-        command.output().unwrap()
+            .current_dir(repo.path())
+            .output()
+            .unwrap()
     };
 
-    let output = run(false);
-    assert_eq!(output.status.code(), Some(2));
+    let output = run();
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    assert!(stderr(&output).contains("warning"), "{}", stderr(&output));
     assert!(stderr(&output).contains("state"), "{}", stderr(&output));
 
-    // With nothing to log, no state folder is needed.
-    assert_eq!(run(true).status.code(), Some(0));
+    // With nothing to log, no state folder is needed and nothing is said.
+    repo.write("src/lib.rs", "fn fine() {}\n");
+    let quiet = run();
+    assert_eq!(quiet.status.code(), Some(0));
+    assert!(!stderr(&quiet).contains("warning"), "{}", stderr(&quiet));
+}
+
+/// The exact `jsonl` output for one finding. The fingerprint is the SHA-256 of
+/// `no-swallowed-error`, `src/lib.rs`, `drop_it` and `if let Err(_) = r {}`, with a
+/// zero byte between the parts (design: "The fingerprint"), worked out with `shasum -a 256`.
+const SWALLOWS_JSONL: &str = concat!(
+    r#"{"schema":"proctor.finding/1","rule":"no-swallowed-error","code":"R1","level":"required","#,
+    r#""path":"src/lib.rs","line":2,"column":5,"#,
+    r#""message":"the error is matched and dropped","#,
+    r#""fix":"handle the error, return it with `?`, or say in code why it's safe to ignore","#,
+    r#""fingerprint":"e5f32a27193d364c8c435bd36051db23173c0d0002aeef47de158dd718f629bc"}"#,
+    "\n"
+);
+
+#[test]
+fn the_jsonl_output_for_a_finding_is_exactly_the_documented_line() {
+    let repo = Repo::with_rules(R1_REQUIRED);
+    repo.track("src/lib.rs", SWALLOWS);
+
+    let output = repo.check(&["--format", "jsonl"]);
+
+    assert_eq!(stdout(&output), SWALLOWS_JSONL);
 }

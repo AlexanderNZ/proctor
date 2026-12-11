@@ -1,8 +1,9 @@
 //! `proctor check`: find the files git would commit, run the rules that the
 //! repository turned on, and report (docs/design/check-engine.md).
 //!
-//! Only [`sources`] runs a process (`git ls-files`) and reads source files.
-//! [`find`] takes plain values.
+//! Two places touch the outside world. [`sources`] runs a process (`git ls-files`)
+//! and reads source files. `write_log` reads the clock and appends to the findings
+//! log. [`find`] takes plain values.
 
 use std::collections::BTreeSet;
 use std::fmt;
@@ -79,12 +80,6 @@ impl From<PatternError> for CheckError {
     }
 }
 
-impl From<log::LogError> for CheckError {
-    fn from(error: log::LogError) -> Self {
-        Self(error.to_string())
-    }
-}
-
 /// Run the check for the repository that holds `cwd`. Report-only findings go
 /// to the findings log under the state folder of `environment`.
 #[must_use]
@@ -113,9 +108,13 @@ pub fn run(cwd: &Path, options: Options, environment: &Environment) -> Report {
         Ok(findings) => findings,
         Err(error) => return Report::failed(&error),
     };
-    if let Err(error) = write_log(&findings, &top_level, environment) {
-        return Report::failed(&error);
-    }
+    // A report-only finding cannot fail a build, so a lost log is a warning, not an error.
+    let warning = match write_log(&findings, &top_level, environment) {
+        Ok(()) => String::new(),
+        Err(error) => {
+            format!("proctor: warning: {error}; the report-only findings were not logged\n")
+        }
+    };
     let blocking = findings
         .iter()
         .any(|finding| finding.level.fails_the_check(options.strict));
@@ -126,7 +125,7 @@ pub fn run(cwd: &Path, options: Options, environment: &Environment) -> Report {
         .collect();
     Report {
         stdout: output::render(options.format, &printed),
-        stderr: output::summary(&findings, sources.len(), started.elapsed()),
+        stderr: warning + &output::summary(&findings, sources.len(), started.elapsed()),
         exit_code: u8::from(blocking),
     }
 }
@@ -137,7 +136,7 @@ fn write_log(
     findings: &[Finding<'_>],
     top_level: &Path,
     environment: &Environment,
-) -> Result<(), CheckError> {
+) -> Result<(), log::LogError> {
     let report_only: Vec<Finding<'_>> = findings
         .iter()
         .filter(|finding| finding.level == Level::ReportOnly)
@@ -151,8 +150,7 @@ fn write_log(
         top_level,
         &output::jsonl(&report_only),
         SystemTime::now(),
-    )?;
-    Ok(())
+    )
 }
 
 /// Every file that git would commit and that a rule can check: tracked files,

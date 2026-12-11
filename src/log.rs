@@ -74,7 +74,7 @@ fn folder(state_dir: &Path, top_level: &Path) -> PathBuf {
 /// The UTC date, `YYYY-MM-DD`, of a moment `since_epoch` after 1970-01-01.
 fn date(since_epoch: Duration) -> String {
     const SECONDS_PER_DAY: u64 = 24 * 60 * 60;
-    // The civil date of a day number, by Howard Hinnant's `civil_from_days`.
+    // The civil date of a day number, by the `civil_from_days` algorithm.
     let shifted = since_epoch.as_secs() / SECONDS_PER_DAY + 719_468;
     let era = shifted / 146_097;
     let day_of_era = shifted % 146_097;
