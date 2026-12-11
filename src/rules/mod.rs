@@ -28,6 +28,11 @@ pub mod no_flag_argument {
     pub mod rule;
 }
 
+pub mod no_call_without_timeout {
+    //! R7b `no-call-without-timeout`.
+    pub mod rule;
+}
+
 /// One rule: its permanent slug, its display code, its words and its check.
 #[derive(Debug)]
 pub struct RuleSpec {
@@ -78,6 +83,7 @@ pub static REGISTRY: &[RuleSpec] = &[
     no_sleep_to_wait::rule::RULE,
     no_endless_loop::rule::RULE,
     no_flag_argument::rule::RULE,
+    no_call_without_timeout::rule::RULE,
 ];
 
 /// Every rule that a finding can name: the rules a repository can turn on, then

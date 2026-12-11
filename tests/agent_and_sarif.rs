@@ -670,6 +670,16 @@ const ONE_FINDING_SARIF: &str = r#"{
             },
             {
               "help": {
+                "markdown": "@explain:no-call-without-timeout@",
+                "text": "@explain:no-call-without-timeout@"
+              },
+              "id": "no-call-without-timeout",
+              "shortDescription": {
+                "text": "an HTTP client or call has no timeout, and its library waits for a reply forever"
+              }
+            },
+            {
+              "help": {
                 "markdown": "@explain:allow-needs-reason@",
                 "text": "@explain:allow-needs-reason@"
               },

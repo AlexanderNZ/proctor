@@ -2102,3 +2102,107 @@ fn the_full_format_shows_a_finding_far_down_a_file_with_its_own_line_number() {
     assert!(text.contains("42 |     if let Err(_) = r {}\n"), "{text}");
     assert!(!text.contains("padding"), "{text}");
 }
+
+// R7b `no-call-without-timeout` (docs/design/limits-flags-and-sleeps.md).
+
+const R7B_REQUIRED: &str = "no-call-without-timeout = \"required\"";
+
+const R7B_RUST_BAD: &str = "src/rules/no_call_without_timeout/examples/rust/bad.rs";
+const R7B_RUST_GOOD: &str = "src/rules/no_call_without_timeout/examples/rust/good.rs";
+
+/// The concise output of R7b at each of `places` (line, column) in `path`.
+fn r7b_concise(path: &str, places: &[(usize, usize)]) -> String {
+    places
+        .iter()
+        .map(|(line, column)| {
+            format!(
+                "{path}:{line}:{column}: required R7b[no-call-without-timeout] this HTTP client or call has no time limit; fix: give it a timeout\n"
+            )
+        })
+        .collect::<Vec<_>>()
+        .concat()
+}
+
+/// The line and column of each finding that a copy of R7b's `bad.rs` gives. Each pair was worked
+/// out by hand from the marked lines of the example: the line of the marker, and the column where
+/// the call starts (5 in a function body, 19 after `let builder = `, 20 after `Pool::register(`).
+const R7B_BAD_RS_PLACES: [(usize, usize); 11] = [
+    (11, 5),
+    (15, 5),
+    (19, 5),
+    (23, 5),
+    (31, 5),
+    (38, 19),
+    (43, 5),
+    (47, 5),
+    (51, 5),
+    (55, 5),
+    (61, 20),
+];
+
+#[test]
+fn a_copy_of_the_r7b_rust_bad_example_reports_every_marked_case_and_exits_1() {
+    let repo = Repo::with_rules(R7B_REQUIRED);
+    repo.track("src/bad.rs", &example(R7B_RUST_BAD));
+
+    let output = repo.check(&[]);
+
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(
+        stdout(&output),
+        r7b_concise("src/bad.rs", &R7B_BAD_RS_PLACES)
+    );
+}
+
+#[test]
+fn a_copy_of_the_r7b_rust_good_example_has_no_finding() {
+    let repo = Repo::with_rules(R7B_REQUIRED);
+    repo.track("src/good.rs", &example(R7B_RUST_GOOD));
+
+    let output = repo.check(&[]);
+
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(stdout(&output), "");
+}
+
+#[test]
+fn r7b_flags_a_client_without_the_reqwest_prefix_when_a_use_line_imports_it_alone() {
+    let repo = Repo::with_rules(R7B_REQUIRED);
+    repo.track(
+        "src/lib.rs",
+        "use reqwest::ClientBuilder;\n\nfn client() -> reqwest::Result<reqwest::Client> {\n    ClientBuilder::new().build()\n}\n",
+    );
+
+    let output = repo.check(&[]);
+
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(stdout(&output), r7b_concise("src/lib.rs", &[(4, 5)]));
+}
+
+#[test]
+fn r7b_leaves_the_blocking_client_alone_when_a_use_line_imports_it() {
+    let repo = Repo::with_rules(R7B_REQUIRED);
+    repo.track(
+        "src/lib.rs",
+        "use reqwest::blocking::Client;\n\nfn client() -> Client {\n    Client::new()\n}\n",
+    );
+
+    let output = repo.check(&[]);
+
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(stdout(&output), "");
+}
+
+#[test]
+fn r7b_leaves_a_client_type_of_the_file_alone_when_no_use_line_imports_reqwest() {
+    let repo = Repo::with_rules(R7B_REQUIRED);
+    repo.track(
+        "src/lib.rs",
+        "struct Client;\n\nimpl Client {\n    fn new() -> Self {\n        Self\n    }\n}\n\nfn client() -> Client {\n    Client::new()\n}\n",
+    );
+
+    let output = repo.check(&[]);
+
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(stdout(&output), "");
+}

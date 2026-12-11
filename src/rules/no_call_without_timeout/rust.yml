@@ -1,0 +1,77 @@
+# R7b no-call-without-timeout, in Rust: an async reqwest client or call with
+# no time limit. Its default is no timeout. Nothing under `reqwest::blocking`
+# counts: that client has a default timeout of 30 seconds. The words of a
+# finding are in rule.rs. The examples are the tests.
+rule:
+  any:
+    # A client or a call that can never get a timeout.
+    - pattern: reqwest::get($$$)
+    - pattern: reqwest::Client::new()
+    - pattern: reqwest::Client::default()
+    - all:
+        - any:
+            - pattern: Client::new()
+            - pattern: Client::default()
+        - matches: in-a-file-that-imports-the-client
+    # The start of a builder chain that sets no `.timeout(..)`.
+    - all:
+        - any:
+            - pattern: reqwest::Client::builder()
+            - pattern: reqwest::ClientBuilder::new()
+            - all:
+                - any:
+                    - pattern: Client::builder()
+                    - pattern: ClientBuilder::new()
+                - matches: in-a-file-that-imports-the-client
+        - not:
+            inside:
+              matches: timeout-call
+              # The chain: each method call on the result of the one before.
+              # An argument list ends it.
+              stopBy:
+                not:
+                  any:
+                    - kind: field_expression
+                    - kind: call_expression
+
+utils:
+  # `….timeout(..)`.
+  timeout-call:
+    kind: call_expression
+    has:
+      field: function
+      kind: field_expression
+      has:
+        field: field
+        regex: '^timeout$'
+  # A file whose `use` lines import `reqwest::Client` or
+  # `reqwest::ClientBuilder`: alone, or in a group such as
+  # `use reqwest::{Client, Url};`.
+  in-a-file-that-imports-the-client:
+    inside:
+      kind: source_file
+      stopBy: end
+      has:
+        kind: use_declaration
+        stopBy: end
+        has:
+          field: argument
+          any:
+            - kind: scoped_identifier
+              all:
+                - has:
+                    field: path
+                    regex: '^reqwest$'
+                - has:
+                    field: name
+                    regex: '^(Client|ClientBuilder)$'
+            - kind: scoped_use_list
+              all:
+                - has:
+                    field: path
+                    regex: '^reqwest$'
+                - has:
+                    field: list
+                    has:
+                      kind: identifier
+                      regex: '^(Client|ClientBuilder)$'
