@@ -26,6 +26,23 @@ pub struct Environment {
 }
 
 impl Environment {
+    /// The environment of this process.
+    #[must_use]
+    pub fn from_process() -> Self {
+        let directory = |name: &str| -> Option<PathBuf> {
+            std::env::var_os(name)
+                .filter(|value| !value.is_empty())
+                .map(PathBuf::from)
+        };
+        Self {
+            xdg_config_home: directory("XDG_CONFIG_HOME"),
+            xdg_state_home: directory("XDG_STATE_HOME"),
+            home: directory("HOME"),
+            appdata: directory("APPDATA"),
+            localappdata: directory("LOCALAPPDATA"),
+        }
+    }
+
     /// The user configuration file: `$XDG_CONFIG_HOME/proctor/config.toml`,
     /// else `$HOME/.config/proctor/config.toml`, else `%APPDATA%\proctor\config.toml`.
     /// An `XDG_*` value that is not an absolute path is ignored.

@@ -9,12 +9,13 @@ use std::fmt;
 use std::fs;
 use std::path::Path;
 use std::process::Command;
-use std::time::Instant;
+use std::time::{Instant, SystemTime};
 
-use crate::config::{self, EnabledRule};
-use crate::finding::{Finding, Level};
+use crate::config::{self, EnabledRule, Environment};
+use crate::finding::{Finding, Fingerprint, Level};
 use crate::language::Language;
-use crate::output;
+use crate::log;
+use crate::output::{self, Format};
 use crate::paths::ExcludedPaths;
 use crate::pattern::{LanguagePattern, Pattern, PatternError};
 use crate::rules::RuleKind;
@@ -38,6 +39,16 @@ impl Report {
             exit_code: 2,
         }
     }
+}
+
+/// What the command line asks of `check`.
+#[derive(Debug, Clone, Copy)]
+pub struct Options {
+    /// A flagged finding fails the check, like a required one.
+    pub strict: bool,
+    /// Print the report-only findings too. It changes no exit code.
+    pub include_report_only: bool,
+    pub format: Format,
 }
 
 /// A source file that a rule can check.
@@ -68,10 +79,16 @@ impl From<PatternError> for CheckError {
     }
 }
 
-/// Run the check for the repository that holds `cwd`. `strict` makes a flagged
-/// finding fail the check, like a required one.
+impl From<log::LogError> for CheckError {
+    fn from(error: log::LogError) -> Self {
+        Self(error.to_string())
+    }
+}
+
+/// Run the check for the repository that holds `cwd`. Report-only findings go
+/// to the findings log under the state folder of `environment`.
 #[must_use]
-pub fn run(cwd: &Path, strict: bool) -> Report {
+pub fn run(cwd: &Path, options: Options, environment: &Environment) -> Report {
     let started = Instant::now();
     let Some(top_level) = config::top_level(cwd) else {
         return Report::failed(&"the current folder is not inside a git repository");
@@ -96,14 +113,46 @@ pub fn run(cwd: &Path, strict: bool) -> Report {
         Ok(findings) => findings,
         Err(error) => return Report::failed(&error),
     };
+    if let Err(error) = write_log(&findings, &top_level, environment) {
+        return Report::failed(&error);
+    }
     let blocking = findings
         .iter()
-        .any(|finding| finding.level == Level::Required || strict);
+        .any(|finding| finding.level.fails_the_check(options.strict));
+    let printed: Vec<Finding<'_>> = findings
+        .iter()
+        .filter(|finding| options.include_report_only || finding.level != Level::ReportOnly)
+        .cloned()
+        .collect();
     Report {
-        stdout: output::concise(&findings),
+        stdout: output::render(options.format, &printed),
         stderr: output::summary(&findings, sources.len(), started.elapsed()),
         exit_code: u8::from(blocking),
     }
+}
+
+/// Append the report-only findings to the findings log. Nothing is written,
+/// and no state folder is needed, when there are none.
+fn write_log(
+    findings: &[Finding<'_>],
+    top_level: &Path,
+    environment: &Environment,
+) -> Result<(), CheckError> {
+    let report_only: Vec<Finding<'_>> = findings
+        .iter()
+        .filter(|finding| finding.level == Level::ReportOnly)
+        .cloned()
+        .collect();
+    if report_only.is_empty() {
+        return Ok(());
+    }
+    log::append(
+        environment.state_dir().as_deref(),
+        top_level,
+        &output::jsonl(&report_only),
+        SystemTime::now(),
+    )?;
+    Ok(())
 }
 
 /// Every file that git would commit and that a rule can check: tracked files,
@@ -204,6 +253,12 @@ pub fn find<'a>(
                     path: &source.path,
                     line: found.line,
                     column: found.column,
+                    fingerprint: Fingerprint::of(
+                        entry.rule.id,
+                        &source.path,
+                        found.function.as_deref(),
+                        &found.code,
+                    ),
                 }));
             }
         }

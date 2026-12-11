@@ -10,6 +10,8 @@ use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
 
+use crate::config::Environment;
+use crate::output::Format;
 use crate::{check, hook};
 
 /// Programming rules as deterministic checks for code that coding agents and
@@ -33,10 +35,20 @@ enum Command {
     /// Reads the `[rules]` and `[check]` tables of `.proctor/config.toml`. Prints each finding on stdout
     /// and everything else on stderr. Exits 0 when no required finding exists,
     /// 1 when at least one does, and 2 when proctor could not do its job.
+    ///
+    /// A report-only finding is not printed and never fails the check. It is
+    /// appended to the findings log in the state folder.
     Check {
         /// Fail on a flagged finding as well as a required one.
         #[arg(long)]
         strict: bool,
+        /// Print the report-only findings too, each marked `report-only`. The
+        /// exit code stays the same, and they are still written to the log.
+        #[arg(long)]
+        include_report_only: bool,
+        /// How to write the findings.
+        #[arg(long, value_enum, default_value = "concise")]
+        format: Format,
     },
 }
 
@@ -76,8 +88,17 @@ where
             ExitCode::SUCCESS
         }
         Ok(Cli {
-            command: Command::Check { strict },
-        }) => run_check(strict),
+            command:
+                Command::Check {
+                    strict,
+                    include_report_only,
+                    format,
+                },
+        }) => run_check(check::Options {
+            strict,
+            include_report_only,
+            format,
+        }),
         Err(error) => {
             // A failed write to a closed stream leaves the exit code as the only signal.
             let _ = error.print();
@@ -86,9 +107,9 @@ where
     }
 }
 
-fn run_check(strict: bool) -> ExitCode {
+fn run_check(options: check::Options) -> ExitCode {
     let report = match std::env::current_dir() {
-        Ok(cwd) => check::run(&cwd, strict),
+        Ok(cwd) => check::run(&cwd, options, &Environment::from_process()),
         Err(error) => check::Report {
             stdout: String::new(),
             stderr: format!("proctor: error: cannot find the current folder: {error}\n"),

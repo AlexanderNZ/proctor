@@ -63,13 +63,18 @@ pub struct Pattern {
     matcher: RuleCore,
 }
 
-/// Where a match starts in a source file.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+/// Where a match starts in a source file, and what it holds.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Match {
     /// The line, counted from 1.
     pub line: usize,
     /// The column, counted from 1 in characters.
     pub column: usize,
+    /// The text of the matched code.
+    pub code: String,
+    /// The name of the innermost function that holds the match, or `None` when
+    /// no function holds it.
+    pub function: Option<String>,
 }
 
 impl LanguagePattern {
@@ -111,9 +116,17 @@ impl Pattern {
             .find_all(&self.matcher)
             .map(|found| {
                 let start = found.start_pos();
+                let function = found
+                    .get_node()
+                    .ancestors()
+                    .find(|node| self.language.is_function(&node.kind()))
+                    .and_then(|function| function.field("name"))
+                    .map(|name| name.text().into_owned());
                 Match {
                     line: start.line() + 1,
                     column: start.column(found.get_node()) + 1,
+                    code: found.text().into_owned(),
+                    function,
                 }
             })
             .collect()

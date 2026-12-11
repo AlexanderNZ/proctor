@@ -42,6 +42,15 @@ impl Language {
         }
     }
 
+    /// True when a syntax node of the kind `kind` is a function that has a
+    /// `name` field. A fingerprint uses the name of the function around a finding.
+    #[must_use]
+    pub fn is_function(self, kind: &str) -> bool {
+        match self {
+            Self::Rust => kind == "function_item",
+        }
+    }
+
     /// The ast-grep grammar that parses the language.
     pub(crate) fn grammar(self) -> SupportLang {
         match self {

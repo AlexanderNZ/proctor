@@ -48,6 +48,8 @@ src/bad.rs:100:5: required R1[no-swallowed-error] the error is matched and dropp
 /// A throwaway git repository.
 struct Repo {
     dir: TempDir,
+    /// The state folder that each `check` run gets, so no test writes to the real one.
+    state: TempDir,
 }
 
 impl Repo {
@@ -55,6 +57,7 @@ impl Repo {
     fn new() -> Self {
         let repo = Self {
             dir: TempDir::new().unwrap(),
+            state: TempDir::new().unwrap(),
         };
         repo.git(&["init", "--quiet"]);
         repo
@@ -101,6 +104,7 @@ impl Repo {
             .unwrap()
             .arg("check")
             .args(args)
+            .env("XDG_STATE_HOME", self.state.path())
             .current_dir(self.path().join(directory))
             .output()
             .unwrap()
@@ -108,6 +112,41 @@ impl Repo {
 
     fn check(&self, args: &[&str]) -> Output {
         self.check_in("", args)
+    }
+
+    /// The lines of the findings log: the one file `<state>/proctor/findings/<repository>/<date>.jsonl`.
+    /// An empty list when no log exists.
+    fn log_lines(&self) -> Vec<String> {
+        let findings = self.state.path().join("proctor").join("findings");
+        if !findings.exists() {
+            return Vec::new();
+        }
+        let mut files = Vec::new();
+        for repository in fs::read_dir(&findings).unwrap() {
+            for file in fs::read_dir(repository.unwrap().path()).unwrap() {
+                files.push(file.unwrap().path());
+            }
+        }
+        assert_eq!(
+            files.len(),
+            1,
+            "one log file for one repository and day: {files:?}"
+        );
+        let name = files[0].file_name().unwrap().to_str().unwrap().to_owned();
+        let date = name.strip_suffix(".jsonl").unwrap_or_default();
+        let digits = date.chars().filter(char::is_ascii_digit).count();
+        assert!(
+            date.len() == 10
+                && date.as_bytes()[4] == b'-'
+                && date.as_bytes()[7] == b'-'
+                && digits == 8,
+            "the log is named <YYYY-MM-DD>.jsonl: {name}"
+        );
+        fs::read_to_string(&files[0])
+            .unwrap()
+            .lines()
+            .map(str::to_owned)
+            .collect()
     }
 }
 
@@ -166,7 +205,7 @@ fn an_unknown_level_exits_2_and_names_the_file_and_the_key() {
     assert!(message.contains("no-swallowed-error"), "{message}");
     assert!(message.contains("strict"), "{message}");
     assert!(
-        message.contains("the levels are \"required\", \"flagged\" and \"off\""),
+        message.contains("the levels are \"required\", \"flagged\", \"report-only\" and \"off\""),
         "{message}"
     );
 }
@@ -179,18 +218,6 @@ fn a_level_that_is_not_text_exits_2_and_names_the_key() {
 
     assert_eq!(output.status.code(), Some(2));
     assert!(stderr(&output).contains("no-swallowed-error"));
-}
-
-#[test]
-fn the_level_report_only_is_not_available_yet_so_it_exits_2() {
-    let repo = Repo::with_rules("no-swallowed-error = \"report-only\"");
-    repo.track("src/lib.rs", SWALLOWS);
-
-    let output = repo.check(&[]);
-
-    assert_eq!(output.status.code(), Some(2));
-    assert_eq!(stdout(&output), "");
-    assert!(stderr(&output).contains("report-only"));
 }
 
 #[test]
@@ -488,7 +515,7 @@ fn only_findings_go_to_stdout_and_the_summary_goes_to_stderr() {
     assert_eq!(stdout(&output).lines().count(), 1);
     let summary = stderr(&output);
     assert!(
-        summary.starts_with("1 finding (1 required, 0 flagged) in 2 files, "),
+        summary.starts_with("1 finding (1 required, 0 flagged, 0 report-only) in 2 files, "),
         "{summary}"
     );
 }
@@ -605,4 +632,301 @@ fn check_leaves_every_file_of_the_repository_as_it_was() {
 
     assert_eq!(output.status.code(), Some(1));
     assert_eq!(snapshot(repo.path()), before);
+}
+
+// Report-only, the findings log, the jsonl format and fingerprints
+// (docs/design/check-engine.md).
+
+const R1_REPORT_ONLY: &str = "no-swallowed-error = \"report-only\"";
+
+/// Each line of `text` as JSON.
+fn json_lines(text: &str) -> Vec<serde_json::Value> {
+    text.lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect()
+}
+
+/// The fingerprint of each finding that `check --format jsonl` printed.
+fn fingerprints(output: &Output) -> Vec<String> {
+    json_lines(&stdout(output))
+        .iter()
+        .map(|finding| finding["fingerprint"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+#[test]
+fn a_report_only_finding_exits_0_prints_nothing_and_lands_in_the_log() {
+    let repo = Repo::with_rules(R1_REPORT_ONLY);
+    repo.track("src/lib.rs", SWALLOWS);
+
+    let output = repo.check(&["--strict"]);
+
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    assert_eq!(stdout(&output), "");
+    let log = repo.log_lines();
+    assert_eq!(log.len(), 1, "{log:?}");
+    let finding = &json_lines(&log[0])[0];
+    assert_eq!(finding["schema"], "proctor.finding/1");
+    assert_eq!(finding["rule"], "no-swallowed-error");
+    assert_eq!(finding["code"], "R1");
+    assert_eq!(finding["level"], "report-only");
+    assert_eq!(finding["path"], "src/lib.rs");
+    assert_eq!(finding["line"], 2);
+    assert_eq!(finding["column"], 5);
+    assert_eq!(finding["message"], R1_MESSAGE);
+    assert_eq!(finding["fix"], R1_FIX);
+    let fingerprint = finding["fingerprint"].as_str().unwrap();
+    assert!(
+        fingerprint.len() == 64 && fingerprint.chars().all(|c| c.is_ascii_hexdigit()),
+        "{fingerprint}"
+    );
+}
+
+#[test]
+fn each_run_appends_one_line_per_report_only_finding_to_the_log() {
+    let repo = Repo::with_rules(R1_REPORT_ONLY);
+    repo.track("src/lib.rs", SWALLOWS);
+    repo.track("src/other.rs", SWALLOWS);
+
+    let _ = repo.check(&[]);
+    assert_eq!(repo.log_lines().len(), 2);
+    let _ = repo.check(&[]);
+
+    assert_eq!(repo.log_lines().len(), 4);
+}
+
+#[test]
+fn a_check_with_no_report_only_finding_writes_no_log() {
+    let repo = Repo::with_rules(R1_REQUIRED);
+    repo.track("src/lib.rs", SWALLOWS);
+
+    let _ = repo.check(&["--include-report-only"]);
+
+    assert!(!repo.state.path().join("proctor").exists());
+}
+
+#[test]
+fn include_report_only_prints_each_one_marked_and_still_logs_it() {
+    let repo = Repo::with_rules(R1_REPORT_ONLY);
+    repo.track("src/lib.rs", SWALLOWS);
+
+    let output = repo.check(&["--include-report-only"]);
+
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(
+        stdout(&output),
+        format!("src/lib.rs:2:5: report-only R1[no-swallowed-error] {R1_MESSAGE}; fix: {R1_FIX}\n")
+    );
+    assert_eq!(repo.log_lines().len(), 1);
+}
+
+#[test]
+fn include_report_only_never_changes_the_exit_code() {
+    // Only report-only findings: 0 with the flag and without it, strict or not.
+    let quiet = Repo::with_rules(R1_REPORT_ONLY);
+    quiet.track("src/lib.rs", SWALLOWS);
+    // A required finding as well: 1 with the flag and without it.
+    let loud = Repo::with_rules(&format!("{R1_REQUIRED}\n"));
+    loud.track("src/lib.rs", SWALLOWS);
+
+    for args in [
+        &["--include-report-only"][..],
+        &["--include-report-only", "--strict"][..],
+        &["--strict"][..],
+        &[][..],
+    ] {
+        assert_eq!(quiet.check(args).status.code(), Some(0), "{args:?}");
+        assert_eq!(loud.check(args).status.code(), Some(1), "{args:?}");
+    }
+}
+
+#[test]
+fn the_summary_counts_report_only_findings_that_were_not_printed() {
+    let repo = Repo::with_rules(R1_REPORT_ONLY);
+    repo.track("src/lib.rs", SWALLOWS);
+
+    let output = repo.check(&[]);
+
+    assert!(
+        stderr(&output).starts_with("1 finding (0 required, 0 flagged, 1 report-only) in 1 file, "),
+        "{}",
+        stderr(&output)
+    );
+}
+
+#[test]
+fn format_jsonl_prints_one_object_per_finding_with_schema_level_and_fingerprint() {
+    let repo = Repo::with_rules(R1_FLAGGED);
+    repo.track("src/lib.rs", SWALLOWS);
+
+    let output = repo.check(&["--format", "jsonl"]);
+
+    assert_eq!(output.status.code(), Some(0));
+    let found = json_lines(&stdout(&output));
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0]["schema"], "proctor.finding/1");
+    assert_eq!(found[0]["level"], "flagged");
+    assert_eq!(found[0]["rule"], "no-swallowed-error");
+    assert_eq!(found[0]["path"], "src/lib.rs");
+    assert_eq!(found[0]["line"], 2);
+    assert_eq!(found[0]["fingerprint"].as_str().unwrap().len(), 64);
+}
+
+#[test]
+fn format_jsonl_leaves_report_only_findings_out_unless_asked() {
+    let repo = Repo::with_rules(R1_REPORT_ONLY);
+    repo.track("src/lib.rs", SWALLOWS);
+
+    let quiet = repo.check(&["--format", "jsonl"]);
+    let asked = repo.check(&["--format", "jsonl", "--include-report-only"]);
+
+    assert_eq!(stdout(&quiet), "");
+    assert_eq!(json_lines(&stdout(&asked)).len(), 1);
+}
+
+#[test]
+fn an_unknown_format_exits_2() {
+    let repo = Repo::with_rules(R1_REQUIRED);
+
+    let output = repo.check(&["--format", "xml"]);
+
+    assert_eq!(output.status.code(), Some(2));
+}
+
+#[test]
+fn the_log_and_jsonl_with_report_only_write_the_same_lines() {
+    let repo = Repo::with_rules(R1_REPORT_ONLY);
+    repo.track("src/b.rs", SWALLOWS);
+    repo.track("src/a.rs", "fn f(r: Result<(), E>) {\n    r.ok();\n}\n");
+
+    let output = repo.check(&["--format", "jsonl", "--include-report-only"]);
+
+    let printed: Vec<String> = stdout(&output).lines().map(str::to_owned).collect();
+    assert_eq!(printed.len(), 2);
+    assert_eq!(repo.log_lines(), printed);
+}
+
+/// `SWALLOWS` with its swallowed error one function down, and `above` before it.
+fn swallows_after(above: &str) -> String {
+    format!("{above}fn drop_it(r: Result<(), E>) {{\n    if let Err(_) = r {{}}\n}}\n")
+}
+
+#[test]
+fn a_finding_keeps_its_fingerprint_when_lines_are_added_above_it() {
+    let repo = Repo::with_rules(R1_REQUIRED);
+    repo.track("src/lib.rs", &swallows_after(""));
+    let before = repo.check(&["--format", "jsonl"]);
+
+    repo.write(
+        "src/lib.rs",
+        &swallows_after("// a comment\n\nfn other() {}\n\n"),
+    );
+    let after = repo.check(&["--format", "jsonl"]);
+
+    assert_eq!(json_lines(&stdout(&after))[0]["line"], 6);
+    assert_eq!(fingerprints(&before).len(), 1);
+    assert_eq!(fingerprints(&before), fingerprints(&after));
+}
+
+#[test]
+fn a_finding_keeps_its_fingerprint_when_only_whitespace_in_the_code_changes() {
+    let repo = Repo::with_rules(R1_REQUIRED);
+    repo.track(
+        "src/lib.rs",
+        "fn f(r: Result<(), E>) {\n    if let Err(_) = r {}\n}\n",
+    );
+    let before = repo.check(&["--format", "jsonl"]);
+
+    repo.write(
+        "src/lib.rs",
+        "fn f(r: Result<(), E>) {\n    if let   Err(_)\n        =  r   {}\n}\n",
+    );
+    let after = repo.check(&["--format", "jsonl"]);
+
+    assert_eq!(fingerprints(&before).len(), 1);
+    assert_eq!(fingerprints(&before), fingerprints(&after));
+}
+
+#[test]
+fn a_finding_gets_a_new_fingerprint_when_the_offending_code_changes() {
+    let repo = Repo::with_rules(R1_REQUIRED);
+    repo.track(
+        "src/lib.rs",
+        "fn f(r: Result<(), E>) {\n    if let Err(_) = r {}\n}\n",
+    );
+    let before = repo.check(&["--format", "jsonl"]);
+
+    repo.write(
+        "src/lib.rs",
+        "fn f(r: Result<(), E>) {\n    if let Err(_) = other {}\n}\n",
+    );
+    let after = repo.check(&["--format", "jsonl"]);
+
+    assert_eq!(fingerprints(&after).len(), 1);
+    assert_ne!(fingerprints(&before), fingerprints(&after));
+}
+
+#[test]
+fn the_same_code_in_another_function_or_another_file_has_another_fingerprint() {
+    let repo = Repo::with_rules(R1_REQUIRED);
+    let body = "(r: Result<(), E>) {\n    if let Err(_) = r {}\n}\n";
+    repo.track("src/lib.rs", &format!("fn first{body}fn second{body}"));
+    repo.track("src/other.rs", &format!("fn first{body}"));
+
+    let all = fingerprints(&repo.check(&["--format", "jsonl"]));
+
+    assert_eq!(all.len(), 3);
+    let distinct: std::collections::BTreeSet<&String> = all.iter().collect();
+    assert_eq!(distinct.len(), 3, "{all:?}");
+}
+
+#[test]
+fn a_report_only_finding_that_cannot_be_logged_exits_2_and_names_the_folder() {
+    let repo = Repo::with_rules(R1_REPORT_ONLY);
+    repo.track("src/lib.rs", SWALLOWS);
+    // A file where the state folder belongs: no log folder can be made inside it.
+    let blocker = repo.state.path().join("not-a-folder");
+    fs::write(&blocker, "x").unwrap();
+
+    let output = Command::cargo_bin("proctor")
+        .unwrap()
+        .arg("check")
+        .env("XDG_STATE_HOME", &blocker)
+        .current_dir(repo.path())
+        .output()
+        .unwrap();
+
+    assert_eq!(output.status.code(), Some(2));
+    assert_eq!(stdout(&output), "");
+    assert!(
+        stderr(&output).contains("not-a-folder"),
+        "{}",
+        stderr(&output)
+    );
+}
+
+#[test]
+fn a_report_only_finding_with_no_state_folder_to_name_exits_2() {
+    let repo = Repo::with_rules(R1_REPORT_ONLY);
+    repo.track("src/lib.rs", SWALLOWS);
+    let run = |without_findings: bool| {
+        let mut command = Command::cargo_bin("proctor").unwrap();
+        let _ = command
+            .arg("check")
+            .env_remove("XDG_STATE_HOME")
+            .env_remove("HOME")
+            .env_remove("LOCALAPPDATA")
+            .current_dir(repo.path());
+        if without_findings {
+            repo.write("src/lib.rs", "fn fine() {}\n");
+        }
+        command.output().unwrap()
+    };
+
+    let output = run(false);
+    assert_eq!(output.status.code(), Some(2));
+    assert!(stderr(&output).contains("state"), "{}", stderr(&output));
+
+    // With nothing to log, no state folder is needed.
+    assert_eq!(run(true).status.code(), Some(0));
 }

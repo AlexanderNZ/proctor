@@ -20,7 +20,7 @@ A rule nobody checks is a wish.
 $ proctor check
 src/billing/refund.rs:212:9: required R1[no-swallowed-error] the error from `charge.refund()` is matched and dropped: `Err(_) => {}`
 src/people/service.rs:88:5: flagged R4[name-promises-more] `get_current_profile` says "current" but takes any `person_id`
-2 findings (1 required, 1 flagged) in 143 files, 0.21s
+2 findings (1 required, 1 flagged, 0 report-only) in 143 files, 0.21s
 ```
 
 A required rule broken means the command fails (exit code 1), so CI goes red and the change doesn't merge. A flagged rule is printed for a person to judge, and doesn't fail the build.
@@ -55,7 +55,7 @@ Every rule is `off` until a repository names it. Adopting proctor should never t
 
 A rule name or level that proctor doesn't recognise is an error, and the command stops and says which file and key are wrong. A typo must never quietly switch a rule off. For the same reason, any other top-level key in the file, besides `[[gate]]`, `[rules]` and `[check]`, is an error. A repository with no `.proctor/` folder at all gets one line saying it hasn't opted in, and a pass.
 
-The first slice knows the levels `required`, `flagged` and `off`. `report-only` is an unknown level until the slice that writes the log arrives.
+The levels are `required`, `flagged`, `report-only` and `off`.
 
 ### Files that break a rule on purpose
 
@@ -77,7 +77,8 @@ proctor check [PATH ...] [--format concise|full|jsonl|agent|sarif] [--strict] [-
 - **Which files.** With no paths, every file git would commit: tracked files, plus new files that `.gitignore` doesn't exclude. A file in a language proctor doesn't support is skipped.
 - **Exit codes.** 0 means no required finding. 1 means at least one. 2 means proctor itself couldn't do its job: a bad argument, a bad configuration, or a bug.
 - **Where output goes.** Findings go to stdout and nothing else does, so a tool can pipe them. Everything else (the summary line, the opt-in notice, errors) goes to stderr, so stdout is the same, byte for byte, on every run, and only the timing in the summary changes.
-- **Seeing report-only findings.** `--include-report-only` prints the report-only findings as well, each marked `report-only`, and still writes them to the log. It never changes the exit code: a report-only finding can't fail a build, whatever the flags.
+- **Seeing report-only findings.** `--include-report-only` prints the report-only findings as well, each marked `report-only`, and still writes them to the log. It never changes the exit code: a report-only finding can't fail a build, whatever the flags, and `--strict` doesn't change that.
+- **When the log can't be written.** If a report-only finding exists and proctor can't write the log (no state folder can be named, or the folder or file can't be written), the command exits 2 and names the folder. A report-only rule that loses its findings silently would defeat its purpose.
 - **It never changes your files.** `proctor check` reads. That's all it does.
 - **The same answer every time.** Findings are sorted by file, line and rule, so two runs on the same code give the same output, byte for byte, apart from the timing.
 
@@ -112,15 +113,18 @@ The shape of the code. You can skip this section if you're not building it.
  src
  ├── cli.rs           # ~ the `check` command
 +├── check.rs         # `run`; `sources` finds the files; `find` runs the enabled rules and sorts
-+├── finding.rs       # Finding, Level
-+├── output.rs        # `concise` and the summary line; one module per format when a second format arrives
++├── finding.rs       # Finding, Fingerprint, Level
++├── hash.rs          # the SHA-256 hex digest that markers, the log folder and fingerprints share
++├── log.rs           # the findings log: where it is, its date, and the append
++├── output.rs        # `Format`; `concise`, `jsonl` and the summary line; one module per format when a third format arrives
 +├── rules/mod.rs     # REGISTRY: the one table of every rule
  └── config.rs        # ~ the [rules] and [check] tables
 ```
 
 ```rust
-pub struct Finding<'a> { pub rule: &'a RuleSpec, pub level: Level, pub path: &'a str, pub line: usize, pub column: usize }
-pub enum Level { Required, Flagged }   // `off` rules never run; `ReportOnly` comes with the log
+pub struct Finding<'a> { pub rule: &'a RuleSpec, pub level: Level, pub path: &'a str, pub line: usize, pub column: usize, pub fingerprint: Fingerprint }
+pub enum Level { Required, Flagged, ReportOnly }   // `off` rules never run
+pub enum Format { Concise, Jsonl }
 pub struct RuleSpec { pub id: &'static str, pub code: &'static str, pub summary: &'static str, pub message: &'static str, pub fix: &'static str, pub explain: &'static str, pub kind: RuleKind }
 pub enum RuleKind { Pattern(&'static [LanguagePattern]) }   // docs/design/pattern-rules.md; more kinds later
 ```
@@ -128,19 +132,21 @@ pub enum RuleKind { Pattern(&'static [LanguagePattern]) }   // docs/design/patte
 The first slice differs from the first sketch of this design in these places:
 
 - **A `Finding` borrows its `RuleSpec`.** The rule's message and fix are in one place, and a finding holds only where it is. There is no `Location` type: the path, line and column are fields of the finding.
-- **No fingerprint and no `RuleId` yet.** The fingerprint comes with the ticket that remembers findings across commits (#14). The rule's slug is its `RuleSpec::id`.
-- **Only `--strict` exists.** `PATH`, `--format`, `--include-report-only` and `--no-color` come with the slices that need them, and so does the `Format` enum. The first slice prints the `concise` format only. The report-only level, its log and the fingerprint check (items 3, 4 and 7 of the list below) wait for those slices too.
-- **One output module, `output.rs`.** It holds `concise` and the summary line. It becomes a folder with one module per format when a second format arrives.
+- **No `RuleId`.** The rule's slug is its `RuleSpec::id`.
+- **Only `--strict`, `--format` and `--include-report-only` exist.** `PATH` and `--no-color` come with the slices that need them. `--format` knows `concise` (the default) and `jsonl`; `full`, `agent` and `sarif` come with their slices.
+- **One output module, `output.rs`.** It holds `Format`, `concise`, `jsonl` and the summary line. It becomes a folder with one module per format when a third format arrives. The summary counts every level, and counts report-only findings that were not printed.
+- **`check::run` takes the environment** (`config::Environment`), so the log goes to the state folder of the caller and a test can choose it.
 - **The level words are spelled once,** in `Level::word`. The configuration, the error text and the summary line use it.
 - **The permitted top-level keys are one list** in `config.rs`, and the error for an unknown key is made from it.
 
 - **One table of rules.** Every rule has exactly one entry in `rules::REGISTRY`. A test checks that every rule folder has an entry and every entry has a folder, so the list and the files can't drift apart.
-- **The fingerprint** (not in the first slice: #14). Each finding gets an id that survives the code moving around: a hash of the rule, the file, the name of the enclosing function, and the offending code with its whitespace squashed. Insert ten lines above it and the fingerprint stays the same. Change the offending code and it changes. Later designs use this to remember findings across commits.
-- **The log.** Report-only findings are appended as `jsonl` to `<state>/proctor/findings/<repository hash>/<date>.jsonl`, using the same state folder as the gates.
+- **The fingerprint.** Each finding gets an id that survives the code moving around: the SHA-256 (64 hex digits) of the rule slug, the file, the name of the innermost enclosing function, and the offending code with its whitespace squashed, each part followed by a zero byte. A finding outside any function has an empty function name. Insert ten lines above it and the fingerprint stays the same. Change the offending code and it changes. Two findings of one rule with the same code in the same function of the same file share a fingerprint. Later designs use this to remember findings across commits.
+- **The `jsonl` line.** One JSON object per finding, with the fields `schema` (`proctor.finding/1`), `rule`, `code`, `level`, `path`, `line`, `column`, `message`, `fix` and `fingerprint`. The schema only grows: a new field keeps the version.
+- **The log.** Report-only findings are appended as `jsonl` to `<state>/proctor/findings/<repository hash>/<date>.jsonl`, using the same state folder as the gates. The repository hash is the SHA-256 of the path of the git top level, and the date is the UTC day. A line of the log is the `jsonl` line of the finding, so the log and `--format jsonl --include-report-only` write the same lines.
 - **One place touches the outside world.** Only `check::sources` runs a process (`git ls-files`) or walks the disk. Everything below it takes plain values, so it's easy to test.
 - **Formats are a closed list.** `Format` is an enum matched in full, so adding a format is a compile error everywhere it needs handling.
 
-## How we'll know it works (first slice)
+## How we'll know it works
 
 1. With no `.proctor/`, `proctor check` prints the opt-in line and exits 0.
 2. An unknown rule name or level exits 2, naming the file and the key.

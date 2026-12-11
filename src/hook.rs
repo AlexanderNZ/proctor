@@ -1,9 +1,8 @@
 //! `proctor hook pre-tool` and `proctor hook post-tool`: hook input on stdin.
 //! The before-hook decides and prints at most one JSON object on stdout. The
 //! after-hook records and prints nothing. This is the only place that reads
-//! stdin or the environment.
+//! stdin. [`Environment::from_process`] reads the environment.
 
-use std::ffi::OsString;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
@@ -17,12 +16,12 @@ use crate::marker::MarkerStore;
 /// writes no file.
 #[must_use]
 pub fn pre_tool() -> Option<String> {
-    respond(&read_stdin(), &process_environment())
+    respond(&read_stdin(), &Environment::from_process())
 }
 
 /// Record one tool call that finished. It prints nothing, whatever the input.
 pub fn post_tool() {
-    record(&read_stdin(), &process_environment());
+    record(&read_stdin(), &Environment::from_process());
 }
 
 fn read_stdin() -> Vec<u8> {
@@ -30,21 +29,6 @@ fn read_stdin() -> Vec<u8> {
     // A stdin that cannot be read gives an input the hook cannot use.
     let _ = std::io::stdin().read_to_end(&mut stdin);
     stdin
-}
-
-fn process_environment() -> Environment {
-    let directory = |name: &str| -> Option<PathBuf> {
-        std::env::var_os(name)
-            .filter(|value: &OsString| !value.is_empty())
-            .map(PathBuf::from)
-    };
-    Environment {
-        xdg_config_home: directory("XDG_CONFIG_HOME"),
-        xdg_state_home: directory("XDG_STATE_HOME"),
-        home: directory("HOME"),
-        appdata: directory("APPDATA"),
-        localappdata: directory("LOCALAPPDATA"),
-    }
 }
 
 /// The gates that apply to a call from `cwd`, and the git top level of `cwd`.

@@ -17,15 +17,13 @@
 //! Only the after-hook writes. Each method that writes takes `&mut self`, and
 //! the before-hook holds a shared reference.
 
-use std::fmt::Write;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
-use sha2::{Digest, Sha256};
-
 use crate::gate::{Gate, Opener};
 use crate::harness::SessionKey;
+use crate::hash::sha256_hex;
 use crate::paths::RepoPath;
 
 /// A marker older than this is removed when a new marker of the same gate is
@@ -75,7 +73,11 @@ impl MarkerStore {
         if let (Some(directory), Some(gate_dir)) =
             (self.read_dir(gate, session), self.gate_dir(gate))
         {
-            create_file(&directory, &gate_dir, &digest(&[file.as_text().as_bytes()]));
+            create_file(
+                &directory,
+                &gate_dir,
+                &sha256_hex(&[file.as_text().as_bytes()]),
+            );
         }
     }
 
@@ -121,7 +123,7 @@ impl MarkerStore {
             .filter(|file| {
                 !directory.as_ref().is_some_and(|directory| {
                     directory
-                        .join(digest(&[file.as_text().as_bytes()]))
+                        .join(sha256_hex(&[file.as_text().as_bytes()]))
                         .exists()
                 })
             })
@@ -149,26 +151,11 @@ impl MarkerStore {
 
 /// The file name of the marker of one session and agent.
 fn key(session: &SessionKey) -> String {
-    digest(&[
+    sha256_hex(&[
         session.session_id().as_bytes(),
         &[0u8],
         session.agent_id().as_bytes(),
     ])
-}
-
-/// The SHA-256 of the parts one after the other, as lower-case hex.
-fn digest(parts: &[&[u8]]) -> String {
-    let mut hasher = Sha256::new();
-    for part in parts {
-        hasher.update(part);
-    }
-    hasher
-        .finalize()
-        .iter()
-        .fold(String::new(), |mut hex, byte| {
-            let _ = write!(hex, "{byte:02x}");
-            hex
-        })
 }
 
 fn create_dir(directory: &Path) -> std::io::Result<()> {
