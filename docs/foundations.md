@@ -62,7 +62,6 @@ These follow the research recommendations and need no new ruling. Any line can b
 - `clap_complete`, `clap_mangen`, `clap-markdown` for completions, man page and the Markdown CLI reference. The reference is committed and snapshot-tested, as jj does.
 - `annotate-snippets` 0.12 for rustc-style findings, pinned to the minor version and snapshot-tested (ruff forked it after an upstream format change).
 - `anstream` / `anstyle` for colour, `NO_COLOR`, `CLICOLOR` and pipes, on every platform including Windows consoles.
-- `anyhow` in the binary. Findings are plain data, never errors.
 - Tests: `trycmd` (the console examples in the docs run as tests), `assert_cmd` and `assert_fs` for the hook JSON path, snapshot tests for every output format.
 - ast-grep crates pinned to one exact version (0.51.3 today). The C# grammar stays at 0.23 until ast-grep publishes its bump.
 - `serde`, `serde_json`, `sha2`.

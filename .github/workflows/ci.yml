@@ -40,7 +40,11 @@ jobs:
           fi
 
       - name: Test
-        run: cargo test --locked
+        run: cargo test --locked --no-fail-fast
+
+      # proctor checks itself with the rules in .proctor/config.toml (docs/design/check-engine.md).
+      - name: proctor checks proctor
+        run: cargo run --locked --quiet -- check
 
   # The flake: package, clippy, fmt, nextest, doc, cargo-deny and cargo-audit.
   nix:
@@ -57,10 +61,18 @@ jobs:
       - name: Check the flake
         run: nix flake check -L
 
+      - name: proctor checks proctor
+        run: nix run .#proctor -- check
+
   # Surviving mutants in the changed code fail the pull request (docs/foundations.md).
   mutants:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
+    # Four runners each test a quarter of the mutants (cargo mutants --shard).
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3]
     steps:
       - uses: actions/checkout@v7
         with:
@@ -71,5 +83,5 @@ jobs:
       - name: Mutation test the changed code
         run: |
           git diff "origin/${{ github.base_ref }}...HEAD" > "$RUNNER_TEMP/pr.diff"
-          # Three mutants at a time on the 4-core runner: about 3x faster than one at a time.
-          nix develop -c cargo mutants --in-diff "$RUNNER_TEMP/pr.diff" --test-tool nextest --jobs 3
+          # Three mutants at a time on each 4-core runner.
+          nix develop -c cargo mutants --in-diff "$RUNNER_TEMP/pr.diff" --test-tool nextest --jobs 3 --shard ${{ matrix.shard }}/4

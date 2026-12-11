@@ -74,8 +74,16 @@
         pkgs:
         let
           craneLib = crane.mkLib pkgs;
-          # Rust sources, Cargo files and the *.toml configuration only, so a docs edit does not rebuild.
-          src = craneLib.cleanCargoSource ./.;
+          # Rust sources, Cargo files and the *.toml configuration, so a docs edit does not rebuild,
+          # plus every file under src/rules/: the binary embeds each rule's YAML and explain.md with
+          # include_str!, and the example test reads each rule's examples (docs/design/pattern-rules.md).
+          src = nixpkgs.lib.cleanSourceWith {
+            src = ./.;
+            name = "source";
+            filter =
+              path: type:
+              craneLib.filterCargoSources path type || nixpkgs.lib.hasInfix "/src/rules/" (toString path);
+          };
           commonArgs = {
             inherit src;
             strictDeps = true;
@@ -132,7 +140,42 @@
 
           fmt = b.craneLib.cargoFmt { inherit (b) src; };
 
-          nextest = b.craneLib.cargoNextest withArtifacts;
+          # The SARIF that the built binary writes validates against the official SARIF 2.1.0 schema
+          # (docs/design/check-engine.md, "One finding, four readers"). It runs the real binary on
+          # R1's bad examples, so no Rust dev-dependency is needed for a JSON Schema validator.
+          sarif-schema =
+            let
+              schema = pkgs.fetchurl {
+                url = "https://raw.githubusercontent.com/oasis-tcs/sarif-spec/a560296ca8c921f3bdb8d4a8db57ab83dae968a7/sarif-2.1/schema/sarif-schema-2.1.0.json";
+                sha256 = "0bk8l8945jvdyb73ijnl9czkwfzh7aksl9c96j1p92ckc0nvpd63";
+              };
+            in
+            pkgs.runCommand "proctor-sarif-schema"
+              {
+                nativeBuildInputs = [
+                  pkgs.git
+                  pkgs.check-jsonschema
+                ];
+              }
+              ''
+                export HOME=$TMPDIR XDG_STATE_HOME=$TMPDIR/state
+                repo=$TMPDIR/example-repo
+                mkdir -p "$repo/src" "$repo/.proctor"
+                cp ${./src/rules/no_swallowed_error/examples/rust/bad.rs} "$repo/src/bad.rs"
+                printf '[rules]\nno-swallowed-error = "required"\n' > "$repo/.proctor/config.toml"
+                cd "$repo"
+                git init -q
+                status=0
+                ${b.proctor}/bin/proctor check --format sarif > out.sarif || status=$?
+                # A required finding exits 1; anything else means the run itself went wrong.
+                test "$status" -eq 1
+                grep -q '"ruleId"' out.sarif
+                check-jsonschema --schemafile ${schema} out.sarif
+                touch $out
+              '';
+
+          # `proctor check` lists files with `git ls-files`, and its tests make git repositories.
+          nextest = b.craneLib.cargoNextest (withArtifacts // { nativeBuildInputs = [ pkgs.git ]; });
 
           doc = b.craneLib.cargoDoc (
             withArtifacts

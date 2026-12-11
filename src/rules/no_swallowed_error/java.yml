@@ -1,0 +1,63 @@
+# R1 no-swallowed-error, in Java: a `catch` that drops the exception.
+# The words of a finding are in rule.rs. The examples are the tests.
+rule:
+  kind: catch_clause
+  any:
+    # An empty `catch`, or one that holds only logging and comments. A comment,
+    # also one that says TODO or FIXME, is not handling.
+    - has:
+        field: body
+        matches: drops-the-error
+    # A `catch` of `Exception` or `Throwable` (also in a multi-catch) with no
+    # `throw` anywhere in its body.
+    - all:
+        - has:
+            kind: catch_formal_parameter
+            has:
+              kind: catch_type
+              has:
+                matches: broad-type
+        - not:
+            has:
+              field: body
+              has:
+                kind: throw_statement
+                stopBy: end
+
+utils:
+  # `Exception` or `Throwable`, also written with their package.
+  broad-type:
+    any:
+      - kind: type_identifier
+        regex: '^(Exception|Throwable)$'
+      - kind: scoped_type_identifier
+        regex: '^java\.lang\.(Exception|Throwable)$'
+  # `System.out.println(..)`, `e.printStackTrace()`, `log.warn(..)`,
+  # `LOGGER.error(..)`: a call that records the error and does not handle it.
+  log-call:
+    kind: method_invocation
+    any:
+      - has:
+          field: object
+          regex: '^System\.(out|err)$'
+      - has:
+          field: object
+          regex: '(^|\.)(log|logger|LOG|LOGGER)$'
+      - has:
+          field: name
+          regex: '^printStackTrace$'
+  # A block that does nothing with the error: it holds only logging and
+  # comments.
+  drops-the-error:
+    kind: block
+    not:
+      has:
+        # A child that does something. `{` and `}` are children too.
+        not:
+          any:
+            - regex: '^[{}]$'
+            - kind: line_comment
+            - kind: block_comment
+            - kind: expression_statement
+              has:
+                matches: log-call

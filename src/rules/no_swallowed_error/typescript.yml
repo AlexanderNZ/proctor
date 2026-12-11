@@ -1,0 +1,79 @@
+# R1 no-swallowed-error, in TypeScript and TSX: a `catch` that drops the error.
+# TypeScript and TSX read this one file: the grammars give the same node kinds
+# for everything that it matches. The words of a finding are in rule.rs. The
+# examples are the tests.
+rule:
+  any:
+    - kind: catch_clause
+      any:
+        # An empty `catch`, or one that holds only logging and comments. A
+        # comment, also one that says TODO or FIXME, is not handling.
+        - has:
+            field: body
+            matches: drops-the-error
+        # A bare `catch`, with no name for the error, that has no `throw`
+        # anywhere in its body: it cannot look at the error, and it does not
+        # raise a new one.
+        - all:
+            - not:
+                has:
+                  field: parameter
+                  regex: '.'
+            - not:
+                has:
+                  field: body
+                  has:
+                    kind: throw_statement
+                    stopBy: end
+    # `….catch(() => {})`: the finding starts at the word `catch`, so a chain
+    # of calls over many lines gives the line of the `catch`.
+    - kind: property_identifier
+      regex: '^catch$'
+      inside:
+        kind: member_expression
+        inside:
+          kind: call_expression
+          has:
+            field: arguments
+            has:
+              matches: dropping-callback
+
+utils:
+  # `console.log(..)`, `logger.error(..)`, `this.log.warn(..)`: a call that
+  # records the error and does not handle it.
+  log-call:
+    kind: call_expression
+    has:
+      field: function
+      kind: member_expression
+      has:
+        field: object
+        regex: '^console$|(^|\.)(log|logger|LOG|LOGGER)$'
+  # A block that does nothing with the error: it holds only logging and
+  # comments.
+  drops-the-error:
+    kind: statement_block
+    not:
+      has:
+        # A child that does something. `{` and `}` are children too.
+        not:
+          any:
+            - regex: '^[{}]$'
+            - kind: comment
+            - kind: expression_statement
+              has:
+                matches: log-call
+  # A function that does nothing with the error that it gets: an empty body, a
+  # body that only logs, or a call that only logs.
+  dropping-callback:
+    any:
+      - kind: arrow_function
+        has:
+          field: body
+          any:
+            - matches: drops-the-error
+            - matches: log-call
+      - kind: function_expression
+        has:
+          field: body
+          matches: drops-the-error

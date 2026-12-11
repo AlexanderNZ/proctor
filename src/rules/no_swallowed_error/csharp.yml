@@ -1,0 +1,69 @@
+# R1 no-swallowed-error, in C#: a `catch` that drops the exception.
+# The words of a finding are in rule.rs. The examples are the tests.
+rule:
+  kind: catch_clause
+  any:
+    # An empty `catch`, or one that holds only logging and comments. A comment,
+    # also one that says TODO or FIXME, is not handling.
+    - has:
+        field: body
+        matches: drops-the-error
+    # A `catch` of `Exception`, or a bare `catch`, with no `throw` anywhere in
+    # its body. A `when` filter narrows the `catch`, so a filtered one is not
+    # broad.
+    - all:
+        - any:
+            - not:
+                has:
+                  kind: catch_declaration
+            - has:
+                kind: catch_declaration
+                has:
+                  field: type
+                  matches: broad-type
+        - not:
+            has:
+              kind: catch_filter_clause
+        - not:
+            has:
+              field: body
+              has:
+                kind: throw_statement
+                stopBy: end
+
+utils:
+  # `Exception`, also written with its namespace.
+  broad-type:
+    any:
+      - kind: identifier
+        regex: '^Exception$'
+      - kind: qualified_name
+        regex: '^(global::)?System\.Exception$'
+  # `Console.WriteLine(..)`, `Debug.WriteLine(..)`, `_logger.LogError(..)`,
+  # `Log.Error(..)`: a call that records the error and does not handle it.
+  log-call:
+    kind: invocation_expression
+    has:
+      field: function
+      kind: member_access_expression
+      has:
+        field: expression
+        regex: '^(Console(\.Error|\.Out)?|Debug|Trace)$|(^|\.)_?(?i:log|logger)$'
+  # A block that does nothing with the error: it holds only logging and
+  # comments.
+  drops-the-error:
+    kind: block
+    not:
+      has:
+        # A child that does something. `{` and `}` are children too.
+        not:
+          any:
+            - regex: '^[{}]$'
+            - kind: comment
+            - kind: expression_statement
+              has:
+                any:
+                  - matches: log-call
+                  - kind: await_expression
+                    has:
+                      matches: log-call

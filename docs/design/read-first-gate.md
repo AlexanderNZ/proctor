@@ -24,6 +24,8 @@ Not read yet: AGENTS.md, docs/foundations.md
 Read each file in full with the Read tool (no offset or limit).
 ```
 
+On a harness with no Read tool (Codex), the last line says so instead: "Read each file in full, with no offset or limit. This harness has no Read tool: a plain `cat <file>` of the whole file, with no pipe and no option, counts."
+
 The agent reads those two files with its normal Read tool. After each read finishes, the harness tells proctor what came back, and proctor records the file as read if the whole file arrived. Once both are recorded, the next edit goes through, and so does every edit after it in that session.
 
 Nothing else changes. The agent can still read, search and run commands. Only edits to the guarded paths wait.
@@ -46,7 +48,7 @@ Every harness proctor supports has both moments:
 | Harness | Before | After | Failed calls |
 |---|---|---|---|
 | Claude Code | `PreToolUse` | `PostToolUse` | go to a separate `PostToolUseFailure` event, which proctor doesn't listen to |
-| Codex | `PreToolUse` | `PostToolUse` | a shell command that exits non-zero still fires `PostToolUse`, so proctor checks the exit status |
+| Codex | `PreToolUse` | `PostToolUse` | a shell command that exits non-zero still fires `PostToolUse`, and its result holds the output text only, with no exit status. proctor can't tell a failed command from a success. For a `cat` read this is safe: proctor compares the output with the file on disk, and a failed `cat` can't match it. For `codegraph explore` it isn't: in Codex, any finished explore opens the code-index gate, also a failed one (maintainer ruling, 2026-12-11). Only a harness that does not run the after-hook for a failed call (Claude Code) keeps a failed explore from opening the gate. No supported harness reports an exit status to proctor |
 | OpenCode | `tool.execute.before` | `tool.execute.after` | to confirm from the OpenCode source |
 
 Sources: the Claude Code hooks reference (code.claude.com/docs/en/hooks), the Codex hooks reference (developers.openai.com/codex/hooks), and the OpenCode plugin docs, all read on 2026-12-10.
@@ -98,9 +100,11 @@ An edit is one of the harness's file-editing tools, on a file inside the reposit
 |---|---|---|
 | Claude Code | `Edit`, `MultiEdit`, `Write`, `NotebookEdit` | `file_path` (`notebook_path` for notebooks) |
 | OpenCode | its edit, write and patch tools, as the plugin passes them | to confirm from the OpenCode source |
-| Codex | its file-edit tool, if its hook shows one | to confirm from the Codex source |
+| Codex | `apply_patch` | inside the patch text, `tool_input.command`: one `*** Add File:`, `*** Update File:` or `*** Delete File:` line per file, and a `*** Move to:` line for a move |
 
-The ticket confirms the OpenCode and Codex names from their source code, not from memory, and the tests record where they came from.
+The tickets confirm the OpenCode and Codex names from their source code, not from memory, and the tests record where they came from. The Codex row was confirmed on 2026-12-11 from the Codex source (`codex-rs/core/src/tools/handlers/apply_patch.rs` and `codex-rs/apply-patch/src/parser.rs`).
+
+A Codex patch counts as an edit of every file that it names, a moved file under both its old and its new path. A patch whose file paths can't be read (no patch text, no file header, or a header with no path) counts as an edit of a guarded file, and the refusal says why.
 
 There's one hole, and it's worth naming. An agent can change a file through the shell (`sed -i`, `echo > file`, a script), and the hook can't see which files a shell command writes. This gate doesn't close that gap. The end-of-turn check and the pre-commit check do, in later designs. Until they land, the docs say so plainly.
 
@@ -110,6 +114,9 @@ The point is to read the whole document, not to skim the first screen, so the ru
 
 - **A Read that succeeded and returned every line of the file** counts. Asking for the whole file isn't enough: Claude Code's Read tool stops at about 2,000 lines even with no `offset` or `limit`, and a document that long doesn't count from one read. A captured Claude Code 2.1.336 event settles how: the Read result is `{ type: "text", file: { filePath, content, numLines, startLine, totalLines } }`, and a read is complete when `startLine` is 1 and `numLines` equals `totalLines`. (`totalLines` counts the empty line after a final newline.) The request's `offset` and `limit` don't matter; the result decides.
 - **A shell `cat` of the file, on its own, that exits 0** counts, for harnesses that have no Read tool, such as Codex. `cat AGENTS.md | head` doesn't. proctor compares the output with the file on disk, so output the harness shortened doesn't count either.
+  - The file of the `cat` can be a path relative to the working folder, a `./` path or an absolute path. On Windows it can also be a `C:/...` path, or a Git Bash drive path `/c/...`, which proctor reads as `C:/...`.
+  - An unquoted path with backslashes never counts: a POSIX shell reads each `\` as an escape, so `cat C:\repo\AGENTS.md` names another file.
+  - Limit: proctor reads a `cat` command as Git Bash does, the shell Claude Code uses on Windows. A harness whose shell on native Windows is PowerShell or cmd, where backslash paths are normal, is not supported for `cat` reads. Its agent reads with the Read tool where it has one.
 - A partial read, a failed read, or a read of some other file changes nothing.
 
 proctor remembers each full read for that session and agent, so the agent can read the files in any order. When the last one is read, the gate opens. A subagent has its own count: it reads the files itself, just as it runs its own `codegraph explore` today.
@@ -124,21 +131,22 @@ A Read is never refused. An agent can always read its way out of the gate.
  ├── hook.rs      # ~ pre-tool only decides; post-tool only records
  ├── harness.rs   # ~ new tool kinds: Read { path } and Edit { path }, and the after-event: the tool plus its result
  ├── gate.rs      # ~ ActionClass::SourceEdit(PathSet), Opener::Read(Vec<RepoPath>), `when` optional
++├── patch.rs     # the files that a Codex `apply_patch` call names
 +├── paths.rs     # RepoPath (a checked, repository-relative path) and PathSet (include and except globs)
- ├── marker.rs    # ~ records each full read and each finished opener command, then opens the gate on the last one
+ ├── marker.rs    # ~ a store: one read marker per full read, and one gate marker per finished opener command; a read gate has no gate marker and is open when no listed file is unread
  └── config.rs    # ~ the table form of `guards`, the `read` list, the optional `when`
 ```
 
 The harness setup gains one entry: `proctor hook post-tool` on the after-event, with no matcher, beside the existing `proctor hook pre-tool`.
 
 ```rust
-pub enum Tool { Grep, Glob, Shell { command: String }, Read { path: PathBuf }, Edit { path: PathBuf }, Other { name: String } }
+pub enum Tool { Grep, Glob, Shell { command: String }, Read { path: PathBuf }, Edit { path: PathBuf }, Patch { files: PatchedFiles }, Other { name: String } }
 pub enum ActionClass { CodeSearch, SourceEdit(PathSet) }
 pub enum Opener { Command(Vec<String>), Read(Vec<RepoPath>) }
 ```
 
 - `ActionClass` now carries data, so it is no longer `Copy`. A broken gate whose `guards` couldn't be read matches every class, which now means code search and any edit.
-- Each full read leaves a small marker in proctor's state folder, beside the gate's own marker: `<state>/proctor/gates/<gate id>/<session>.read/<hash of the path>`. These are pruned after 7 days like the rest.
+- Each full read leaves a small marker in proctor's state folder: `<state>/proctor/gates/<gate id>/<session>.read/<hash of the path>`. A read gate has no marker of its own: it is open when no listed file lacks a read marker, so a file added to the list closes it again. The gate marker means "open" only for a gate that opens on a command. Read markers are pruned after 7 days like the rest.
 
 ## How we'll know it works
 
@@ -150,7 +158,7 @@ Black-box tests, run against the built binary, like the precondition gate's:
 4. A read counts only in the after-hook. The before-hook sees a Read and records nothing, and the after-hook records it.
 5. A Read result that holds fewer lines than the file doesn't count, whatever the `offset` and `limit` were. A complete result does.
 6. `cat AGENTS.md` that exits 0 with the whole file counts. A non-zero exit, shortened output, `cat AGENTS.md | head` and `head AGENTS.md` don't.
-7. `codegraph explore` opens the code-index gate only in the after-hook, and only when it exits 0.
+7. `codegraph explore` opens the code-index gate only in the after-hook. Claude Code keeps the gate closed for a failed explore, because it runs the after-hook for a success only (and proctor skips a `PostToolUseFailure` input). Codex runs the after-hook also for a failed command and reports no exit status, so there any finished explore opens the gate.
 8. The before-hook writes no file, ever.
 9. The after-hook prints nothing and exits 0 on every input, including input it can't parse.
 10. In a session where the after-hook has never run, a refused edit says the post-tool hook isn't installed.

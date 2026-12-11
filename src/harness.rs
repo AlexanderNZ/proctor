@@ -1,10 +1,12 @@
-//! The harness side of a hook: the `PreToolUse` input that Claude Code and
-//! Codex send, and the deny output they accept.
+//! The harness side of a hook: the `PreToolUse` and `PostToolUse` input that
+//! Claude Code and Codex send, and the deny output they accept.
 
 use std::path::PathBuf;
 
 use serde::Serialize;
-use serde_json::Value;
+use serde_json::{Map, Value};
+
+use crate::patch::{self, PatchedFiles};
 
 /// The identity of one agent in one session. A main session has an empty
 /// `agent_id`; each subagent has its own.
@@ -21,6 +23,12 @@ impl SessionKey {
             session_id: session_id.into(),
             agent_id: agent_id.into(),
         }
+    }
+
+    /// The key of the main session that this agent belongs to.
+    #[must_use]
+    pub fn without_agent(&self) -> Self {
+        Self::new(self.session_id.clone(), "")
     }
 
     #[must_use]
@@ -43,13 +51,30 @@ pub enum Tool {
     Shell {
         command: String,
     },
-    /// Any other tool, such as Read, Edit or an MCP tool.
+    /// A tool that edits one file: `Edit`, `MultiEdit`, `Write` or `NotebookEdit`.
+    Edit {
+        /// The path the call gives: absolute, or relative to the working directory.
+        path: PathBuf,
+    },
+    /// The Codex tool `apply_patch`, which edits the files that its patch names.
+    Patch {
+        /// The files of the patch, or why they could not be read.
+        files: PatchedFiles,
+    },
+    /// The Read tool, on one file. The value keeps only the path, not the
+    /// `offset` and `limit` of the request: what the read returned is in the
+    /// result of the finished call.
+    Read {
+        /// The path the call gives: absolute, or relative to the working directory.
+        path: PathBuf,
+    },
+    /// Any other tool, such as an MCP tool.
     Other {
         name: String,
     },
 }
 
-/// One tool call that the harness is about to run.
+/// One tool call, as the harness reports it before or after it runs.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ToolCall {
     pub session: SessionKey,
@@ -65,6 +90,10 @@ impl ToolCall {
         let Value::Object(input) = serde_json::from_slice(stdin).ok()? else {
             return None;
         };
+        Self::from_object(&input)
+    }
+
+    fn from_object(input: &Map<String, Value>) -> Option<Self> {
         let session_id = input
             .get("session_id")?
             .as_str()
@@ -83,11 +112,33 @@ impl ToolCall {
             .get("tool_input")
             .and_then(|tool_input| tool_input.get("command"))
             .and_then(Value::as_str);
+        let tool_input_text = |field: &str| {
+            input
+                .get("tool_input")
+                .and_then(|tool_input| tool_input.get(field))
+                .and_then(Value::as_str)
+                .filter(|path| !path.is_empty())
+        };
         let tool = match (tool_name, command) {
             ("Grep", _) => Tool::Grep,
             ("Glob", _) => Tool::Glob,
             ("Bash", Some(command)) => Tool::Shell {
                 command: command.to_owned(),
+            },
+            ("Edit" | "MultiEdit" | "Write", _) => {
+                edit_or_other(tool_name, tool_input_text("file_path"))
+            }
+            ("apply_patch", _) => Tool::Patch {
+                files: patch::files(command),
+            },
+            ("NotebookEdit", _) => edit_or_other(tool_name, tool_input_text("notebook_path")),
+            ("Read", _) => match tool_input_text("file_path") {
+                Some(path) => Tool::Read {
+                    path: PathBuf::from(path),
+                },
+                None => Tool::Other {
+                    name: tool_name.to_owned(),
+                },
             },
             _ => Tool::Other {
                 name: tool_name.to_owned(),
@@ -98,6 +149,119 @@ impl ToolCall {
             cwd,
             tool,
         })
+    }
+}
+
+/// An edit of `path`. An edit tool with no usable path edits no file that a
+/// gate can name, so it is another tool.
+fn edit_or_other(tool_name: &str, path: Option<&str>) -> Tool {
+    match path {
+        Some(path) => Tool::Edit {
+            path: PathBuf::from(path),
+        },
+        None => Tool::Other {
+            name: tool_name.to_owned(),
+        },
+    }
+}
+
+/// The event that Claude Code sends for a tool call that failed.
+const FAILURE_EVENT: &str = "PostToolUseFailure";
+
+/// One tool call that finished, as the `PostToolUse` input reports it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FinishedCall {
+    pub call: ToolCall,
+    /// What a Read returned, when the result holds it.
+    pub read: Option<ReadResult>,
+    /// The texts that the result may hold as the output of a shell command:
+    /// none when the result holds no output. Codex sends the output as the
+    /// JSON string of the text. An older Codex shape is a JSON text of an
+    /// object that holds the output, so such a text counts twice.
+    pub output_texts: Vec<String>,
+}
+
+/// The line counts that Claude Code reports for a Read, in
+/// `tool_response.file`. `total_lines` is the number of lines of the file, and
+/// `num_lines` the number of lines the result holds, from `start_line`. The
+/// last newline of a file counts as the start of one more, empty line.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ReadResult {
+    pub start_line: u64,
+    pub num_lines: u64,
+    pub total_lines: u64,
+}
+
+impl ReadResult {
+    /// True when the result holds every line of the file, from the first one.
+    #[must_use]
+    pub fn is_whole(&self) -> bool {
+        self.start_line == 1 && self.num_lines == self.total_lines
+    }
+}
+
+impl FinishedCall {
+    /// Read a `PostToolUse` input. Returns `None` when `ToolCall::parse` does,
+    /// and for a `PostToolUseFailure` input.
+    ///
+    /// No supported harness reports an exit status. Claude Code sends a failed
+    /// call to `PostToolUseFailure`, so its `PostToolUse` is for a success only.
+    /// Codex runs `PostToolUse` also for a command that failed, and its result
+    /// is the output text only. So with Codex a failed command cannot be told
+    /// from a success.
+    #[must_use]
+    pub fn parse(stdin: &[u8]) -> Option<Self> {
+        let Value::Object(input) = serde_json::from_slice(stdin).ok()? else {
+            return None;
+        };
+        if input.get("hook_event_name").and_then(Value::as_str) == Some(FAILURE_EVENT) {
+            return None;
+        }
+        let call = ToolCall::from_object(&input)?;
+        let response = input.get("tool_response");
+        let read = response.and_then(read_result_of);
+        let output_texts = response.map(output_texts_of).unwrap_or_default();
+        Some(Self {
+            call,
+            read,
+            output_texts,
+        })
+    }
+}
+
+/// The line counts in the `file` of a Read result. A result with no such
+/// counts (an image, a PDF, a notebook) gives none.
+fn read_result_of(response: &Value) -> Option<ReadResult> {
+    let file = response.get("file")?;
+    let count = |field: &str| file.get(field)?.as_u64();
+    Some(ReadResult {
+        start_line: count("startLine")?,
+        num_lines: count("numLines")?,
+        total_lines: count("totalLines")?,
+    })
+}
+
+/// The texts that a `tool_response` may hold as the output of a shell command:
+/// the `stdout` field of an object (Claude Code), or its `output` field (an
+/// older Codex shape). A string is the output itself (the current Codex shape),
+/// and a string that holds such an object as JSON is also that object.
+fn output_texts_of(response: &Value) -> Vec<String> {
+    match response {
+        Value::Object(fields) => fields
+            .get("stdout")
+            .or_else(|| fields.get("output"))
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+            .into_iter()
+            .collect(),
+        Value::String(text) => {
+            let mut texts = vec![text.clone()];
+            if let Ok(object @ Value::Object(_)) = serde_json::from_str::<Value>(text) {
+                texts.extend(output_texts_of(&object));
+            }
+            texts
+        }
+        _ => Vec::new(),
     }
 }
 

@@ -1,18 +1,30 @@
-//! The marker store: a marker file means "this gate is open for this session
-//! and agent". Markers are in the state directory, never in a repository.
+//! The marker store. Markers are in the state directory, never in a repository.
 //!
-//! The path of a marker is `<state>/proctor/gates/<gate id>/<key>`, where the
-//! key is the SHA-256 of the session id, a zero byte and the agent id.
+//! A gate that opens on a command has one marker per session and agent. The
+//! marker means "this gate is open for this session and agent". Its path is
+//! `<state>/proctor/gates/<gate id>/<key>`, where the key is the SHA-256 of
+//! the session id, a zero byte and the agent id.
+//!
+//! A gate that opens on reads has no marker of its own. It has one read marker
+//! for each file that the session and agent read in full, in
+//! `<state>/proctor/gates/<gate id>/<key>.read/<SHA-256 of the file path>`.
+//! The gate is open when no listed file lacks a read marker.
+//!
+//! A second kind of file, a note, means "the after-hook ran in this session".
+//! Its path is `<state>/proctor/post-tool-ran/<key>`, where the key is the same
+//! hash with an empty agent id: the hook is installed for the whole session.
+//!
+//! Only the after-hook writes. Each method that writes takes `&mut self`, and
+//! the before-hook holds a shared reference.
 
-use std::fmt::Write;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
-use sha2::{Digest, Sha256};
-
-use crate::gate::Gate;
+use crate::gate::{Gate, Opener};
 use crate::harness::SessionKey;
+use crate::hash::sha256_hex;
+use crate::paths::RepoPath;
 
 /// A marker older than this is removed when a new marker of the same gate is
 /// written, so the state directory does not grow without limit.
@@ -36,60 +48,114 @@ impl MarkerStore {
         Some(state.join("proctor").join("gates").join(gate.id.as_str()))
     }
 
-    /// Write the marker of `session` for `gate`. A marker that exists stays as
-    /// it is. A failure to write is ignored: the call must go on.
+    /// The directory of the read markers of one session and agent.
+    fn read_dir(&self, gate: &Gate, session: &SessionKey) -> Option<PathBuf> {
+        Some(self.gate_dir(gate)?.join(format!("{}.read", key(session))))
+    }
+
+    fn note_dir(&self) -> Option<PathBuf> {
+        let state = self.state_dir.as_ref()?;
+        Some(state.join("proctor").join("post-tool-ran"))
+    }
+
+    /// Write the marker of `session` for a gate that opens on a command. A
+    /// marker that exists stays as it is. A failure to write is ignored: the
+    /// call must go on.
     pub fn open(&mut self, gate: &Gate, session: &SessionKey) {
-        let Some(directory) = self.gate_dir(gate) else {
-            return;
-        };
-        if create_dir(&directory).is_err() {
-            return;
-        }
-        let marker = directory.join(key(session));
-        // An error means the marker exists already, or the directory is not writable.
-        if fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&marker)
-            .is_ok()
-        {
-            prune(&directory, &marker);
+        if let Some(directory) = self.gate_dir(gate) {
+            create_file(&directory, &directory, &key(session));
         }
     }
 
-    /// True when the marker of `session` for `gate` exists. This only reads.
+    /// Write the marker that `session` read `file` in full, for `gate`. A marker
+    /// that exists stays as it is. A failure to write is ignored.
+    pub fn record_read(&mut self, gate: &Gate, session: &SessionKey, file: &RepoPath) {
+        if let (Some(directory), Some(gate_dir)) =
+            (self.read_dir(gate, session), self.gate_dir(gate))
+        {
+            create_file(
+                &directory,
+                &gate_dir,
+                &sha256_hex(&[file.as_text().as_bytes()]),
+            );
+        }
+    }
+
+    /// Write the note that the after-hook ran in the session of `session`. A
+    /// note that exists stays as it is. A failure to write is ignored.
+    pub fn note_post_tool_ran(&mut self, session: &SessionKey) {
+        if let Some(directory) = self.note_dir() {
+            create_file(&directory, &directory, &key(&session.without_agent()));
+        }
+    }
+
+    /// True when the after-hook ran in the session of `session`. This only reads.
+    #[must_use]
+    pub fn post_tool_has_run(&self, session: &SessionKey) -> bool {
+        self.note_dir()
+            .is_some_and(|directory| directory.join(key(&session.without_agent())).exists())
+    }
+
+    /// True when `gate` is open for `session`. A gate that opens on a command is
+    /// open when its marker exists. A gate that opens on reads is open when no
+    /// listed file is unread, so a file added to the list closes it again. This
+    /// only reads.
     #[must_use]
     pub fn is_open(&self, gate: &Gate, session: &SessionKey) -> bool {
-        self.gate_dir(gate)
-            .is_some_and(|directory| directory.join(key(session)).exists())
+        match &gate.opens_on {
+            Opener::Read(_) => self.unread(gate, session).is_empty(),
+            Opener::Command(_) => self
+                .gate_dir(gate)
+                .is_some_and(|directory| directory.join(key(session)).exists()),
+        }
     }
 
-    /// True when a marker can be written for `gate`. This may write: it makes
-    /// the marker directory and creates, then removes, a probe file in it.
-    ///
-    /// The hook denies only when an opener can open the gate: with nowhere to
-    /// write the marker, a deny would refuse each search of the session for
-    /// ever.
+    /// The files that `gate` opens on, and that `session` did not read in full
+    /// yet. A gate that opens on something else has none. This only reads.
     #[must_use]
-    pub fn can_write_marker(&self, gate: &Gate) -> bool {
-        self.gate_dir(gate)
-            .is_some_and(|directory| is_writable(&directory))
+    pub fn unread<'a>(&self, gate: &'a Gate, session: &SessionKey) -> Vec<&'a RepoPath> {
+        let Opener::Read(files) = &gate.opens_on else {
+            return Vec::new();
+        };
+        let directory = self.read_dir(gate, session);
+        files
+            .iter()
+            .filter(|file| {
+                !directory.as_ref().is_some_and(|directory| {
+                    directory
+                        .join(sha256_hex(&[file.as_text().as_bytes()]))
+                        .exists()
+                })
+            })
+            .collect()
+    }
+
+    /// True when a marker for `gate` can probably be written. This only reads:
+    /// the nearest part of the marker directory that exists must be a
+    /// directory that is not read-only. It is a check of the kind and the
+    /// mode of the directory, so a full disk or an access list can still make
+    /// a write fail.
+    ///
+    /// The before-hook refuses only when the after-hook can open the gate:
+    /// with nowhere to write the marker, a refusal would stand for ever.
+    #[must_use]
+    pub fn can_record(&self, gate: &Gate) -> bool {
+        self.gate_dir(gate).is_some_and(|directory| {
+            directory
+                .ancestors()
+                .find_map(|part| fs::metadata(part).ok())
+                .is_some_and(|metadata| metadata.is_dir() && !metadata.permissions().readonly())
+        })
     }
 }
 
 /// The file name of the marker of one session and agent.
 fn key(session: &SessionKey) -> String {
-    let mut hasher = Sha256::new();
-    hasher.update(session.session_id().as_bytes());
-    hasher.update([0u8]);
-    hasher.update(session.agent_id().as_bytes());
-    hasher
-        .finalize()
-        .iter()
-        .fold(String::new(), |mut hex, byte| {
-            let _ = write!(hex, "{byte:02x}");
-            hex
-        })
+    sha256_hex(&[
+        session.session_id().as_bytes(),
+        &[0u8],
+        session.agent_id().as_bytes(),
+    ])
 }
 
 fn create_dir(directory: &Path) -> std::io::Result<()> {
@@ -103,38 +169,50 @@ fn create_dir(directory: &Path) -> std::io::Result<()> {
     builder.create(directory)
 }
 
-/// Make the directory if it is missing, then try to create a file in it.
-fn is_writable(directory: &Path) -> bool {
+/// Make `directory` if it is missing, and create the empty file `name` in it.
+/// A file that exists stays as it is. A new file removes the files older than
+/// seven days from `prune_root`, which is `directory` or a directory above it.
+/// An error is ignored: the hook must go on.
+fn create_file(directory: &Path, prune_root: &Path, name: &str) {
     if create_dir(directory).is_err() {
-        return false;
+        return;
     }
-    let probe = directory.join(format!(".probe-{}", std::process::id()));
-    let created = fs::OpenOptions::new()
+    let path = directory.join(name);
+    // An error means the file exists already, or the directory is not writable.
+    if fs::OpenOptions::new()
         .write(true)
         .create_new(true)
-        .open(&probe)
-        .is_ok();
-    if created {
-        let _ = fs::remove_file(&probe);
+        .open(&path)
+        .is_ok()
+    {
+        prune(prune_root, &path);
     }
-    created
 }
 
-/// Remove the markers older than seven days, except `keep`.
+/// Remove the markers older than seven days, except `keep`, in `directory` and
+/// in the directories below it. A directory that this leaves empty is removed.
 fn prune(directory: &Path, keep: &Path) {
     let Some(limit) = SystemTime::now().checked_sub(MAX_AGE) else {
         return;
     };
+    prune_before(directory, keep, limit);
+}
+
+/// A file counts as old when its change time is before `limit`.
+fn prune_before(directory: &Path, keep: &Path, limit: SystemTime) {
     let Ok(entries) = fs::read_dir(directory) else {
         return;
     };
     for entry in entries.flatten() {
         let path = entry.path();
-        let old = entry
-            .metadata()
-            .and_then(|metadata| metadata.modified())
-            .is_ok_and(|modified| modified < limit);
-        if path != keep && old {
+        let Ok(metadata) = entry.metadata() else {
+            continue;
+        };
+        if metadata.is_dir() {
+            prune_before(&path, keep, limit);
+            // It fails when the directory still holds a marker, such as `keep`.
+            let _ = fs::remove_dir(&path);
+        } else if path != keep && metadata.modified().is_ok_and(|modified| modified < limit) {
             // Another hook process may have removed it first.
             let _ = fs::remove_file(&path);
         }
@@ -144,6 +222,25 @@ fn prune(directory: &Path, keep: &Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // A unit test: the age limit is a moment in time, and the built binary cannot reach the boundary.
+    #[test]
+    fn a_marker_exactly_as_old_as_the_limit_is_kept_and_an_older_one_is_removed() {
+        let temp = assert_fs::TempDir::new().unwrap();
+        let directory = temp.path();
+        let limit = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000);
+        let at_limit = directory.join("at-limit");
+        let older = directory.join("older");
+        for (path, modified) in [(&at_limit, limit), (&older, limit - Duration::from_secs(1))] {
+            let file = fs::File::create(path).unwrap();
+            file.set_modified(modified).unwrap();
+        }
+        let keep = directory.join("keep");
+
+        prune_before(directory, &keep, limit);
+
+        assert_eq!((at_limit.exists(), older.exists()), (true, false));
+    }
 
     #[test]
     fn the_key_is_the_sha256_of_session_zero_byte_agent() {

@@ -51,9 +51,9 @@ We don't write the parser or the pattern language ourselves. proctor embeds **as
 | Language | Files | When |
 |---|---|---|
 | Rust | `.rs` | First. proctor is written in Rust, so it can check itself from day one. |
-| Java | `.java` | Its own ticket |
-| TypeScript | `.ts`, `.mts`, `.cts`, `.tsx` | Its own ticket |
-| C# | `.cs` | Its own ticket |
+| Java | `.java` | Second, with #18 |
+| TypeScript | `.ts`, `.mts`, `.cts`, `.tsx` | Third, with #19 |
+| C# | `.cs` | Fourth, with #20 |
 
 The rule is the unit of work and a language is a translation of it. A ticket that adds a **rule** adds it for every supported language. A ticket that adds a **language** brings every existing rule to it.
 
@@ -67,6 +67,8 @@ src/rules/no_swallowed_error/
 ├── explain.md       # the long explanation that `proctor explain` prints
 ├── rust.yml         # the shape, in Rust
 ├── java.yml         # the shape, in Java (added with Java)
+├── typescript.yml   # the shape, in TypeScript and TSX (added with TypeScript)
+├── csharp.yml       # the shape, in C# (added with C#)
 └── examples/
     ├── rust/bad.rs  # code the rule must catch; each line it must flag ends with `// proctor: expect`
     └── rust/good.rs # code the rule must leave alone
@@ -108,6 +110,26 @@ It deliberately does **not** flag `let _ = something();`. That's Rust's way of s
 - a handler whose only content is a TODO or FIXME;
 - TypeScript's `.catch(() => {})`.
 
+**How Java does it (#18).** A finding starts at the `catch` keyword, so a marker goes at the end of the line that holds `catch`.
+
+- *Only logs* means that the body holds nothing but comments and calls that log: `System.out.…`, `System.err.…`, `e.printStackTrace()`, or a call on an object named `log`, `logger`, `LOG` or `LOGGER`.
+- A comment never counts as handling. So a `catch` whose only content is a `TODO` or `FIXME` comment is caught by the same shape as an empty one; the examples have a case for each.
+- *Does not rethrow* means that no `throw` statement is anywhere in the body, at any depth. A `catch` of `Exception` or `Throwable`, alone, in a multi-catch or with the `java.lang.` prefix, with no `throw`, is a finding whatever else the body does. A narrower type that does real work is not.
+
+**How TypeScript does it (#19).** `.ts`, `.mts` and `.cts` files are read with the TypeScript grammar, and `.tsx` files with the TSX grammar, because the first cannot read JSX. They are two languages (`typescript` and `tsx`) with their own examples. They share one YAML, `typescript.yml`, because the two grammars give the same node kinds for what the rule matches. A finding of a `catch` starts at the `catch` keyword, so a marker goes at the end of the line that holds `catch`.
+
+- *Only logs* means that the body holds nothing but comments and calls that log: any call on `console`, or a call on an object named `log`, `logger`, `LOG` or `LOGGER` (also `this.logger`).
+- A comment never counts as handling, so a `catch` whose only content is a `TODO` or `FIXME` comment is caught by the same shape as an empty one.
+- *A bare `catch`* is a `catch { … }` with no name for the error. It cannot look at the error, so with no `throw` statement anywhere in its body, at any depth, it is a finding whatever else the body does. TypeScript has no exception types in a `catch`, so there is no `Exception` or `Throwable` case. A `catch (e)` that names the error and does real work, such as returning a fallback value, is not a finding.
+- *A promise `.catch`* is a call `.catch(callback)` whose callback is an arrow function or a function expression with an empty body, a body that holds only comments and logging, or (for an arrow function) a call that only logs. The finding starts at the word `catch`, not at the start of the call chain, so a chain over many lines gives the line of its `catch`, and an `allow` comment goes on the line before it. The fingerprint does not use the word `catch` alone: it holds the whole call, with its receiver and its callback, so two promise catches in one function have two fingerprints (`Language::offending_code`). `.then(a, b)` and `.catch(handler)` with a named handler are not findings.
+
+**How C# does it (#20).** `.cs` files are read with the C# grammar (`tree-sitter-c-sharp` 0.23, through ast-grep's `tree-sitter-c-sharp` feature). The language is `csharp`, with its own examples and `csharp.yml`. A finding starts at the `catch` keyword, so a marker goes at the end of the line that holds `catch`.
+
+- *Only logs* means that the body holds nothing but comments and calls that log: any call on `Console`, `Console.Error`, `Console.Out`, `Debug` or `Trace`, or a call on an object named `log` or `logger`, in any letter case and with or without a leading `_` (so `_logger`, `Log` and `this.logger` count). A call after `await` counts too.
+- A comment never counts as handling, so a `catch` whose only content is a `TODO` or `FIXME` comment is caught by the same shape as an empty one.
+- *Does not rethrow* means that no `throw` statement is anywhere in the body, at any depth. `throw;` and `throw new …` both count as a `throw`. A `catch` of `Exception` (also `System.Exception` and `global::System.Exception`) and a bare `catch`, with no `throw`, are findings whatever else the body does. A narrower type that does real work is not.
+- *A `when` filter narrows the `catch`.* `catch (Exception e) when (e is IOException)` is not broad, so it is not a finding for being broad. It is still a finding when its body is empty or only logs.
+
 ## A deliberate exception, said in code
 
 R1's fix says "or say in code why it's safe to ignore", so there has to be a way to say it. Without one, a single wrong finding on a required rule blocks the build for good, and people switch the whole rule off instead.
@@ -125,6 +147,15 @@ if let Err(_) = cache.remove(key) {}
 - Suppressed findings still count. `check` reports them in its summary ("2 findings, 3 allowed"), and `jsonl` writes them with `"allowed": true` and the reason. An exception is visible and argued, never silent.
 - The `agent` format never mentions `allow`, as D1 already rules. Choosing an exception is a person's call.
 
+How it works in the first slice:
+
+- **The comment.** `// proctor: allow <rule slug>: <reason>`, a `//` line comment that proctor finds in the syntax tree, so the same text in a string is not a comment. A doc comment (`///`) is not an `allow`. A block comment is not one either. The slug ends at the first `:` or space, and the reason is the text after the `:`.
+- **The line it covers.** A comment that stands alone on its line covers the next line. A comment that follows code covers its own line. It suppresses every finding of the named rule that *starts* on that line. A blank line between the comment and the finding is too far.
+- **Three findings of its own.** Each is a finding of the rule `allow-needs-reason` (A1), `allow-names-unknown-rule` (A2) or `allow-suppresses-nothing` (A3), at the place of the comment. They are always `required`: an exception that nobody argued must not pass. They are not in the rule registry, so a repository cannot turn them off, and no `allow` can name them. A comment gets at most one of them: an unknown rule first, then no reason, then nothing to suppress.
+- **A rule that does not run.** A comment that names a rule that is `off`, or that the repository does not name, suppresses nothing, so it is a finding of its own (A3) like any stale comment. There is one exception: when no rule is on, no comment is read at all, because a repository that turns no rule on is not affected by proctor (`docs/foundations.md`, Scope rule 4). While any rule is on, a rule that proctor has no entry for is an error (A2), so a typo shows at once.
+- **Two comments for one finding.** The first comment gives the reason, and neither comment is stale.
+- **What an allowed finding does.** It never fails the check, whatever its level or `--strict`. `concise` prints no line for it. The summary counts it apart from the findings: `1 finding (1 required, 0 flagged, 0 report-only) in 2 files, 1 allowed, 0.21s`. `jsonl` writes it with `"allowed": true` and `"reason"` after the other fields. A line of a finding that is not allowed has neither field, so the line of a finding is the same as before. An allowed report-only finding is written to the findings log in the same way.
+
 ## Size and speed
 
 Every language proctor parses makes the binary bigger. The generated parser for C# alone is about 40 MB of C source. The hook runs on every tool call, so if proctor gets slow to start, every agent action gets slower.
@@ -136,17 +167,27 @@ So the first slice, with Rust alone, measures three things on the release build,
 
 The results go in this document, one row per ticket, so a jump shows which language caused it. The budget for a hook call is 50 milliseconds. If we blow it, the hook gets split from the parsers in a later design.
 
+| Ticket | Languages | Release binary | `proctor --version` | One hook call |
+|---|---|---|---|---|
+| #13 `proctor check` reports R1 | Rust | 6.5 MiB (6,783,168 bytes) | 29.8 ms ± 4.3 ms | 27.2 ms ± 18.3 ms |
+| #18 Java joins proctor and brings R1 | Rust, Java | 7.1 MiB (7,492,880 bytes) | 30.2 ms ± 3.9 ms | 23.1 ms ± 3.0 ms |
+| #19 TypeScript joins proctor and brings R1 | Rust, Java, TypeScript, TSX | 9.9 MiB (10,398,064 bytes) | 29.8 ms ± 6.1 ms | 21.8 ms ± 5.0 ms |
+| #20 C# joins proctor and brings R1 | Rust, Java, TypeScript, TSX, C# | 15.1 MiB (15,783,536 bytes) | 24.7 ms ± 10.1 ms | 24.1 ms ± 9.6 ms |
+
+How the rows were measured: `cargo build --release` on macOS (arm64) with the default release profile, then `hyperfine -N --warmup 10 --runs 200` (mean ± standard deviation). The hook call is `proctor hook pre-tool` with a code-search call on stdin, in a repository whose `.proctor/config.toml` holds one gate that denies the call, so the call reads the configuration and prints a refusal. In every row, both times are inside the 50 millisecond budget. The Java grammar adds about 0.6 MiB and no measurable start-up time. The TypeScript and TSX grammars add about 2.8 MiB, and no measurable start-up time or hook-call time. The C# grammar adds about 5.2 MiB, the most of any language so far, and no measurable start-up time or hook-call time: the hook call stays at about half of the 50 millisecond budget, and the larger standard deviation of the #20 row comes from a few slow outliers (the slowest run was 157.7 ms), not from a slower typical call. A start-up time on macOS includes the system's check of a new binary, so a Linux time can be lower.
+
 ## For the implementer
 
 ```diff
  src
 +├── language.rs     # the Language enum, which file extensions map to which language, and each grammar
 +├── pattern.rs      # load each YAML once, then find its matches in a file and turn them into findings
++├── allow.rs        # read the `allow` comments, mark the findings they cover, and add the findings about the comments
 +└── rules/no_swallowed_error/…
 ```
 
 ```rust
-pub enum Language { Rust /* Java, TypeScript, Tsx, CSharp arrive with their tickets */ }
+pub enum Language { Rust, Java, TypeScript, Tsx, CSharp }
 pub struct LanguagePattern { pub language: Language, pub yaml: &'static str }
 ```
 
