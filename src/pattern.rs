@@ -74,7 +74,7 @@ pub struct Match {
     pub width: usize,
     /// The text of the offending code, for the fingerprint. It is the matched
     /// code, or the whole call when the match is the word `catch` of a promise
-    /// `.catch(..)`.
+    /// `.catch(..)` (see `Language::offending_code`).
     pub code: String,
     /// The name of the innermost function that holds the match, or `None` when
     /// no function holds it.

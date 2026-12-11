@@ -104,13 +104,16 @@ impl Language {
     }
 
     /// The text of the offending code of a match that starts at `node`: the
-    /// code that a fingerprint holds. It is the text of `node`, except for the
-    /// word `catch` of a TypeScript promise `.catch(..)`: the finding starts at
-    /// that word, but the offending code is the whole call, with its receiver
-    /// and its callback (docs/design/check-engine.md, "The fingerprint").
+    /// code that a fingerprint holds. It is the text of `node`, except for a
+    /// TypeScript match that sits directly in a member expression that is the
+    /// callee of a call, as the word `catch` of a promise `.catch(..)` does:
+    /// the finding starts at that word, but the offending code is the whole
+    /// call, with its receiver and its callback
+    /// (docs/design/check-engine.md, "The fingerprint"). Today only R1 makes
+    /// such a match.
     pub(crate) fn offending_code<D: Doc>(self, node: &Node<'_, D>) -> String {
         let call = match self {
-            Self::TypeScript | Self::Tsx if node.kind() == "property_identifier" => node
+            Self::TypeScript | Self::Tsx => node
                 .parent()
                 .filter(|member| member.kind() == "member_expression")
                 .and_then(|member| member.parent())
