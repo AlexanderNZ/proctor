@@ -49,7 +49,9 @@ enum Command {
         #[arg(long)]
         include_report_only: bool,
         /// How to write the findings. The default is `full` when stdout is a
-        /// terminal, and `concise` when it is not.
+        /// terminal, and `concise` when it is not. `agent` is short text for a
+        /// coding agent, and leaves report-only findings out. `sarif` is for
+        /// code scanning.
         #[arg(long, value_enum)]
         format: Option<Format>,
         /// Write no colour, whatever the terminal is. Colour is also off when

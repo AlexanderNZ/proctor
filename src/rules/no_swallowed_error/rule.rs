@@ -2,7 +2,7 @@
 
 use crate::language::Language;
 use crate::pattern::LanguagePattern;
-use crate::rules::{RuleKind, RuleSpec};
+use crate::rules::{AgentWords, RuleKind, RuleSpec};
 
 pub const RULE: RuleSpec = RuleSpec {
     id: "no-swallowed-error",
@@ -11,6 +11,10 @@ pub const RULE: RuleSpec = RuleSpec {
     message: "the error is matched and dropped",
     fix: "handle the error, return it with `?`, or say in code why it's safe to ignore",
     explain: include_str!("explain.md"),
+    agent: AgentWords {
+        message: "the error is matched and dropped",
+        fix: "handle the error, or return it with `?` so the caller sees it",
+    },
     kind: RuleKind::Pattern(&[
         LanguagePattern {
             language: Language::Rust,

@@ -120,7 +120,9 @@ The shape of the code. You can skip this section if you're not building it.
 +├── finding.rs       # Finding, Fingerprint, Level
 +├── hash.rs          # the SHA-256 hex digest that markers, the log folder and fingerprints share
 +├── log.rs           # the findings log: where it is, its date, and the append
-+├── output.rs        # `Format`; `concise`, `jsonl` and the summary line; one module per format when a third format arrives
++├── output/          # `Format`; `mod.rs` holds `full`, `concise`, `jsonl` and the summary line
++│   ├── agent.rs     # the `agent` format
++│   └── sarif.rs     # the `sarif` format
 +├── rules/mod.rs     # REGISTRY: the one table of every rule
  └── config.rs        # ~ the [rules] and [check] tables
 ```
@@ -128,8 +130,9 @@ The shape of the code. You can skip this section if you're not building it.
 ```rust
 pub struct Finding<'a> { pub rule: &'a RuleSpec, pub level: Level, pub path: &'a str, pub line: usize, pub column: usize, pub width: usize, pub line_text: &'a str, pub fingerprint: Fingerprint, pub allow_reason: Option<String> }
 pub enum Level { Required, Flagged, ReportOnly }   // `off` rules never run
-pub enum Format { Full, Concise, Jsonl }
-pub struct RuleSpec { pub id: &'static str, pub code: &'static str, pub summary: &'static str, pub message: &'static str, pub fix: &'static str, pub explain: &'static str, pub kind: RuleKind }
+pub enum Format { Full, Concise, Jsonl, Agent, Sarif }
+pub struct RuleSpec { pub id: &'static str, pub code: &'static str, pub summary: &'static str, pub message: &'static str, pub fix: &'static str, pub explain: &'static str, pub agent: AgentWords, pub kind: RuleKind }
+pub struct AgentWords { pub message: &'static str, pub fix: &'static str }
 pub enum RuleKind { Pattern(&'static [LanguagePattern]), Allow }   // docs/design/pattern-rules.md; more kinds later; `Allow` marks the three rules about `allow` comments, which are not in the registry
 ```
 
@@ -137,13 +140,24 @@ The first slice differs from the first sketch of this design in these places:
 
 - **A `Finding` borrows its `RuleSpec`.** The rule's message and fix are in one place, and a finding holds only where it is. There is no `Location` type: the path, line and column are fields of the finding.
 - **No `RuleId`.** The rule's slug is its `RuleSpec::id`.
-- **Only `--strict`, `--format`, `--include-report-only` and `--no-color` exist.** `PATH` comes with the slice that needs it. `--format` knows `full`, `concise` and `jsonl`; `agent` and `sarif` come with their slices. With no `--format`, `check` uses `full` when stdout is a terminal and `concise` when it is not (`Format::default_for`).
+- **Only `--strict`, `--format`, `--include-report-only` and `--no-color` exist.** `PATH` comes with the slice that needs it. `--format` knows `full`, `concise`, `jsonl`, `agent` and `sarif`. With no `--format`, `check` uses `full` when stdout is a terminal and `concise` when it is not (`Format::default_for`).
 - **A `Finding` holds what `full` shows.** `width` is how many characters of its first line the finding covers, so the format knows how much to underline. `line_text` is that line, borrowed from the source, so the format needs no lookup of the file. A finding that spans lines is underlined on its first line only.
-- **One output module, `output.rs`.** It holds `Format`, `full`, `concise`, `jsonl` and the summary line. The design said it becomes a folder when a third format arrives; `full` is the third, and the module stays one file while it is short. The split changes no behaviour. The summary counts every level, and counts report-only findings that were not printed. It counts the findings that an `allow` comment covers apart from the others, as `allowed`: `1 finding (1 required, 0 flagged, 0 report-only) in 2 files, 1 allowed, 0.21s`. `concise` and `full` print nothing for an allowed finding.
+- **One output folder, `output/`.** `mod.rs` holds `Format`, `full`, `concise`, `jsonl` and the summary line. `agent` and `sarif` each have a file, because each is long enough to read apart. The split changes no behaviour. The summary counts every level, and counts report-only findings that were not printed. It counts the findings that an `allow` comment covers apart from the others, as `allowed`: `1 finding (1 required, 0 flagged, 0 report-only) in 2 files, 1 allowed, 0.21s`. `concise` and `full` print nothing for an allowed finding.
 - **`check::run` takes the environment** (`config::Environment`), so the log goes to the state folder of the caller and a test can choose it.
 - **The level words are spelled once,** in `Level::word`. The configuration, the error text and the summary line use it.
 - **The permitted top-level keys are one list** in `config.rs`, and the error for an unknown key is made from it.
 
+- **The `agent` format.** One block per finding, and a blank line between blocks:
+
+  ```
+  R1 no-swallowed-error (required) at src/lib.rs:2:5
+  fact: the error is matched and dropped
+  code: if let Err(_) = r {}
+  fix: handle the error, or return it with `?` so the caller sees it
+  ```
+
+  The `fact` and the `fix` are the rule's `agent` words (`RuleSpec::agent`), not its `message` and `fix`: R1's own fix for a person says "or say in code why it's safe to ignore", and the agent must not read a way out. The `code` line is the offending line, trimmed. A block has at most 700 characters, and the offending line is cut first (with `…`) to make it fit. A run has at most 4,000 characters. When not every finding fits, the text ends with `N more findings not shown: fix the ones above, then run `proctor check` again`, and the findings shown are the first ones in the order of the output. A report-only finding has no block, even with `--include-report-only`, because report-only mode is silent to the agent. An allowed finding has no block either. The three rules about `allow` comments have agent words that say to delete the comment: the agent text never names `allow` as a way to switch a finding off. The slug of a rule is its name, so `allow-needs-reason` still shows in the first line of such a finding. A test runs every rule's `bad` example and every `allow` rule through the format and checks that the words of the rules hold nothing about switching off, allowing or ignoring. The "stop and report after the third return of the same finding" rule needs state across runs, so it belongs to the hook design, not to this format.
+- **The `sarif` format.** One run of SARIF 2.1.0, written with indentation and a final line break. `tool.driver.rules` lists every rule that a finding can name (`rules::known`: the registry and the three `allow` rules), each with its slug as `id`, its `summary` as `shortDescription`, and its explanation as `help`, in both `text` and `markdown`. That is the text that `proctor explain` prints, so each rule has one explanation. Each result has the `ruleId`, a `level` (`required` is `error`, `flagged` is `warning`, `report-only` is `note`), a message of the form `message; fix: fix`, the place (the path as a relative URI under `%SRCROOT%`, the line, and the columns in characters, with the end column one past the last character), and the fingerprint as `partialFingerprints["proctorFingerprint/v1"]`. An allowed finding is a result with `suppressions: [{ "kind": "inSource", "justification": reason }]`. `columnKind` is `unicodeCodePoints`. A result has no `ruleIndex`: the `ruleId` is enough, and an index would be a second record of the same link. The log was checked against the published 2.1.0 schema (`sarif-schema-2.1.0.json` of the OASIS repository) with a JSON Schema validator, and the tests check the properties that the standard requires. The tests don't run a schema validator, because that needs a dependency that no design names.
 - **One table of rules.** Every rule has exactly one entry in `rules::REGISTRY`. A test checks that every rule folder has an entry and every entry has a folder, so the list and the files can't drift apart.
 - **The fingerprint.** Each finding gets an id that survives the code moving around: the SHA-256 (64 hex digits) of the rule slug, the file, the name of the innermost enclosing function, and the offending code with its whitespace squashed, with a zero byte between the parts. A finding outside any function has an empty function name. Insert ten lines above it and the fingerprint stays the same. Change the offending code and it changes. Two findings of one rule with the same code in the same function of the same file share a fingerprint. Later designs use this to remember findings across commits.
 - **The `jsonl` line.** One JSON object per finding, with the fields `schema` (`proctor.finding/1`), `rule`, `code`, `level`, `path`, `line`, `column`, `message`, `fix` and `fingerprint`. A finding that an `allow` comment covers (docs/design/pattern-rules.md) also has `"allowed": true` and `"reason"`, after `fingerprint`. The schema only grows: a new field keeps the version.
@@ -157,9 +171,11 @@ The first slice differs from the first sketch of this design in these places:
 2. An unknown rule name or level exits 2, naming the file and the key.
 3. A required finding exits 1. A flagged one exits 0, or 1 with `--strict`. A report-only one exits 0, isn't printed, and lands in the log.
 4. The output order is stable, and a finding keeps its fingerprint when lines are added above it.
-5. The `concise` output matches its saved example output.
+5. The `concise` output matches its saved example output, and so do `full` and `sarif`.
 6. `check` leaves every tracked file untouched.
 7. `--include-report-only` prints the report-only findings, marked as such, and the exit code is the same as without it.
+8. The `agent` output holds at most 700 characters per finding and 4,000 per run, says how many findings it left out, and never says how to switch a rule off or allow a finding.
+9. The `sarif` output is a SARIF 2.1.0 log whose rule help is the rule's explanation.
 
 Each later format and rule brings its own tests.
 

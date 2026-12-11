@@ -29,8 +29,21 @@ pub struct RuleSpec {
     pub fix: &'static str,
     /// The long explanation that `proctor explain` prints.
     pub explain: &'static str,
+    /// What the `agent` format says instead of `message` and `fix`.
+    pub agent: AgentWords,
     /// How the rule finds its findings.
     pub kind: RuleKind,
+}
+
+/// The words of a finding for a coding agent (the `agent` format). They give the
+/// fact and the fix, and never say how to switch a rule off or allow a finding:
+/// choosing an exception is a person's call (docs/design/pattern-rules.md).
+#[derive(Debug, Clone, Copy)]
+pub struct AgentWords {
+    /// What is wrong at the place of the finding.
+    pub message: &'static str,
+    /// What to do about it.
+    pub fix: &'static str,
 }
 
 /// How a rule finds its findings. More kinds come with later designs.
@@ -46,3 +59,10 @@ pub enum RuleKind {
 
 /// Every rule, in the order of its code.
 pub static REGISTRY: &[RuleSpec] = &[no_swallowed_error::rule::RULE];
+
+/// Every rule that a finding can name: the rules a repository can turn on, then
+/// the rules about `allow` comments. `proctor explain` and the `sarif` format
+/// list these.
+pub fn known() -> impl Iterator<Item = &'static RuleSpec> {
+    REGISTRY.iter().chain(crate::allow::RULES.iter().copied())
+}

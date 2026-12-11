@@ -1,15 +1,7 @@
 //! `proctor explain <slug>`: the long explanation of one rule
 //! (docs/design/check-engine.md, "Explaining a rule").
 
-use crate::allow;
-use crate::rules::{REGISTRY, RuleSpec};
-
-/// Every rule that a finding can name, so that each `see: proctor explain <slug>`
-/// line leads to an explanation: the rules a repository can turn on, then the
-/// rules about `allow` comments.
-fn known() -> impl Iterator<Item = &'static RuleSpec> {
-    REGISTRY.iter().chain(allow::RULES.iter().copied())
-}
+use crate::rules::known;
 
 /// The explanation of the rule with the slug `slug`.
 ///

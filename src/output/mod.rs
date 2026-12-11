@@ -1,5 +1,9 @@
-//! How findings are written out. The `full`, `concise` and `jsonl` formats exist
-//! so far (docs/design/check-engine.md, "One finding, four readers").
+//! How findings are written out: the five formats of docs/design/check-engine.md,
+//! "One finding, four readers". `full`, `concise` and `jsonl` are in this file;
+//! `agent` and `sarif` each have a file.
+
+mod agent;
+mod sarif;
 
 use std::fmt::Write as _;
 use std::time::Duration;
@@ -26,6 +30,12 @@ pub enum Format {
     Concise,
     /// One JSON object per line, for other tools and the findings log.
     Jsonl,
+    /// Short plain text for a coding agent inside a hook. It never says how to
+    /// switch a rule off or allow a finding, and it leaves report-only
+    /// findings out.
+    Agent,
+    /// SARIF 2.1.0, for GitHub code scanning and other tools that read it.
+    Sarif,
 }
 
 impl Format {
@@ -50,6 +60,8 @@ pub fn render(format: Format, findings: &[Finding<'_>]) -> String {
         Format::Full => full(findings),
         Format::Concise => concise(findings),
         Format::Jsonl => jsonl(findings),
+        Format::Agent => agent::agent(findings),
+        Format::Sarif => sarif::sarif(findings),
     }
 }
 

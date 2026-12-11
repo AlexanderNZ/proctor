@@ -10,7 +10,7 @@ use crate::config::EnabledRule;
 use crate::finding::{Finding, Fingerprint, Level};
 use crate::language::LineComment;
 use crate::pattern::first_line_width;
-use crate::rules::{REGISTRY, RuleKind, RuleSpec};
+use crate::rules::{AgentWords, REGISTRY, RuleKind, RuleSpec};
 
 /// What the three rules about `allow` comments explain.
 const EXPLAIN: &str = "\
@@ -33,6 +33,10 @@ pub const NEEDS_REASON: RuleSpec = RuleSpec {
     message: "this `proctor: allow` comment gives no reason, so it allows nothing",
     fix: "write the reason after the rule name: `// proctor: allow <rule>: <reason>`",
     explain: EXPLAIN,
+    agent: AgentWords {
+        message: "this comment starts with `proctor:` and gives no reason",
+        fix: "delete the comment, and fix the code beside it instead",
+    },
     kind: RuleKind::Allow,
 };
 
@@ -44,6 +48,10 @@ pub const NAMES_UNKNOWN_RULE: RuleSpec = RuleSpec {
     message: "this `proctor: allow` comment names no rule that proctor knows, so it allows nothing",
     fix: "name one rule by its slug, as in `// proctor: allow no-swallowed-error: <reason>`; no comment can allow every rule",
     explain: EXPLAIN,
+    agent: AgentWords {
+        message: "this comment starts with `proctor:` and names no rule that proctor knows",
+        fix: "delete the comment, and fix the code beside it instead",
+    },
     kind: RuleKind::Allow,
 };
 
@@ -55,6 +63,10 @@ pub const SUPPRESSES_NOTHING: RuleSpec = RuleSpec {
     message: "this `proctor: allow` comment covers no finding of the rule it names",
     fix: "remove the comment, or put it on the line before the finding or at the end of the line where the finding starts",
     explain: EXPLAIN,
+    agent: AgentWords {
+        message: "this comment starts with `proctor:` and covers no finding",
+        fix: "delete the comment",
+    },
     kind: RuleKind::Allow,
 };
 
