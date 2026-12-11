@@ -40,7 +40,7 @@ jobs:
           fi
 
       - name: Test
-        run: cargo test --locked
+        run: cargo test --locked --no-fail-fast
 
       # proctor checks itself with the rules in .proctor/config.toml (docs/design/check-engine.md).
       - name: proctor checks proctor
