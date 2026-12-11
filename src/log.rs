@@ -24,12 +24,15 @@ impl std::error::Error for LogError {}
 
 /// Append `lines`, which end with a newline, to the log of the repository at
 /// `top_level` for the UTC day of `now`. Folders and the file are made when
-/// they are missing.
+/// they are missing. The log folder is named from the resolved path of
+/// `top_level`, so two spellings of one repository (a symbolic link) share
+/// one log.
 ///
 /// # Errors
 ///
 /// A [`LogError`] when no state folder can be named, when `now` is before 1970,
-/// or when the folder or the file cannot be written.
+/// when `top_level` cannot be resolved, or when the folder or the file cannot
+/// be written.
 pub fn append(
     state_dir: Option<&Path>,
     top_level: &Path,
@@ -45,7 +48,13 @@ pub fn append(
     let since_epoch = now.duration_since(SystemTime::UNIX_EPOCH).map_err(|_| {
         LogError("cannot name the log of today: the clock is before 1970".to_owned())
     })?;
-    let directory = folder(state_dir, top_level);
+    let resolved = fs::canonicalize(top_level).map_err(|error| {
+        LogError(format!(
+            "cannot name the findings log of {}: the folder cannot be resolved: {error}",
+            top_level.display()
+        ))
+    })?;
+    let directory = folder(state_dir, &resolved);
     let file = directory.join(format!("{}.jsonl", date(since_epoch)));
     let fail = |path: &Path, error: &dyn fmt::Display| {
         LogError(format!(
@@ -54,7 +63,8 @@ pub fn append(
         ))
     };
     fs::create_dir_all(&directory).map_err(|error| fail(&directory, &error))?;
-    // One write call, so the lines of two runs at once do not mix.
+    // The file is opened for append, so each write goes to the end of the file. A
+    // large write can still be split, so the lines of two runs at once can mix.
     OpenOptions::new()
         .append(true)
         .create(true)
@@ -115,6 +125,60 @@ mod tests {
         // 2100 is not a leap year.
         assert_eq!(at_end_of_day(47_540), "2100-02-28");
         assert_eq!(at_end_of_day(47_541), "2100-03-01");
+    }
+
+    const NOW: SystemTime = SystemTime::UNIX_EPOCH;
+
+    /// The one log file under `state`, as lines. The test fails when there is not exactly one.
+    fn only_log(state: &Path) -> Vec<String> {
+        let findings = state.join("proctor").join("findings");
+        let folders: Vec<_> = fs::read_dir(&findings)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .collect();
+        assert_eq!(folders.len(), 1, "one folder for one repository: {folders:?}");
+        let files: Vec<_> = fs::read_dir(&folders[0])
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .collect();
+        assert_eq!(files.len(), 1, "one file for one day: {files:?}");
+        fs::read_to_string(&files[0])
+            .unwrap()
+            .lines()
+            .map(str::to_owned)
+            .collect()
+    }
+
+    // The built binary cannot reach this: the operating system gives it the resolved
+    // current folder, so a unit test passes the two spellings of the top level.
+    #[cfg(unix)]
+    #[test]
+    fn a_symlinked_spelling_of_the_top_level_writes_to_the_same_log_folder() {
+        use assert_fs::TempDir;
+        let scratch = TempDir::new().unwrap();
+        let repository = scratch.path().join("repository");
+        fs::create_dir(&repository).unwrap();
+        let link = scratch.path().join("link");
+        std::os::unix::fs::symlink(&repository, &link).unwrap();
+        let state = TempDir::new().unwrap();
+
+        append(Some(state.path()), &repository, "first\n", NOW).unwrap();
+        append(Some(state.path()), &link, "second\n", NOW).unwrap();
+
+        assert_eq!(only_log(state.path()), ["first", "second"]);
+    }
+
+    #[test]
+    fn a_top_level_that_cannot_be_resolved_is_an_error_that_names_it_and_writes_nothing() {
+        use assert_fs::TempDir;
+        let scratch = TempDir::new().unwrap();
+        let missing = scratch.path().join("no-such-repository");
+        let state = TempDir::new().unwrap();
+
+        let error = append(Some(state.path()), &missing, "line\n", NOW).unwrap_err();
+
+        assert!(error.to_string().contains("no-such-repository"), "{error}");
+        assert!(!state.path().join("proctor").exists());
     }
 
     #[test]
