@@ -77,12 +77,15 @@
           # Rust sources, Cargo files and the *.toml configuration, so a docs edit does not rebuild,
           # plus every file under src/rules/: the binary embeds each rule's YAML and explain.md with
           # include_str!, and the example test reads each rule's examples (docs/design/pattern-rules.md).
+          # The rules folder is matched from the flake root, so a checkout whose own path holds
+          # "/src/rules/" does not keep every file.
+          rulesPrefix = toString ./src/rules + "/";
           src = nixpkgs.lib.cleanSourceWith {
             src = ./.;
             name = "source";
             filter =
               path: type:
-              craneLib.filterCargoSources path type || nixpkgs.lib.hasInfix "/src/rules/" (toString path);
+              craneLib.filterCargoSources path type || nixpkgs.lib.hasPrefix rulesPrefix (toString path);
           };
           commonArgs = {
             inherit src;
@@ -143,6 +146,8 @@
           # The SARIF that the built binary writes validates against the official SARIF 2.1.0 schema
           # (docs/design/check-engine.md, "One finding, four readers"). It runs the real binary on
           # R1's bad examples, so no Rust dev-dependency is needed for a JSON Schema validator.
+          # A second file holds a finding with a reasoned `allow`, so the schema also checks the
+          # shape of a suppressed result.
           sarif-schema =
             let
               schema = pkgs.fetchurl {
@@ -162,6 +167,15 @@
                 repo=$TMPDIR/example-repo
                 mkdir -p "$repo/src" "$repo/.proctor"
                 cp ${./src/rules/no_swallowed_error/examples/rust/bad.rs} "$repo/src/bad.rs"
+                cat > "$repo/src/allowed.rs" <<'EOF'
+                fn optional_cache(path: &str) {
+                    match std::fs::read_to_string(path) {
+                        Ok(text) => show(&text),
+                        // proctor: allow no-swallowed-error: a missing cache entry is the normal case
+                        Err(_) => {}
+                    }
+                }
+                EOF
                 printf '[rules]\nno-swallowed-error = "required"\n' > "$repo/.proctor/config.toml"
                 cd "$repo"
                 git init -q
@@ -170,6 +184,7 @@
                 # A required finding exits 1; anything else means the run itself went wrong.
                 test "$status" -eq 1
                 grep -q '"ruleId"' out.sarif
+                grep -q '"inSource"' out.sarif
                 check-jsonschema --schemafile ${schema} out.sarif
                 touch $out
               '';
