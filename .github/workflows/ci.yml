@@ -71,4 +71,5 @@ jobs:
       - name: Mutation test the changed code
         run: |
           git diff "origin/${{ github.base_ref }}...HEAD" > "$RUNNER_TEMP/pr.diff"
-          nix develop -c cargo mutants --in-diff "$RUNNER_TEMP/pr.diff" --test-tool nextest
+          # Three mutants at a time on the 4-core runner: about 3x faster than one at a time.
+          nix develop -c cargo mutants --in-diff "$RUNNER_TEMP/pr.diff" --test-tool nextest --jobs 3
