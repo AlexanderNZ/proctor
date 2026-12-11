@@ -42,33 +42,44 @@ impl TryFrom<RawPathSet> for PathSet {
 
 fn compile(field: &str, patterns: &[String]) -> Result<GlobSet, String> {
     let mut set = GlobSetBuilder::new();
-    for pattern in patterns {
+    for written in patterns {
+        // A leading `./` names the same place as no `./`: strip it once, here,
+        // so each later step sees the plain glob.
+        let pattern = written.strip_prefix("./").unwrap_or(written);
         if pattern.is_empty() {
             return Err(format!("`{field}` holds an empty glob"));
         }
+        if looks_like_a_drive(pattern) {
+            return Err(format!(
+                "`{field}` holds the glob {written:?}: it looks like a Windows drive prefix (a `:` as its second character), and a glob is relative to the repository"
+            ));
+        }
         if leaves_the_repository(pattern) {
             return Err(format!(
-                "`{field}` holds the glob {pattern:?}: a glob is relative to the repository, with no leading `/` and no `..`"
+                "`{field}` holds the glob {written:?}: a glob is relative to the repository, with no leading `/` and no `..`"
             ));
         }
         let glob: Glob = GlobBuilder::new(pattern)
             .literal_separator(true)
             .build()
-            .map_err(|error| format!("`{field}` holds the glob {pattern:?}: {error}"))?;
+            .map_err(|error| format!("`{field}` holds the glob {written:?}: {error}"))?;
         let _ = set.add(glob);
     }
     set.build()
         .map_err(|error| format!("`{field}` cannot be used: {error}"))
 }
 
-/// True for a glob that is absolute (a leading separator or a drive prefix) or
-/// holds a `..` folder name. A `\` counts as a separator, so the rule holds on
-/// every OS.
+/// True when the second character is a colon, as in the drive prefix `C:`.
+/// This holds on every OS, so one configuration means the same everywhere.
+fn looks_like_a_drive(pattern: &str) -> bool {
+    pattern.chars().nth(1) == Some(':')
+}
+
+/// True for a glob that is absolute (a leading separator) or holds a `..`
+/// folder name. A `\` counts as a separator, so the rule holds on every OS.
 fn leaves_the_repository(pattern: &str) -> bool {
     let separators = ['/', '\\'];
-    // A colon as the second character is a drive prefix, such as `C:`.
-    let drive = pattern.chars().nth(1) == Some(':');
-    pattern.starts_with(separators) || drive || pattern.split(separators).any(|name| name == "..")
+    pattern.starts_with(separators) || pattern.split(separators).any(|name| name == "..")
 }
 
 impl PathSet {
@@ -125,6 +136,11 @@ impl TryFrom<String> for RepoPath {
     type Error = String;
 
     fn try_from(text: String) -> Result<Self, Self::Error> {
+        if looks_like_a_drive(&text) {
+            return Err(format!(
+                "the file path {text:?} looks like a Windows drive prefix (a `:` as its second character), and a file path is relative to the repository"
+            ));
+        }
         if leaves_the_repository(&text) {
             return Err(format!(
                 "the file path {text:?} must be relative to the repository, with no leading `/` and no `..`"

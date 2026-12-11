@@ -66,7 +66,7 @@ Some files break a rule on purpose: the `bad` example of each rule is the rule's
 exclude = ["src/rules/*/examples/**"]
 ```
 
-Each entry is a glob, relative to the top of the repository, with `/` between folder names. A `*` matches within one folder name and `**` across folders. `check` skips a file that matches, and doesn't count it. An entry that isn't a valid glob is an error. proctor's own repository uses this for its rule examples, so it can pass its own rules.
+Each entry is a glob, relative to the top of the repository, with `/` between folder names. A `*` matches within one folder name and `**` across folders. `check` skips a file that matches, and doesn't count it. A leading `./` is ignored, as in the read-first gate. An entry that isn't a valid glob is an error. proctor's own repository uses this for its rule examples, so it can pass its own rules.
 
 ## The command
 

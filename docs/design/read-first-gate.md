@@ -90,7 +90,11 @@ reason = "Read the agent instructions and the design decisions before you change
 
 - `paths` and `except` are globs relative to the root of the repository. `*` matches within one folder name, and `**` matches across folders.
 - `when`, the condition from the precondition gate, becomes optional. A repository gate with no `when` applies everywhere in that repository.
-- A path that is absolute, holds a `..`, or is empty is a configuration error. The gate becomes "broken" and denies visibly, under the rule we already agreed (precondition gate, rule 2). A typo should never quietly switch a gate off.
+- A leading `./` in a glob is ignored: `./src/**` matches as `src/**`. proctor strips one `./` once, where it reads the glob, so every later step sees the plain glob. A path that has no `./` component once the repository root is removed would otherwise never match, and the gate would guard nothing without a word.
+- Matching is lexical and case-sensitive. proctor compares the path of an edit, as the harness gives it, with the globs, and it reads no file system. Two limits follow:
+  - An edit through a symlinked spelling of the repository (for example `/var` and `/private/var` on macOS) is not matched. proctor does not make the path canonical, because the file of an edit can be new and then has no canonical path yet.
+  - Case counts on every file system. With `paths = ["src/**"]`, an edit to `SRC/lib.rs` is not guarded, also on a file system that ignores case. One configuration then means the same on every OS.
+- A path that is absolute, holds a `..`, or is empty is a configuration error. So is a glob with a `:` as its second character: it looks like a Windows drive prefix (`C:`), and proctor refuses it on every OS, so one configuration means the same on every OS. The message names this reason. The gate becomes "broken" and denies visibly, under the rule we already agreed (precondition gate, rule 2). A typo should never quietly switch a gate off.
 
 ## What counts as an edit
 

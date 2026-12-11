@@ -2495,6 +2495,67 @@ fn edit_gate_with(guards: &str) -> String {
 }
 
 #[test]
+fn a_leading_dot_slash_in_paths_or_except_is_ignored() {
+    let world = World::bare();
+    let repo = repo_with_gate(
+        &world,
+        "example-repo",
+        &edit_gate_with(
+            r#"{ source-edit = { paths = ["./src/**"], except = ["./src/generated/**"] } }"#,
+        ),
+    );
+
+    assert!(
+        edit_gate_denies(&world, &edit_of(&repo, "src/lib.rs")),
+        "`./src/**` guards src/lib.rs"
+    );
+    assert!(
+        !edit_gate_denies(&world, &edit_of(&repo, "src/generated/api.rs")),
+        "`./src/generated/**` is an except glob"
+    );
+    assert!(
+        !edit_gate_denies(&world, &edit_of(&repo, "docs/guide.rs")),
+        "a file that no glob names"
+    );
+}
+
+#[test]
+fn matching_is_case_sensitive_on_every_file_system() {
+    let world = World::bare();
+    let repo = repo_with_gate(
+        &world,
+        "example-repo",
+        &edit_gate_with(r#"{ source-edit = { paths = ["src/**"] } }"#),
+    );
+
+    assert!(
+        edit_gate_denies(&world, &edit_of(&repo, "src/lib.rs")),
+        "control"
+    );
+    assert!(
+        !edit_gate_denies(&world, &edit_of(&repo, "SRC/lib.rs")),
+        "`SRC/lib.rs` is not `src/lib.rs`"
+    );
+}
+
+#[test]
+fn a_glob_with_a_colon_second_is_refused_and_the_reason_names_the_drive_prefix() {
+    for field in [
+        r#"{ source-edit = { paths = ["a:b/**"] } }"#,
+        r#"{ source-edit = { paths = ["src/**"], except = ["a:b/**"] } }"#,
+    ] {
+        let world = World::bare();
+        let repo = repo_with_gate(&world, "example-repo", &edit_gate_with(field));
+
+        let reason = reason_of(&world.run(&edit_of(&repo, "src/lib.rs")))
+            .unwrap_or_else(|| panic!("{field}: no deny"));
+
+        assert!(reason.contains("a:b/**"), "{reason}");
+        assert!(reason.contains("drive prefix"), "{reason}");
+    }
+}
+
+#[test]
 fn a_bad_glob_an_absolute_path_a_parent_path_or_no_paths_make_the_gate_broken_and_it_denies() {
     for (name, guards) in [
         ("bad glob", r#"{ source-edit = { paths = ["src/[a"] } }"#),
