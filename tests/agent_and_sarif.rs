@@ -562,7 +562,9 @@ fn driver_rules(sarif: &Value) -> &Vec<Value> {
 /// What `--format sarif` prints for `SWALLOWS` at `src/lib.rs`. The columns are those of
 /// `if let Err(_) = r {}` (5 to 25, one past its end) and the fingerprint is the one of the
 /// `jsonl` example in tests/check.rs. A `@explain:<slug>@` stands for the explanation of that
-/// rule as JSON text: it is long, and `proctor explain` is its one source.
+/// rule as JSON text: it is long, and `proctor explain` is its one source. The `@version@` stands
+/// for the crate version, which the driver reports: a release changes it. The `"version": "2.1.0"`
+/// at the end is the SARIF standard's version and stays literal.
 const ONE_FINDING_SARIF: &str = r#"{
   "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
   "runs": [
@@ -642,7 +644,7 @@ const ONE_FINDING_SARIF: &str = r#"{
               }
             }
           ],
-          "version": "0.1.0"
+          "version": "@version@"
         }
       }
     }
@@ -651,9 +653,9 @@ const ONE_FINDING_SARIF: &str = r#"{
 }
 "#;
 
-/// `ONE_FINDING_SARIF` with each explanation filled in.
+/// `ONE_FINDING_SARIF` with the crate version and each explanation filled in.
 fn one_finding_sarif() -> String {
-    let mut text = ONE_FINDING_SARIF.to_owned();
+    let mut text = ONE_FINDING_SARIF.replace("@version@", env!("CARGO_PKG_VERSION"));
     for slug in rule_slugs().iter().map(String::as_str).chain(ALLOW_SLUGS) {
         let json = serde_json::to_string(&explain(slug)).unwrap();
         text = text.replace(&format!("\"@explain:{slug}@\""), &json);
