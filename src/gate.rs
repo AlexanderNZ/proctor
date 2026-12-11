@@ -379,11 +379,11 @@ pub fn decide(
     Decision::Deny { reasons }
 }
 
-/// Record one tool call that finished: leave the note that the after-hook ran,
-/// then open each gate that the call opens. No supported harness reports an
-/// exit status, so a call that the harness ran the after-hook for opens the
-/// gate that it opens, also a failed Codex command. This
-/// happens whatever `when` says: an opener outside the guarded repository also
+/// Record one tool call that finished: leave the note that the after-hook ran
+/// (also when no gate applies to the folder of the call), then open each gate
+/// that the call opens. No supported harness reports an exit status, so a call
+/// that the harness ran the after-hook for opens the gate that it opens, also a
+/// failed Codex command. This happens whatever `when` says: an opener outside the guarded repository also
 /// opens the gate. A full read of a file that a gate lists leaves a marker for
 /// that file, and that is all it writes for a read gate: the gate is open
 /// when no listed file is unread.
@@ -394,10 +394,8 @@ pub fn record(
     top_level: Option<&Path>,
     markers: &mut MarkerStore,
 ) {
-    // With no gate, no refusal can say that the hook is missing.
-    if gates.gates.is_empty() {
-        return;
-    }
+    // The note goes first and whatever gates apply here: a later refusal in
+    // another folder must not say that the after-hook has not run.
     let session = &finished.call.session;
     markers.note_post_tool_ran(session);
     let read = read_file(finished, top_level);

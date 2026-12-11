@@ -134,7 +134,11 @@ impl MarkerStore {
     /// the nearest part of the marker directory that exists must be a
     /// directory that is not read-only. It is a check of the kind and the
     /// mode of the directory, so a full disk or an access list can still make
-    /// a write fail.
+    /// a write fail. A directory that another user owns, with a mode such as
+    /// 0755, is not read-only by this test, but the hook cannot write there.
+    /// This is not detected: the standard library has no `access(2)`, and a
+    /// new dependency is not worth this case. Each refusal then stands for the
+    /// whole session.
     ///
     /// The before-hook refuses only when the after-hook can open the gate:
     /// with nowhere to write the marker, a refusal would stand for ever.

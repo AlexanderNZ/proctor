@@ -1011,6 +1011,30 @@ fn the_note_that_the_after_hook_ran_is_of_one_session_and_covers_its_subagents()
 }
 
 #[test]
+fn an_after_hook_that_ran_only_in_an_ungated_folder_still_shows_the_hook_is_installed() {
+    let world = World::bare();
+    let gated = world.repo("gated-repo");
+    let ungated = world.repo("ungated-repo");
+    fs::create_dir_all(gated.join("src")).unwrap();
+    write(
+        &gated.join(".proctor").join("config.toml"),
+        &gate_toml(
+            "read-glossary-first",
+            "src",
+            &["prepare", "session"],
+            "Run prepare session first.",
+            "deny",
+        ),
+    );
+    // The after-hook runs in a folder with no gate. It ran in this session.
+    world.after(&bash_call(&ungated, "ls"));
+
+    let raw = raw_reason_of(&world.run(&grep_call(&gated))).unwrap();
+
+    assert_eq!(raw, format!("Run prepare session first.\n\n{RETRY_NOTE}"));
+}
+
+#[test]
 fn every_refusal_tells_the_agent_to_retry_after_it_did_what_was_asked() {
     let world = World::new();
     let repo = world.indexed_repo("example-repo");
@@ -1663,8 +1687,8 @@ fn with_no_configuration_every_call_prints_nothing() {
     assert!(silent(&world.run(&explore_call(&repo))));
     world.after(&explore_call(&repo));
     assert!(
-        !world.state().join("proctor").exists(),
-        "no gate, no marker, no note"
+        !world.state().join("proctor").join("gates").exists(),
+        "no gate, no marker"
     );
 }
 
