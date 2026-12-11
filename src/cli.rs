@@ -12,7 +12,7 @@ use clap::{Parser, Subcommand};
 
 use crate::config::Environment;
 use crate::output::Format;
-use crate::{check, hook};
+use crate::{check, explain, hook};
 
 /// Programming rules as deterministic checks for code that coding agents and
 /// people write.
@@ -49,6 +49,14 @@ enum Command {
         /// How to write the findings.
         #[arg(long, value_enum, default_value = "concise")]
         format: Format,
+    },
+    /// Print the long explanation of a rule: what it catches, why it matters, and examples.
+    ///
+    /// Each finding that `check` prints in the `full` format ends with the line
+    /// `see: proctor explain <slug>`. An unknown slug exits 2 and lists the known ones.
+    Explain {
+        /// The slug of the rule, for example `no-swallowed-error`.
+        slug: String,
     },
 }
 
@@ -99,6 +107,9 @@ where
             include_report_only,
             format,
         }),
+        Ok(Cli {
+            command: Command::Explain { slug },
+        }) => run_explain(&slug),
         Err(error) => {
             // A failed write to a closed stream leaves the exit code as the only signal.
             let _ = error.print();
@@ -120,4 +131,18 @@ fn run_check(options: check::Options) -> ExitCode {
     let _ = std::io::stdout().write_all(report.stdout.as_bytes());
     let _ = std::io::stderr().write_all(report.stderr.as_bytes());
     ExitCode::from(report.exit_code)
+}
+
+fn run_explain(slug: &str) -> ExitCode {
+    match explain::explanation(slug) {
+        Ok(text) => {
+            // A closed stream leaves the exit code as the only signal.
+            let _ = std::io::stdout().write_all(text.as_bytes());
+            ExitCode::SUCCESS
+        }
+        Err(message) => {
+            let _ = writeln!(std::io::stderr(), "proctor: error: {message}");
+            ExitCode::from(2)
+        }
+    }
 }

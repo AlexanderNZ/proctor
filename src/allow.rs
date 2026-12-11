@@ -57,6 +57,10 @@ pub const SUPPRESSES_NOTHING: RuleSpec = RuleSpec {
     kind: RuleKind::Allow,
 };
 
+/// The three rules about `allow` comments. `proctor explain` knows them, so the
+/// `see:` line of their findings leads somewhere.
+pub const RULES: [&RuleSpec; 3] = [&NEEDS_REASON, &NAMES_UNKNOWN_RULE, &SUPPRESSES_NOTHING];
+
 /// What a comment says, when it is an `allow` comment.
 #[derive(Debug, PartialEq, Eq)]
 struct Allow<'a> {

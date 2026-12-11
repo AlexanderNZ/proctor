@@ -43,6 +43,10 @@ ast-grep-core = "=0.51.3"
 ast-grep-config = "=0.51.3"
 # Pattern rules: the grammars of the languages proctor checks, only Rust so far (docs/design/pattern-rules.md).
 ast-grep-language = { version = "=0.51.3", default-features = false, features = ["tree-sitter-rust"] }
+# The `full` format: compiler-style underlined code, pinned to the minor version because its look changed once (docs/design/check-engine.md).
+annotate-snippets = "0.12"
+# Colour off when output is not a terminal, with NO_COLOR, or with --no-color; right on Windows (docs/design/check-engine.md).
+anstream = "0.6"
 
 [dev-dependencies]
 # Black-box tests: run the built binary, feed stdin, read stdout, stderr and the exit code.
