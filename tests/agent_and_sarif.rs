@@ -331,7 +331,7 @@ fn the_agent_format_shows_as_many_findings_as_fit_in_4000_characters() {
         let repo = Repo::with_rules(R1_REQUIRED);
         many_findings(&repo, total);
         let text = stdout(&repo.check(&["--format", "agent"]));
-        let shown = most_that_fit(one, total);
+        let shown = most_that_fit(&vec![one; total]);
         assert_eq!(
             text.matches("R1 no-swallowed-error").count(),
             shown,
@@ -345,13 +345,22 @@ fn the_agent_format_shows_as_many_findings_as_fit_in_4000_characters() {
     }
 }
 
-/// How many findings of `one` characters each a run shows when `total` exist and not all fit:
-/// the most for which the findings, their blank lines, one more blank line and the note come
-/// to 4000 characters or fewer.
-fn most_that_fit(one: usize, total: usize) -> usize {
-    (1..total)
+/// How many findings a run shows when the blocks have `lengths` (in characters): the most for
+/// which the blocks, one blank line between blocks, and (when some are left out) a blank line
+/// and the note come to 4000 characters or fewer.
+fn most_that_fit(lengths: &[usize]) -> usize {
+    let total = lengths.len();
+    (1..=total)
         .rev()
-        .find(|&shown| shown * one + (shown - 1) + 1 + note(total - shown).chars().count() <= 4000)
+        .find(|&shown| {
+            let blocks = lengths[..shown].iter().sum::<usize>() + (shown - 1);
+            let note_part = if shown < total {
+                1 + note(total - shown).chars().count()
+            } else {
+                0
+            };
+            blocks + note_part <= 4000
+        })
         .unwrap()
 }
 
@@ -361,6 +370,76 @@ fn note(left_out: usize) -> String {
     format!(
         "{left_out} more {findings} not shown: fix the ones above, then run `proctor check` again\n"
     )
+}
+
+/// `count` findings, each in its own file. The file with the number `tuned` has `pad` more
+/// characters in its name, so its block is `pad` characters longer than the others.
+fn findings_with_one_longer(repo: &Repo, count: usize, tuned: usize, pad: usize) {
+    for number in 1..=count {
+        let padding = if number == tuned {
+            "p".repeat(pad)
+        } else {
+            String::new()
+        };
+        repo.write(&format!("src/file_{number:03}{padding}.rs"), SWALLOWS);
+    }
+    repo.add_all();
+}
+
+/// The characters of one block, found from a run of one finding.
+fn one_block() -> usize {
+    let repo = Repo::with_rules(R1_REQUIRED);
+    many_findings(&repo, 1);
+    stdout(&repo.check(&["--format", "agent"])).chars().count()
+}
+
+#[test]
+fn a_run_of_exactly_4000_characters_shows_every_finding_and_one_more_character_leaves_one_out() {
+    let one = one_block();
+    // 20 blocks and the 19 blank lines between them come to 4000 characters
+    // when the last block is `pad` characters longer.
+    let exact = 4000 - 20 * one - 19;
+    for pad in [exact - 1, exact, exact + 1] {
+        let repo = Repo::with_rules(R1_REQUIRED);
+        findings_with_one_longer(&repo, 20, 20, pad);
+        let text = stdout(&repo.check(&["--format", "agent"]));
+
+        let mut lengths = vec![one; 19];
+        lengths.extend([one + pad]);
+        assert_eq!(
+            text.matches("R1 no-swallowed-error").count(),
+            most_that_fit(&lengths),
+            "pad {pad}"
+        );
+        assert!(text.chars().count() <= 4000);
+    }
+}
+
+#[test]
+fn the_note_about_the_findings_left_out_counts_in_the_cap_to_the_character() {
+    let one = one_block();
+    // 25 findings: the 20th block decides whether the first 20 fit with the note after them.
+    let note_five = note(5).chars().count();
+    let edge = 4000 - 20 * one - 20 - note_five;
+    for pad in [edge - 2, edge - 1, edge, edge + 1, edge + 2] {
+        let repo = Repo::with_rules(R1_REQUIRED);
+        findings_with_one_longer(&repo, 25, 20, pad);
+        let text = stdout(&repo.check(&["--format", "agent"]));
+
+        let mut lengths = vec![one; 25];
+        lengths[19] = one + pad;
+        let shown = most_that_fit(&lengths);
+        assert_eq!(
+            text.matches("R1 no-swallowed-error").count(),
+            shown,
+            "pad {pad}"
+        );
+        assert!(
+            text.ends_with(&format!("\n\n{}", note(25 - shown))),
+            "{text}"
+        );
+        assert!(text.chars().count() <= 4000);
+    }
 }
 
 /// Words that tell a reader how to switch a rule off or allow a finding.
