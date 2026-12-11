@@ -3,7 +3,7 @@
 //! call, never from the request.
 
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use crate::harness::{FinishedCall, Tool};
 use crate::shell;
@@ -31,7 +31,7 @@ pub fn whole_file(finished: &FinishedCall) -> Option<PathBuf> {
             .is_some_and(|read| read.is_whole())
             .then(|| cwd.join(path)),
         Tool::Shell { command } => {
-            let file = cwd.join(cat_target(command)?);
+            let file = shell_path(cwd, &cat_target(command)?);
             let on_disk = fs::read_to_string(&file).ok()?;
             finished
                 .output_texts
@@ -57,9 +57,72 @@ fn cat_target(command: &str) -> Option<String> {
     }
 }
 
+/// The file that a shell word names. A relative word is relative to `cwd`.
+///
+/// On Windows the shell is Git Bash, and an agent can write a drive as `/c/`
+/// there (`/c/repo/docs/foundations.md`). Rust reads that as a path on the
+/// current drive, so this turns it into `C:/repo/docs/foundations.md` first.
+/// A word with a drive and `/` (`C:/repo/a.md`) is a Windows path already.
+/// On other systems `/c/...` is an ordinary path.
+fn shell_path(cwd: &Path, word: &str) -> PathBuf {
+    match git_bash_drive_path(word) {
+        Some(native) if cfg!(windows) => PathBuf::from(native),
+        Some(_) | None => cwd.join(word),
+    }
+}
+
+/// `/c/dir/file` as `C:/dir/file`, or `None` for any other word. The word
+/// must start with `/`, one ASCII letter, and then `/` or the end.
+fn git_bash_drive_path(word: &str) -> Option<String> {
+    let rest = word.strip_prefix('/')?;
+    let mut chars = rest.chars();
+    let drive = chars.next().filter(char::is_ascii_alphabetic)?;
+    let below = chars.as_str();
+    if !(below.is_empty() || below.starts_with('/')) {
+        return None;
+    }
+    let below = if below.is_empty() { "/" } else { below };
+    Some(format!("{}:{below}", drive.to_ascii_uppercase()))
+}
+
 /// The harness cuts the trailing newlines off the output of a command, so the
 /// two texts are equal when they have the same text before them.
 fn same_text(output: &str, file: &str) -> bool {
     let trimmed = |text: &str| text.trim_end_matches(['\n', '\r']).to_owned();
     trimmed(output) == trimmed(file)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_git_bash_drive_path_names_the_drive_and_the_folders_below_it() {
+        for (word, native) in [
+            ("/c/repo/docs/foundations.md", "C:/repo/docs/foundations.md"),
+            ("/d/a.md", "D:/a.md"),
+            ("/C/repo/a.md", "C:/repo/a.md"),
+            ("/c/", "C:/"),
+            ("/c", "C:/"),
+        ] {
+            assert_eq!(git_bash_drive_path(word).as_deref(), Some(native), "{word}");
+        }
+    }
+
+    #[test]
+    fn a_word_that_is_not_a_git_bash_drive_path_is_left_alone() {
+        for word in [
+            "docs/foundations.md",
+            "c/repo/a.md",
+            "//c/repo/a.md",
+            "/cc/a.md",
+            "/tmp/a.md",
+            "/1/a.md",
+            "C:/repo/a.md",
+            "",
+            "/",
+        ] {
+            assert_eq!(git_bash_drive_path(word), None, "{word:?}");
+        }
+    }
 }

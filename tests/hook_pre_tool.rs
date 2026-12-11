@@ -291,6 +291,14 @@ fn path_text(path: &Path) -> &str {
     path.to_str().unwrap()
 }
 
+/// A path as an agent writes it in a shell command: `/` between the folder
+/// names on every OS. A shell reads `\` as an escape, so a Windows path with
+/// backslashes loses them there. Git Bash, the shell of Claude Code on
+/// Windows, takes `C:/dir/file`.
+fn shell_path(path: &Path) -> String {
+    path_text(path).replace('\\', "/")
+}
+
 fn call(
     cwd: &Path,
     tool_name: &str,
@@ -3123,17 +3131,40 @@ fn a_lone_cat_that_exits_0_with_the_text_of_the_file_counts() {
     let world = World::bare();
     let repo = read_repo(&world);
 
-    world.after_with(&bash_call(&repo, "cat AGENTS.md"), &cat_result("one\ntwo"));
+    // A `./` path.
+    world.after_with(
+        &bash_call(&repo, "cat ./AGENTS.md"),
+        &cat_result("one\ntwo"),
+    );
     assert_eq!(
         reason_of(&world.run(&edit_in(&repo))),
         Some(read_refusal("docs/foundations.md"))
     );
-    // An absolute path, a `./` path, a program path and a leading assignment.
-    let foundations = path_text(&repo.join("docs").join("foundations.md")).to_owned();
+    // An absolute path, a program path and a leading assignment.
+    let foundations = shell_path(&repo.join("docs").join("foundations.md"));
     world.after_with(
         &bash_call(&repo, &format!("LC_ALL=C /bin/cat {foundations}")),
         &cat_result("first\nsecond\nthird"),
     );
+    assert!(silent(&world.run(&edit_in(&repo))));
+}
+
+/// Git Bash writes `C:\dir\file` as `/c/dir/file`.
+#[cfg(windows)]
+#[test]
+fn a_cat_of_a_git_bash_drive_path_counts_on_windows() {
+    let world = World::bare();
+    let repo = read_repo(&world);
+    let native = shell_path(&repo.join("docs").join("foundations.md"));
+    let (drive, below) = native.split_once(':').unwrap();
+    let git_bash = format!("/{}{below}", drive.to_ascii_lowercase());
+
+    world.after_with(&bash_call(&repo, "cat AGENTS.md"), &cat_result("one\ntwo"));
+    world.after_with(
+        &bash_call(&repo, &format!("cat {git_bash}")),
+        &cat_result("first\nsecond\nthird"),
+    );
+
     assert!(silent(&world.run(&edit_in(&repo))));
 }
 
@@ -3207,6 +3238,14 @@ fn a_cat_that_failed_or_printed_less_than_the_file_does_not_count() {
             cat_result("one\ntwo"),
         ),
         ("another program", "echo AGENTS.md", cat_result("one\ntwo")),
+        // A POSIX shell reads `\` as an escape: this names `docsfoundations.md`,
+        // as a Windows path with backslashes does in a command. A command has
+        // `/` in its paths.
+        (
+            "a path with a backslash",
+            r"cat docs\foundations.md",
+            cat_result("first\nsecond\nthird"),
+        ),
     ] {
         world.after_with(&bash_call(&repo, command), &response);
         assert_eq!(
