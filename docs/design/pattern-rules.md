@@ -53,7 +53,7 @@ We don't write the parser or the pattern language ourselves. proctor embeds **as
 | Rust | `.rs` | First. proctor is written in Rust, so it can check itself from day one. |
 | Java | `.java` | Second, with #18 |
 | TypeScript | `.ts`, `.mts`, `.cts`, `.tsx` | Third, with #19 |
-| C# | `.cs` | Its own ticket |
+| C# | `.cs` | Fourth, with #20 |
 
 The rule is the unit of work and a language is a translation of it. A ticket that adds a **rule** adds it for every supported language. A ticket that adds a **language** brings every existing rule to it.
 
@@ -68,6 +68,7 @@ src/rules/no_swallowed_error/
 ├── rust.yml         # the shape, in Rust
 ├── java.yml         # the shape, in Java (added with Java)
 ├── typescript.yml   # the shape, in TypeScript and TSX (added with TypeScript)
+├── csharp.yml       # the shape, in C# (added with C#)
 └── examples/
     ├── rust/bad.rs  # code the rule must catch; each line it must flag ends with `// proctor: expect`
     └── rust/good.rs # code the rule must leave alone
@@ -122,6 +123,13 @@ It deliberately does **not** flag `let _ = something();`. That's Rust's way of s
 - *A bare `catch`* is a `catch { … }` with no name for the error. It cannot look at the error, so with no `throw` statement anywhere in its body, at any depth, it is a finding whatever else the body does. TypeScript has no exception types in a `catch`, so there is no `Exception` or `Throwable` case. A `catch (e)` that names the error and does real work, such as returning a fallback value, is not a finding.
 - *A promise `.catch`* is a call `.catch(callback)` whose callback is an arrow function or a function expression with an empty body, a body that holds only comments and logging, or (for an arrow function) a call that only logs. The finding starts at the word `catch`, not at the start of the call chain, so a chain over many lines gives the line of its `catch`, and an `allow` comment goes on the line before it. The fingerprint does not use the word `catch` alone: it holds the whole call, with its receiver and its callback, so two promise catches in one function have two fingerprints (`Language::offending_code`). `.then(a, b)` and `.catch(handler)` with a named handler are not findings.
 
+**How C# does it (#20).** `.cs` files are read with the C# grammar (`tree-sitter-c-sharp` 0.23, through ast-grep's `tree-sitter-c-sharp` feature). The language is `csharp`, with its own examples and `csharp.yml`. A finding starts at the `catch` keyword, so a marker goes at the end of the line that holds `catch`.
+
+- *Only logs* means that the body holds nothing but comments and calls that log: any call on `Console`, `Console.Error`, `Console.Out`, `Debug` or `Trace`, or a call on an object named `log` or `logger`, in any letter case and with or without a leading `_` (so `_logger`, `Log` and `this.logger` count). A call after `await` counts too.
+- A comment never counts as handling, so a `catch` whose only content is a `TODO` or `FIXME` comment is caught by the same shape as an empty one.
+- *Does not rethrow* means that no `throw` statement is anywhere in the body, at any depth. `throw;` and `throw new …` both count as a `throw`. A `catch` of `Exception` (also `System.Exception` and `global::System.Exception`) and a bare `catch`, with no `throw`, are findings whatever else the body does. A narrower type that does real work is not.
+- *A `when` filter narrows the `catch`.* `catch (Exception e) when (e is IOException)` is not broad, so it is not a finding for being broad. It is still a finding when its body is empty or only logs.
+
 ## A deliberate exception, said in code
 
 R1's fix says "or say in code why it's safe to ignore", so there has to be a way to say it. Without one, a single wrong finding on a required rule blocks the build for good, and people switch the whole rule off instead.
@@ -164,8 +172,9 @@ The results go in this document, one row per ticket, so a jump shows which langu
 | #13 `proctor check` reports R1 | Rust | 6.5 MiB (6,783,168 bytes) | 29.8 ms ± 4.3 ms | 27.2 ms ± 18.3 ms |
 | #18 Java joins proctor and brings R1 | Rust, Java | 7.1 MiB (7,492,880 bytes) | 30.2 ms ± 3.9 ms | 23.1 ms ± 3.0 ms |
 | #19 TypeScript joins proctor and brings R1 | Rust, Java, TypeScript, TSX | 9.9 MiB (10,398,064 bytes) | 29.8 ms ± 6.1 ms | 21.8 ms ± 5.0 ms |
+| #20 C# joins proctor and brings R1 | Rust, Java, TypeScript, TSX, C# | 15.1 MiB (15,783,536 bytes) | 24.7 ms ± 10.1 ms | 24.1 ms ± 9.6 ms |
 
-How the rows were measured: `cargo build --release` on macOS (arm64) with the default release profile, then `hyperfine -N --warmup 10 --runs 200` (mean ± standard deviation). The hook call is `proctor hook pre-tool` with a code-search call on stdin, in a repository whose `.proctor/config.toml` holds one gate that denies the call, so the call reads the configuration and prints a refusal. In every row, both times are inside the 50 millisecond budget. The Java grammar adds about 0.6 MiB and no measurable start-up time. The TypeScript and TSX grammars add about 2.8 MiB, and no measurable start-up time or hook-call time. A start-up time on macOS includes the system's check of a new binary, so a Linux time can be lower.
+How the rows were measured: `cargo build --release` on macOS (arm64) with the default release profile, then `hyperfine -N --warmup 10 --runs 200` (mean ± standard deviation). The hook call is `proctor hook pre-tool` with a code-search call on stdin, in a repository whose `.proctor/config.toml` holds one gate that denies the call, so the call reads the configuration and prints a refusal. In every row, both times are inside the 50 millisecond budget. The Java grammar adds about 0.6 MiB and no measurable start-up time. The TypeScript and TSX grammars add about 2.8 MiB, and no measurable start-up time or hook-call time. The C# grammar adds about 5.2 MiB, the most of any language so far, and no measurable start-up time or hook-call time: the hook call stays at about half of the 50 millisecond budget, and the larger standard deviation of the #20 row comes from a few slow outliers (the slowest run was 157.7 ms), not from a slower typical call. A start-up time on macOS includes the system's check of a new binary, so a Linux time can be lower.
 
 ## For the implementer
 
@@ -178,7 +187,7 @@ How the rows were measured: `cargo build --release` on macOS (arm64) with the de
 ```
 
 ```rust
-pub enum Language { Rust, Java, TypeScript, Tsx /* CSharp arrives with its ticket */ }
+pub enum Language { Rust, Java, TypeScript, Tsx, CSharp }
 pub struct LanguagePattern { pub language: Language, pub yaml: &'static str }
 ```
 

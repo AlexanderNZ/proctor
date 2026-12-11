@@ -73,6 +73,9 @@ fn r1_concise(path: &str, places: &[(usize, usize)]) -> String {
         .concat()
 }
 
+const R1_CSHARP_BAD: &str = "src/rules/no_swallowed_error/examples/csharp/bad.cs";
+const R1_CSHARP_GOOD: &str = "src/rules/no_swallowed_error/examples/csharp/good.cs";
+
 const R1_MESSAGE: &str = "the error is matched and dropped";
 const R1_FIX: &str = "handle the error, return it with `?`, or say in code why it's safe to ignore";
 
@@ -120,6 +123,34 @@ src/Bad.java:123:11: required R1[no-swallowed-error] the error is matched and dr
 src/Bad.java:134:11: required R1[no-swallowed-error] the error is matched and dropped; fix: handle the error, return it with `?`, or say in code why it's safe to ignore
 src/Bad.java:142:11: required R1[no-swallowed-error] the error is matched and dropped; fix: handle the error, return it with `?`, or say in code why it's safe to ignore
 src/Bad.java:153:15: required R1[no-swallowed-error] the error is matched and dropped; fix: handle the error, return it with `?`, or say in code why it's safe to ignore
+";
+
+/// The concise output for a copy of R1's `bad.cs` at `src/Bad.cs`. Each line was
+/// worked out by hand from the marked lines of the example: the line of the
+/// marker, and the column of the `catch` (9 in a method, 13 in the nested one).
+const BAD_CSHARP_CONCISE: &str = "\
+src/Bad.cs:17:9: required R1[no-swallowed-error] the error is matched and dropped; fix: handle the error, return it with `?`, or say in code why it's safe to ignore
+src/Bad.cs:26:9: required R1[no-swallowed-error] the error is matched and dropped; fix: handle the error, return it with `?`, or say in code why it's safe to ignore
+src/Bad.cs:37:9: required R1[no-swallowed-error] the error is matched and dropped; fix: handle the error, return it with `?`, or say in code why it's safe to ignore
+src/Bad.cs:46:9: required R1[no-swallowed-error] the error is matched and dropped; fix: handle the error, return it with `?`, or say in code why it's safe to ignore
+src/Bad.cs:58:9: required R1[no-swallowed-error] the error is matched and dropped; fix: handle the error, return it with `?`, or say in code why it's safe to ignore
+src/Bad.cs:70:9: required R1[no-swallowed-error] the error is matched and dropped; fix: handle the error, return it with `?`, or say in code why it's safe to ignore
+src/Bad.cs:82:9: required R1[no-swallowed-error] the error is matched and dropped; fix: handle the error, return it with `?`, or say in code why it's safe to ignore
+src/Bad.cs:94:9: required R1[no-swallowed-error] the error is matched and dropped; fix: handle the error, return it with `?`, or say in code why it's safe to ignore
+src/Bad.cs:106:9: required R1[no-swallowed-error] the error is matched and dropped; fix: handle the error, return it with `?`, or say in code why it's safe to ignore
+src/Bad.cs:118:9: required R1[no-swallowed-error] the error is matched and dropped; fix: handle the error, return it with `?`, or say in code why it's safe to ignore
+src/Bad.cs:130:9: required R1[no-swallowed-error] the error is matched and dropped; fix: handle the error, return it with `?`, or say in code why it's safe to ignore
+src/Bad.cs:144:9: required R1[no-swallowed-error] the error is matched and dropped; fix: handle the error, return it with `?`, or say in code why it's safe to ignore
+src/Bad.cs:156:9: required R1[no-swallowed-error] the error is matched and dropped; fix: handle the error, return it with `?`, or say in code why it's safe to ignore
+src/Bad.cs:165:9: required R1[no-swallowed-error] the error is matched and dropped; fix: handle the error, return it with `?`, or say in code why it's safe to ignore
+src/Bad.cs:177:9: required R1[no-swallowed-error] the error is matched and dropped; fix: handle the error, return it with `?`, or say in code why it's safe to ignore
+src/Bad.cs:189:9: required R1[no-swallowed-error] the error is matched and dropped; fix: handle the error, return it with `?`, or say in code why it's safe to ignore
+src/Bad.cs:201:9: required R1[no-swallowed-error] the error is matched and dropped; fix: handle the error, return it with `?`, or say in code why it's safe to ignore
+src/Bad.cs:213:9: required R1[no-swallowed-error] the error is matched and dropped; fix: handle the error, return it with `?`, or say in code why it's safe to ignore
+src/Bad.cs:225:9: required R1[no-swallowed-error] the error is matched and dropped; fix: handle the error, return it with `?`, or say in code why it's safe to ignore
+src/Bad.cs:237:9: required R1[no-swallowed-error] the error is matched and dropped; fix: handle the error, return it with `?`, or say in code why it's safe to ignore
+src/Bad.cs:254:9: required R1[no-swallowed-error] the error is matched and dropped; fix: handle the error, return it with `?`, or say in code why it's safe to ignore
+src/Bad.cs:272:13: required R1[no-swallowed-error] the error is matched and dropped; fix: handle the error, return it with `?`, or say in code why it's safe to ignore
 ";
 
 /// A throwaway git repository.
@@ -713,6 +744,56 @@ fn a_reasoned_allow_comment_covers_a_java_catch() {
 }
 
 #[test]
+fn a_copy_of_the_csharp_bad_example_reports_every_marked_case_and_exits_1() {
+    let repo = Repo::with_rules(R1_REQUIRED);
+    repo.track("src/Bad.cs", &example(R1_CSHARP_BAD));
+
+    let output = repo.check(&[]);
+
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(stdout(&output), BAD_CSHARP_CONCISE);
+}
+
+#[test]
+fn a_copy_of_the_csharp_good_example_has_no_finding() {
+    let repo = Repo::with_rules(R1_REQUIRED);
+    repo.track("src/Good.cs", &example(R1_CSHARP_GOOD));
+
+    let output = repo.check(&[]);
+
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(stdout(&output), "");
+}
+
+#[test]
+fn csharp_code_is_read_by_its_extension_and_rust_code_is_not_read_as_csharp() {
+    let repo = Repo::with_rules(R1_REQUIRED);
+    // An empty catch in a file that is not `.cs` is not checked as C#, and Rust syntax in a `.cs`
+    // file is not a Rust finding.
+    repo.track("notes.txt", &example(R1_CSHARP_BAD));
+    repo.track("src/Wrong.cs", SWALLOWS);
+
+    let output = repo.check(&[]);
+
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(stdout(&output), "");
+}
+
+#[test]
+fn a_reasoned_allow_comment_covers_a_csharp_catch() {
+    let repo = Repo::with_rules(R1_REQUIRED);
+    repo.track(
+        "src/Allowed.cs",
+        "class A\n{\n    void F()\n    {\n        try { G(); }\n        // proctor: allow no-swallowed-error: G fails when the cache is cold, which is normal\n        catch (IOException) { }\n    }\n}\n",
+    );
+
+    let output = repo.check(&[]);
+
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(stdout(&output), "");
+}
+
+#[test]
 fn findings_are_sorted_by_file_then_line_and_the_same_on_every_run() {
     let repo = Repo::with_rules(R1_REQUIRED);
     let twice = "fn a(r: Result<(), E>) {\n    r.ok();\n}\nfn b(r: Result<(), E>) {\n    if let Err(_) = r {}\n}\n";
@@ -1214,6 +1295,25 @@ fn two_promise_catches_in_one_typescript_function_have_other_fingerprints_and_st
         })
         .collect();
     assert_eq!(positions, [(2, 5), (4, 6)]);
+}
+
+#[test]
+fn the_same_csharp_catch_in_another_method_a_constructor_or_a_local_function_has_another_fingerprint()
+ {
+    let repo = Repo::with_rules(R1_REQUIRED);
+    let catch = "{\n        try { G(); }\n        catch (IOException) { }\n    }\n";
+    repo.track(
+        "src/A.cs",
+        &format!(
+            "class A\n{{\n    A() {catch}    void First() {catch}    void Second()\n    {{\n        void Local() {catch}    }}\n}}\n"
+        ),
+    );
+
+    let all = fingerprints(&repo.check(&["--format", "jsonl"]));
+
+    assert_eq!(all.len(), 3);
+    let distinct: std::collections::BTreeSet<&String> = all.iter().collect();
+    assert_eq!(distinct.len(), 3, "{all:?}");
 }
 
 #[test]

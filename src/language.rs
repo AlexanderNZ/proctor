@@ -4,7 +4,7 @@
 use ast_grep_core::{Doc, Node};
 use ast_grep_language::{LanguageExt, SupportLang};
 
-/// A language that proctor parses. C# arrives with its ticket. TSX has its own
+/// A language that proctor parses. TSX has its own
 /// grammar, so it is a language of its own: the grammar of TypeScript cannot
 /// read JSX.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -13,6 +13,7 @@ pub enum Language {
     Java,
     TypeScript,
     Tsx,
+    CSharp,
 }
 
 /// A line comment in a source file: `//` to the end of its line.
@@ -33,7 +34,13 @@ pub struct LineComment {
 
 impl Language {
     /// Every language, in the order that the docs list them.
-    pub const ALL: &'static [Self] = &[Self::Rust, Self::Java, Self::TypeScript, Self::Tsx];
+    pub const ALL: &'static [Self] = &[
+        Self::Rust,
+        Self::Java,
+        Self::TypeScript,
+        Self::Tsx,
+        Self::CSharp,
+    ];
 
     /// The language of a source file, from its extension, or `None` for a file
     /// that proctor does not check.
@@ -55,6 +62,7 @@ impl Language {
             Self::Java => "java",
             Self::TypeScript => "typescript",
             Self::Tsx => "tsx",
+            Self::CSharp => "csharp",
         }
     }
 
@@ -67,6 +75,7 @@ impl Language {
             Self::Java => &["java"],
             Self::TypeScript => &["ts", "mts", "cts"],
             Self::Tsx => &["tsx"],
+            Self::CSharp => &["cs"],
         }
     }
 
@@ -81,6 +90,10 @@ impl Language {
                 kind,
                 "function_declaration" | "generator_function_declaration" | "method_definition"
             ),
+            Self::CSharp => matches!(
+                kind,
+                "method_declaration" | "constructor_declaration" | "local_function_statement"
+            ),
         }
     }
 
@@ -89,8 +102,10 @@ impl Language {
     fn is_line_comment(self, kind: &str, text: &str) -> bool {
         match self {
             Self::Rust | Self::Java => kind == "line_comment",
-            // The TypeScript grammar has one kind for line and block comments.
-            Self::TypeScript | Self::Tsx => kind == "comment" && text.starts_with("//"),
+            // The TypeScript and C# grammars have one kind for line and block comments.
+            Self::TypeScript | Self::Tsx | Self::CSharp => {
+                kind == "comment" && text.starts_with("//")
+            }
         }
     }
 
@@ -155,6 +170,7 @@ impl Language {
             Self::Java => SupportLang::Java,
             Self::TypeScript => SupportLang::TypeScript,
             Self::Tsx => SupportLang::Tsx,
+            Self::CSharp => SupportLang::CSharp,
         }
     }
 }

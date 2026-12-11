@@ -408,6 +408,40 @@ fn a_tsx_pattern_that_finds_nothing_leaves_every_marked_line_of_the_tsx_bad_exam
 }
 
 #[test]
+fn a_csharp_pattern_that_finds_nothing_leaves_every_marked_line_of_the_csharp_bad_example_unflagged()
+ {
+    let problems = problems_with_yaml(
+        Language::CSharp,
+        "rule:\n  kind: catch_clause\n  regex: '^never$'\n",
+    );
+
+    assert_eq!(problems.len(), 22, "{problems:?}");
+    assert_eq!(
+        problems[0],
+        "no-swallowed-error: no_swallowed_error/examples/csharp/bad.cs:17 is marked but not flagged"
+    );
+    assert!(
+        problems
+            .iter()
+            .all(|problem| problem.ends_with("is marked but not flagged")),
+        "{problems:?}"
+    );
+}
+
+#[test]
+fn a_csharp_pattern_that_flags_every_catch_flags_the_csharp_good_example() {
+    let problems = problems_with_yaml(Language::CSharp, "rule:\n  kind: catch_clause\n");
+
+    assert!(
+        problems.contains(
+            &"no-swallowed-error: no_swallowed_error/examples/csharp/good.cs:15 is flagged but not marked"
+                .to_owned()
+        ),
+        "{problems:?}"
+    );
+}
+
+#[test]
 fn a_typescript_pattern_that_flags_every_catch_flags_the_typescript_good_example() {
     let problems = problems_with_yaml(Language::TypeScript, "rule:\n  kind: catch_clause\n");
 

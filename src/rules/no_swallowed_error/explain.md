@@ -32,6 +32,15 @@ In TypeScript and TSX:
 
 A `catch (e)` that names the error and does real work, such as returning a fallback value, is handling and is left alone.
 
+In C#:
+
+- an empty `catch`;
+- a `catch` that only logs: `Console.WriteLine(..)` or another `Console`, `Debug` or `Trace` call, or a call on `log`, `logger`, `Log` or `Logger` (with or without a leading `_`);
+- a `catch` whose only content is a comment, also a `TODO` or `FIXME` comment;
+- a `catch` of `Exception`, or a bare `catch`, that has no `throw` in its body, whatever else it does.
+
+A `catch` of a narrower type that does real work, such as returning a fallback value, is handling and is left alone. So is a `catch (Exception e) when (..)`: the `when` filter narrows it.
+
 ## Why it matters
 
 A failure that nobody sees still happens. The program carries on in a state that its author did not plan for, and the first sign of trouble is a symptom far from its cause. A 2014 study of production failures in distributed systems (Yuan et al., "Simple Testing Can Prevent Most Critical Failures", OSDI) found that 92% of the catastrophic failures came from errors that were signalled and then handled badly, and 35% came from handlers this simple: empty, only logging, or a TODO.
@@ -63,6 +72,17 @@ try {
 }
 ```
 
+```csharp
+try
+{
+    await charge.RefundAsync();
+}
+catch (Exception e)
+{
+    // TODO
+}
+```
+
 ## Good
 
 ```rust
@@ -83,6 +103,17 @@ try {
   await charge.refund();
 } catch (e) {
   throw new Error("refund failed", { cause: e });
+}
+```
+
+```csharp
+try
+{
+    await charge.RefundAsync();
+}
+catch (PaymentException e)
+{
+    throw new InvalidOperationException("refund failed", e);
 }
 ```
 
