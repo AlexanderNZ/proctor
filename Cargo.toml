@@ -1,6 +1,6 @@
 [package]
 name = "proctor-cli"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 # The MSRV. CI builds and tests at this version and at stable (docs/foundations.md, Scope rule 9).
 rust-version = "1.90"
