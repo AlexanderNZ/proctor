@@ -93,11 +93,8 @@ fn stdout(output: &Output) -> String {
     String::from_utf8(output.stdout.clone()).unwrap()
 }
 
-/// A saved example with `\n` line ends, even from a checkout that made them `\r\n`.
 fn example(file: &str) -> String {
-    fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(file))
-        .unwrap()
-        .replace("\r\n", "\n")
+    fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(file)).unwrap()
 }
 
 fn explain(slug: &str) -> String {

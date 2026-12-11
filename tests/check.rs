@@ -276,11 +276,8 @@ fn stderr(output: &Output) -> String {
     String::from_utf8(output.stderr.clone()).unwrap()
 }
 
-/// A saved example with `\n` line ends, even from a checkout that made them `\r\n`.
 fn example(file: &str) -> String {
-    fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(file))
-        .unwrap()
-        .replace("\r\n", "\n")
+    fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(file)).unwrap()
 }
 
 const R1_REQUIRED: &str = "no-swallowed-error = \"required\"";
