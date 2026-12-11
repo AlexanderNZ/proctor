@@ -957,3 +957,364 @@ fn the_jsonl_output_for_a_finding_is_exactly_the_documented_line() {
 
     assert_eq!(stdout(&output), SWALLOWS_JSONL);
 }
+
+// Deliberate exceptions: the reasoned allow comment
+// (docs/design/pattern-rules.md, "A deliberate exception, said in code").
+
+/// `SWALLOWS` with `comment` on the line before the swallowed error (line 3).
+fn allowed_above(comment: &str) -> String {
+    format!("fn drop_it(r: Result<(), E>) {{\n    {comment}\n    if let Err(_) = r {{}}\n}}\n")
+}
+
+const ALLOW_R1: &str = "// proctor: allow no-swallowed-error: a missing entry is the normal case";
+
+#[test]
+fn an_allow_with_a_rule_and_a_reason_on_the_line_before_suppresses_the_finding() {
+    let repo = Repo::with_rules(R1_REQUIRED);
+    repo.track("src/lib.rs", &allowed_above(ALLOW_R1));
+
+    let output = repo.check(&[]);
+
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    assert_eq!(stdout(&output), "");
+}
+
+#[test]
+fn an_allow_at_the_end_of_the_line_of_the_finding_suppresses_it() {
+    let repo = Repo::with_rules(R1_REQUIRED);
+    repo.track(
+        "src/lib.rs",
+        &format!("fn drop_it(r: Result<(), E>) {{\n    if let Err(_) = r {{}} {ALLOW_R1}\n}}\n"),
+    );
+
+    let output = repo.check(&[]);
+
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    assert_eq!(stdout(&output), "");
+}
+
+#[test]
+fn an_allow_covers_one_line_and_leaves_the_findings_after_it() {
+    let repo = Repo::with_rules(R1_REQUIRED);
+    repo.track(
+        "src/lib.rs",
+        &format!("fn f(r: Result<(), E>) {{\n    {ALLOW_R1}\n    r.ok();\n    r.ok();\n}}\n"),
+    );
+
+    let output = repo.check(&[]);
+
+    assert_eq!(output.status.code(), Some(1));
+    let printed = stdout(&output);
+    assert!(
+        printed.starts_with("src/lib.rs:4:5: required R1"),
+        "{printed}"
+    );
+    assert_eq!(printed.lines().count(), 1, "{printed}");
+}
+
+#[test]
+fn an_allow_at_the_end_of_a_line_does_not_cover_the_line_after_it() {
+    let repo = Repo::with_rules(R1_REQUIRED);
+    repo.track(
+        "src/lib.rs",
+        &format!("fn f(r: Result<(), E>) {{\n    let x = 1; {ALLOW_R1}\n    r.ok();\n}}\n"),
+    );
+
+    let output = repo.check(&[]);
+
+    assert_eq!(output.status.code(), Some(1));
+    let printed = stdout(&output);
+    assert!(printed.contains("src/lib.rs:3:5: required R1"), "{printed}");
+    assert!(
+        printed.contains("src/lib.rs:2:16: required A3[allow-suppresses-nothing]"),
+        "the allow covers line 2 only, and has nothing to suppress there: {printed}"
+    );
+}
+
+#[test]
+fn an_allow_with_a_blank_line_between_it_and_the_finding_covers_nothing() {
+    let repo = Repo::with_rules(R1_REQUIRED);
+    repo.track(
+        "src/lib.rs",
+        &format!("fn f(r: Result<(), E>) {{\n    {ALLOW_R1}\n\n    r.ok();\n}}\n"),
+    );
+
+    let output = repo.check(&[]);
+
+    assert_eq!(output.status.code(), Some(1));
+    let printed = stdout(&output);
+    assert!(printed.contains("src/lib.rs:4:5: required R1"), "{printed}");
+    assert!(
+        printed.contains("src/lib.rs:2:5: required A3[allow-suppresses-nothing]"),
+        "{printed}"
+    );
+}
+
+#[test]
+fn one_allow_covers_every_finding_that_starts_on_its_line() {
+    let repo = Repo::with_rules(R1_REQUIRED);
+    repo.track(
+        "src/lib.rs",
+        &format!("fn f(r: Result<(), E>) {{\n    {ALLOW_R1}\n    r.ok(); r.ok();\n}}\n"),
+    );
+
+    let output = repo.check(&[]);
+
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    assert_eq!(stdout(&output), "");
+    assert!(
+        stderr(&output).contains(", 2 allowed, "),
+        "{}",
+        stderr(&output)
+    );
+}
+
+#[test]
+fn two_allows_for_one_finding_are_both_used_and_neither_is_stale() {
+    let repo = Repo::with_rules(R1_REQUIRED);
+    repo.track(
+        "src/lib.rs",
+        &format!("fn f(r: Result<(), E>) {{\n    {ALLOW_R1}\n    r.ok(); {ALLOW_R1}\n}}\n"),
+    );
+
+    let output = repo.check(&[]);
+
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    assert_eq!(stdout(&output), "");
+}
+
+#[test]
+fn an_allow_with_no_reason_suppresses_nothing_and_is_a_finding_of_its_own() {
+    for comment in [
+        "// proctor: allow no-swallowed-error",
+        "// proctor: allow no-swallowed-error:",
+        "// proctor: allow no-swallowed-error:   ",
+        "// proctor: allow no-swallowed-error because it is fine",
+    ] {
+        let repo = Repo::with_rules(R1_REQUIRED);
+        repo.track("src/lib.rs", &allowed_above(comment));
+
+        let output = repo.check(&[]);
+
+        assert_eq!(output.status.code(), Some(1), "{comment}");
+        let printed = stdout(&output);
+        assert_eq!(printed.lines().count(), 2, "{comment}: {printed}");
+        assert!(
+            printed.contains("src/lib.rs:2:5: required A1[allow-needs-reason] "),
+            "{comment}: {printed}"
+        );
+        assert!(
+            printed.contains("src/lib.rs:3:5: required R1[no-swallowed-error] "),
+            "the finding it covers stays: {comment}: {printed}"
+        );
+    }
+}
+
+#[test]
+fn an_allow_naming_an_unknown_rule_suppresses_nothing_and_is_a_finding_of_its_own() {
+    for comment in [
+        "// proctor: allow no-swalowed-error: a typo",
+        "// proctor: allow all: every rule at once",
+        "// proctor: allow *: every rule at once",
+        "// proctor: allow: no rule at all",
+        "// proctor: allow allow-needs-reason: the findings about allow comments are not rules to allow",
+    ] {
+        let repo = Repo::with_rules(R1_REQUIRED);
+        repo.track("src/lib.rs", &allowed_above(comment));
+
+        let output = repo.check(&[]);
+
+        assert_eq!(output.status.code(), Some(1), "{comment}");
+        let printed = stdout(&output);
+        assert_eq!(printed.lines().count(), 2, "{comment}: {printed}");
+        assert!(
+            printed.contains("src/lib.rs:2:5: required A2[allow-names-unknown-rule] "),
+            "{comment}: {printed}"
+        );
+        assert!(
+            printed.contains("src/lib.rs:3:5: required R1[no-swallowed-error] "),
+            "the finding it covers stays: {comment}: {printed}"
+        );
+    }
+}
+
+#[test]
+fn an_allow_that_suppresses_nothing_is_a_finding_of_its_own() {
+    let repo = Repo::with_rules(R1_REQUIRED);
+    repo.track(
+        "src/lib.rs",
+        &format!("fn fine() {{\n    {ALLOW_R1}\n    let x = 1;\n}}\n"),
+    );
+
+    let output = repo.check(&[]);
+
+    assert_eq!(output.status.code(), Some(1));
+    let printed = stdout(&output);
+    assert_eq!(printed.lines().count(), 1, "{printed}");
+    assert!(
+        printed.starts_with("src/lib.rs:2:5: required A3[allow-suppresses-nothing] "),
+        "{printed}"
+    );
+}
+
+#[test]
+fn the_findings_about_allow_comments_say_what_is_wrong_and_what_to_do() {
+    let repo = Repo::with_rules(R1_REQUIRED);
+    repo.track(
+        "src/lib.rs",
+        "fn f() {\n    // proctor: allow no-swallowed-error\n    // proctor: allow nothing-like-it: x\n    // proctor: allow no-swallowed-error: x\n}\n",
+    );
+
+    let output = repo.check(&[]);
+
+    assert_eq!(
+        stdout(&output),
+        concat!(
+            "src/lib.rs:2:5: required A1[allow-needs-reason] this `proctor: allow` comment gives no reason, so it allows nothing; fix: write the reason after the rule name: `// proctor: allow <rule>: <reason>`\n",
+            "src/lib.rs:3:5: required A2[allow-names-unknown-rule] this `proctor: allow` comment names no rule that proctor knows, so it allows nothing; fix: name one rule by its slug, as in `// proctor: allow no-swallowed-error: <reason>`; no comment can allow every rule\n",
+            "src/lib.rs:4:5: required A3[allow-suppresses-nothing] this `proctor: allow` comment covers no finding of the rule it names; fix: remove the comment, or put it on the line before the finding or at the end of the line where the finding starts\n",
+        )
+    );
+}
+
+#[test]
+fn text_that_looks_like_an_allow_but_is_not_a_line_comment_is_not_an_allow() {
+    let repo = Repo::with_rules(R1_REQUIRED);
+    repo.track(
+        "src/lib.rs",
+        concat!(
+            "fn f(r: Result<(), E>) {\n",
+            "    let _text = \"// proctor: allow no-swallowed-error: inside a string\";\n",
+            "    r.ok();\n",
+            "    /// proctor: allow no-swallowed-error: a doc comment is not an allow\n",
+            "    r.ok();\n",
+            "    // proctor: expect\n",
+            "    r.ok();\n",
+            "}\n",
+        ),
+    );
+
+    let output = repo.check(&[]);
+
+    assert_eq!(output.status.code(), Some(1));
+    let printed = stdout(&output);
+    assert_eq!(
+        printed.lines().count(),
+        3,
+        "no allow comment, so no finding about one: {printed}"
+    );
+    assert!(printed.contains("src/lib.rs:3:5: required R1"), "{printed}");
+    assert!(printed.contains("src/lib.rs:5:5: required R1"), "{printed}");
+    assert!(printed.contains("src/lib.rs:7:5: required R1"), "{printed}");
+}
+
+#[test]
+fn the_summary_counts_the_allowed_findings_apart_from_the_findings() {
+    let repo = Repo::with_rules(R1_REQUIRED);
+    repo.track("src/lib.rs", &allowed_above(ALLOW_R1));
+    repo.track("src/other.rs", SWALLOWS);
+
+    let output = repo.check(&[]);
+
+    assert!(
+        stderr(&output).starts_with(
+            "1 finding (1 required, 0 flagged, 0 report-only) in 2 files, 1 allowed, "
+        ),
+        "{}",
+        stderr(&output)
+    );
+}
+
+#[test]
+fn an_allowed_finding_never_fails_the_check_even_with_strict() {
+    let repo = Repo::with_rules(R1_FLAGGED);
+    repo.track("src/lib.rs", &allowed_above(ALLOW_R1));
+
+    let output = repo.check(&["--strict"]);
+
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    assert_eq!(stdout(&output), "");
+}
+
+/// The `jsonl` line of the swallowed error of `allowed_above`, line 3, with its reason. The
+/// fingerprint is the one of `SWALLOWS_JSONL`: an allow does not change the code or the function.
+const ALLOWED_JSONL: &str = concat!(
+    r#"{"schema":"proctor.finding/1","rule":"no-swallowed-error","code":"R1","level":"required","#,
+    r#""path":"src/lib.rs","line":3,"column":5,"#,
+    r#""message":"the error is matched and dropped","#,
+    r#""fix":"handle the error, return it with `?`, or say in code why it's safe to ignore","#,
+    r#""fingerprint":"e5f32a27193d364c8c435bd36051db23173c0d0002aeef47de158dd718f629bc","#,
+    r#""allowed":true,"reason":"a missing entry is the normal case"}"#,
+    "\n"
+);
+
+#[test]
+fn jsonl_writes_an_allowed_finding_with_allowed_true_and_its_reason() {
+    let repo = Repo::with_rules(R1_REQUIRED);
+    repo.track("src/lib.rs", &allowed_above(ALLOW_R1));
+
+    let output = repo.check(&["--format", "jsonl"]);
+
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(stdout(&output), ALLOWED_JSONL);
+}
+
+#[test]
+fn jsonl_marks_only_the_allowed_findings_as_allowed() {
+    let repo = Repo::with_rules(R1_REQUIRED);
+    repo.track(
+        "src/lib.rs",
+        &format!("fn f(r: Result<(), E>) {{\n    {ALLOW_R1}\n    r.ok();\n    r.ok();\n}}\n"),
+    );
+
+    let output = repo.check(&["--format", "jsonl"]);
+
+    let lines = json_lines(&stdout(&output));
+    assert_eq!(lines.len(), 2);
+    assert_eq!(lines[0]["line"], 3);
+    assert_eq!(lines[0]["allowed"], true);
+    assert_eq!(lines[1]["line"], 4);
+    assert!(lines[1].get("allowed").is_none(), "{}", lines[1]);
+    assert!(lines[1].get("reason").is_none(), "{}", lines[1]);
+}
+
+#[test]
+fn an_allowed_report_only_finding_reaches_the_log_as_allowed() {
+    let repo = Repo::with_rules(R1_REPORT_ONLY);
+    repo.track("src/lib.rs", &allowed_above(ALLOW_R1));
+
+    let output = repo.check(&["--format", "jsonl", "--include-report-only"]);
+
+    assert_eq!(output.status.code(), Some(0));
+    let lines = json_lines(&stdout(&output));
+    assert_eq!(lines.len(), 1);
+    assert_eq!(lines[0]["level"], "report-only");
+    assert_eq!(lines[0]["allowed"], true);
+    assert_eq!(repo.log_lines(), [stdout(&output).trim_end()]);
+}
+
+#[test]
+fn an_allow_for_a_rule_that_is_off_or_not_named_is_left_alone() {
+    for rules in ["no-swallowed-error = \"off\"", ""] {
+        let repo = Repo::with_rules(rules);
+        repo.track("src/lib.rs", &allowed_above(ALLOW_R1));
+
+        let output = repo.check(&["--strict"]);
+
+        assert_eq!(output.status.code(), Some(0), "{rules}");
+        assert_eq!(stdout(&output), "", "{rules}");
+    }
+}
+
+#[test]
+fn no_allow_comment_is_read_while_no_rule_is_on() {
+    let comment = "// proctor: allow no-such-rule: x";
+    let quiet = Repo::with_rules("");
+    quiet.track("src/lib.rs", &allowed_above(comment));
+    assert_eq!(quiet.check(&[]).status.code(), Some(0));
+
+    // The contrast: with a rule on, the same comment is a finding.
+    let loud = Repo::with_rules(R1_FLAGGED);
+    loud.track("src/lib.rs", &allowed_above(comment));
+    assert!(stdout(&loud.check(&[])).contains("A2[allow-names-unknown-rule]"));
+}

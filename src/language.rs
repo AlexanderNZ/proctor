@@ -1,13 +1,30 @@
 //! The languages that pattern rules check, and the grammar that parses each one
 //! (docs/design/pattern-rules.md, "Languages").
 
-use ast_grep_language::SupportLang;
+use ast_grep_core::{Doc, Node};
+use ast_grep_language::{LanguageExt, SupportLang};
 
 /// A language that proctor parses. Java, TypeScript and C# arrive with their
 /// tickets.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Language {
     Rust,
+}
+
+/// A line comment in a source file: `//` to the end of its line.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LineComment {
+    /// The line where the comment starts, counted from 1.
+    pub line: usize,
+    /// The column where the comment starts, counted from 1 in characters.
+    pub column: usize,
+    /// True when only white space comes before the comment on its line.
+    pub on_its_own_line: bool,
+    /// The text of the comment, from `//` to the end of the line.
+    pub text: String,
+    /// The name of the innermost function that holds the comment, or `None`
+    /// when no function holds it.
+    pub function: Option<String>,
 }
 
 impl Language {
@@ -49,6 +66,46 @@ impl Language {
         match self {
             Self::Rust => kind == "function_item",
         }
+    }
+
+    /// True when a syntax node of the kind `kind` is a comment that starts with
+    /// `//` and ends with its line.
+    fn is_line_comment(self, kind: &str) -> bool {
+        match self {
+            Self::Rust => kind == "line_comment",
+        }
+    }
+
+    /// The name of the innermost function that holds `node`, or `None` when no
+    /// function holds it.
+    pub(crate) fn enclosing_function<D: Doc>(self, node: &Node<'_, D>) -> Option<String> {
+        node.ancestors()
+            .find(|ancestor| self.is_function(&ancestor.kind()))
+            .and_then(|function| function.field("name"))
+            .map(|name| name.text().into_owned())
+    }
+
+    /// Every line comment in `source`, in source order. A `//` inside a string
+    /// is not a comment.
+    #[must_use]
+    pub fn line_comments(self, source: &str) -> Vec<LineComment> {
+        let root = self.grammar().ast_grep(source);
+        root.root()
+            .dfs()
+            .filter(|node| self.is_line_comment(&node.kind()))
+            .map(|node| {
+                let start = node.range().start;
+                let line_start = source[..start].rfind('\n').map_or(0, |newline| newline + 1);
+                let position = node.start_pos();
+                LineComment {
+                    line: position.line() + 1,
+                    column: position.column(&node) + 1,
+                    on_its_own_line: source[line_start..start].trim().is_empty(),
+                    text: node.text().trim_end().to_owned(),
+                    function: self.enclosing_function(&node),
+                }
+            })
+            .collect()
     }
 
     /// The ast-grep grammar that parses the language.

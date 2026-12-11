@@ -46,7 +46,13 @@ fn folder(rule: &RuleSpec) -> String {
 fn example_problems(registry: &[RuleSpec], rules_dir: &Path) -> Vec<String> {
     let mut problems = registry_problems(registry, rules_dir);
     for rule in registry {
-        let RuleKind::Pattern(patterns) = rule.kind;
+        let RuleKind::Pattern(patterns) = rule.kind else {
+            problems.push(format!(
+                "{}: the registry holds pattern rules only",
+                rule.id
+            ));
+            continue;
+        };
         for language_pattern in patterns {
             problems.extend(pattern_problems(rule, language_pattern, rules_dir));
         }
@@ -277,6 +283,19 @@ fn a_registry_entry_with_no_rule_folder_fails() {
             "the folder src/rules/no_swallowed_error has no registry entry",
             "ghost-rule: the folder src/rules/ghost_rule is missing",
         ]
+    );
+}
+
+#[test]
+fn a_registry_entry_that_is_not_a_pattern_rule_fails() {
+    let registry = [RuleSpec {
+        kind: RuleKind::Allow,
+        ..REGISTRY[0]
+    }];
+
+    assert_eq!(
+        example_problems(&registry, &rules_dir()),
+        ["no-swallowed-error: the registry holds pattern rules only"]
     );
 }
 

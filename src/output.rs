@@ -33,10 +33,11 @@ pub fn render(format: Format, findings: &[Finding<'_>]) -> String {
 }
 
 /// One line per finding, in the order given:
-/// `path:line:column: level code[rule] message; fix: fix`.
+/// `path:line:column: level code[rule] message; fix: fix`. An allowed finding
+/// has no line: the summary counts it, and `jsonl` writes it.
 fn concise(findings: &[Finding<'_>]) -> String {
     let mut text = String::new();
-    for finding in findings {
+    for finding in findings.iter().filter(|finding| !finding.is_allowed()) {
         let rule = finding.rule;
         // Writing to a String cannot fail.
         let _ = writeln!(
@@ -72,6 +73,8 @@ pub fn jsonl(findings: &[Finding<'_>]) -> String {
             message: finding.rule.message,
             fix: finding.rule.fix,
             fingerprint: finding.fingerprint.as_str(),
+            allowed: finding.is_allowed(),
+            reason: finding.allow_reason.as_deref(),
         };
         text.push_str(&json_line(&line));
         text.push('\n');
@@ -88,6 +91,7 @@ fn json_line(finding: &JsonFinding<'_>) -> String {
 }
 
 /// The fields of a `proctor.finding/1` line, in the order they are written.
+/// `allowed` and `reason` are written only for an allowed finding.
 #[derive(Serialize)]
 struct JsonFinding<'a> {
     schema: &'static str,
@@ -100,12 +104,19 @@ struct JsonFinding<'a> {
     message: &'a str,
     fix: &'a str,
     fingerprint: &'a str,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    allowed: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reason: Option<&'a str>,
 }
 
 /// The one-line summary that ends a check, for stderr:
-/// `2 findings (1 required, 1 flagged, 0 report-only) in 143 files, 0.21s`.
+/// `2 findings (1 required, 1 flagged, 0 report-only) in 143 files, 3 allowed, 0.21s`.
+/// The findings that an `allow` comment covers are counted apart, as `allowed`.
 #[must_use]
 pub fn summary(findings: &[Finding<'_>], files: usize, elapsed: Duration) -> String {
+    let (allowed, findings): (Vec<&Finding<'_>>, Vec<&Finding<'_>>) =
+        findings.iter().partition(|finding| finding.is_allowed());
     let count = |level: Level| findings.iter().filter(|f| f.level == level).count();
     let plural = |number: usize, word: &str| {
         if number == 1 {
@@ -118,9 +129,10 @@ pub fn summary(findings: &[Finding<'_>], files: usize, elapsed: Duration) -> Str
         .map(|level| format!("{} {}", count(level), level.word()))
         .join(", ");
     format!(
-        "{} ({by_level}) in {}, {:.2}s\n",
+        "{} ({by_level}) in {}, {} allowed, {:.2}s\n",
         plural(findings.len(), "finding"),
         plural(files, "file"),
+        allowed.len(),
         elapsed.as_secs_f64()
     )
 }

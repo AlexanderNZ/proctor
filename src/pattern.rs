@@ -116,12 +116,7 @@ impl Pattern {
             .find_all(&self.matcher)
             .map(|found| {
                 let start = found.start_pos();
-                let function = found
-                    .get_node()
-                    .ancestors()
-                    .find(|node| self.language.is_function(&node.kind()))
-                    .and_then(|function| function.field("name"))
-                    .map(|name| name.text().into_owned());
+                let function = self.language.enclosing_function(found.get_node());
                 Match {
                     line: start.line() + 1,
                     column: start.column(found.get_node()) + 1,

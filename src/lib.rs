@@ -4,6 +4,7 @@
 //! The library holds all behaviour, so tests and the binary share one code path.
 //! It is not a published API.
 
+pub mod allow;
 pub mod check;
 pub mod cli;
 pub mod config;

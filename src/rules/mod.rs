@@ -38,6 +38,10 @@ pub struct RuleSpec {
 pub enum RuleKind {
     /// A shape in the syntax tree, with one pattern for each language.
     Pattern(&'static [LanguagePattern]),
+    /// A rule about the `allow` comments themselves (`crate::allow`). The engine
+    /// reads the comments, so it has no pattern. A repository cannot turn it on
+    /// or off, so [`REGISTRY`] never holds one.
+    Allow,
 }
 
 /// Every rule, in the order of its code.

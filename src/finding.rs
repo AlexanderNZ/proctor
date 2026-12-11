@@ -64,6 +64,19 @@ pub struct Finding<'a> {
     pub column: usize,
     /// The id of the finding across edits.
     pub fingerprint: Fingerprint,
+    /// The reason of the `allow` comment that covers the finding, or `None`
+    /// when no comment covers it (docs/design/pattern-rules.md, "A deliberate
+    /// exception, said in code"). An allowed finding is counted and written to
+    /// `jsonl`, and it never fails the check.
+    pub allow_reason: Option<String>,
+}
+
+impl Finding<'_> {
+    /// True when an `allow` comment covers the finding.
+    #[must_use]
+    pub fn is_allowed(&self) -> bool {
+        self.allow_reason.is_some()
+    }
 }
 
 /// The id of a finding that survives the code moving around: a SHA-256 of the

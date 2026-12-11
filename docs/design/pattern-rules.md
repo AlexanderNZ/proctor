@@ -125,6 +125,15 @@ if let Err(_) = cache.remove(key) {}
 - Suppressed findings still count. `check` reports them in its summary ("2 findings, 3 allowed"), and `jsonl` writes them with `"allowed": true` and the reason. An exception is visible and argued, never silent.
 - The `agent` format never mentions `allow`, as D1 already rules. Choosing an exception is a person's call.
 
+How it works in the first slice:
+
+- **The comment.** `// proctor: allow <rule slug>: <reason>`, a `//` line comment that proctor finds in the syntax tree, so the same text in a string is not a comment. A doc comment (`///`) is not an `allow`. A block comment is not one either. The slug ends at the first `:` or space, and the reason is the text after the `:`.
+- **The line it covers.** A comment that stands alone on its line covers the next line. A comment that follows code covers its own line. It suppresses every finding of the named rule that *starts* on that line. A blank line between the comment and the finding is too far.
+- **Three findings of its own.** Each is a finding of the rule `allow-needs-reason` (A1), `allow-names-unknown-rule` (A2) or `allow-suppresses-nothing` (A3), at the place of the comment. They are always `required`: an exception that nobody argued must not pass. They are not in the rule registry, so a repository cannot turn them off, and no `allow` can name them. A comment gets at most one of them: an unknown rule first, then no reason, then nothing to suppress.
+- **A rule that does not run.** A comment that names a rule that is `off`, or that the repository does not name, is left alone. The rule doesn't run, so there is nothing to allow and nothing stale. When no rule is on, no comment is read at all. A rule that proctor has no entry for is always an error (A2), so a typo shows at once.
+- **Two comments for one finding.** The first comment gives the reason, and neither comment is stale.
+- **What an allowed finding does.** It never fails the check, whatever its level or `--strict`. `concise` prints no line for it. The summary counts it apart from the findings: `1 finding (1 required, 0 flagged, 0 report-only) in 2 files, 1 allowed, 0.21s`. `jsonl` writes it with `"allowed": true` and `"reason"` after the other fields. A line of a finding that is not allowed has neither field, so the line of a finding is the same as before. An allowed report-only finding is written to the findings log in the same way.
+
 ## Size and speed
 
 Every language proctor parses makes the binary bigger. The generated parser for C# alone is about 40 MB of C source. The hook runs on every tool call, so if proctor gets slow to start, every agent action gets slower.
@@ -148,6 +157,7 @@ How the row was measured: `cargo build --release` on macOS (arm64) with the defa
  src
 +├── language.rs     # the Language enum, which file extensions map to which language, and each grammar
 +├── pattern.rs      # load each YAML once, then find its matches in a file and turn them into findings
++├── allow.rs        # read the `allow` comments, mark the findings they cover, and add the findings about the comments
 +└── rules/no_swallowed_error/…
 ```
 

@@ -20,7 +20,7 @@ A rule nobody checks is a wish.
 $ proctor check
 src/billing/refund.rs:212:9: required R1[no-swallowed-error] the error from `charge.refund()` is matched and dropped: `Err(_) => {}`
 src/people/service.rs:88:5: flagged R4[name-promises-more] `get_current_profile` says "current" but takes any `person_id`
-2 findings (1 required, 1 flagged, 0 report-only) in 143 files, 0.21s
+2 findings (1 required, 1 flagged, 0 report-only) in 143 files, 0 allowed, 0.21s
 ```
 
 A required rule broken means the command fails (exit code 1), so CI goes red and the change doesn't merge. A flagged rule is printed for a person to judge, and doesn't fail the build.
@@ -113,6 +113,7 @@ The shape of the code. You can skip this section if you're not building it.
  src
  ├── cli.rs           # ~ the `check` command
 +├── check.rs         # `run`; `sources` finds the files; `find` runs the enabled rules and sorts
++├── allow.rs         # the `allow` comments: mark the findings they cover, add the findings about the comments
 +├── finding.rs       # Finding, Fingerprint, Level
 +├── hash.rs          # the SHA-256 hex digest that markers, the log folder and fingerprints share
 +├── log.rs           # the findings log: where it is, its date, and the append
@@ -122,11 +123,11 @@ The shape of the code. You can skip this section if you're not building it.
 ```
 
 ```rust
-pub struct Finding<'a> { pub rule: &'a RuleSpec, pub level: Level, pub path: &'a str, pub line: usize, pub column: usize, pub fingerprint: Fingerprint }
+pub struct Finding<'a> { pub rule: &'a RuleSpec, pub level: Level, pub path: &'a str, pub line: usize, pub column: usize, pub fingerprint: Fingerprint, pub allow_reason: Option<String> }
 pub enum Level { Required, Flagged, ReportOnly }   // `off` rules never run
 pub enum Format { Concise, Jsonl }
 pub struct RuleSpec { pub id: &'static str, pub code: &'static str, pub summary: &'static str, pub message: &'static str, pub fix: &'static str, pub explain: &'static str, pub kind: RuleKind }
-pub enum RuleKind { Pattern(&'static [LanguagePattern]) }   // docs/design/pattern-rules.md; more kinds later
+pub enum RuleKind { Pattern(&'static [LanguagePattern]), Allow }   // docs/design/pattern-rules.md; more kinds later; `Allow` marks the three rules about `allow` comments, which are not in the registry
 ```
 
 The first slice differs from the first sketch of this design in these places:
@@ -134,14 +135,14 @@ The first slice differs from the first sketch of this design in these places:
 - **A `Finding` borrows its `RuleSpec`.** The rule's message and fix are in one place, and a finding holds only where it is. There is no `Location` type: the path, line and column are fields of the finding.
 - **No `RuleId`.** The rule's slug is its `RuleSpec::id`.
 - **Only `--strict`, `--format` and `--include-report-only` exist.** `PATH` and `--no-color` come with the slices that need them. `--format` knows `concise` (the default) and `jsonl`; `full`, `agent` and `sarif` come with their slices.
-- **One output module, `output.rs`.** It holds `Format`, `concise`, `jsonl` and the summary line. It becomes a folder with one module per format when a third format arrives. The summary counts every level, and counts report-only findings that were not printed.
+- **One output module, `output.rs`.** It holds `Format`, `concise`, `jsonl` and the summary line. It becomes a folder with one module per format when a third format arrives. The summary counts every level, and counts report-only findings that were not printed. It counts the findings that an `allow` comment covers apart from the others, as `allowed`: `1 finding (1 required, 0 flagged, 0 report-only) in 2 files, 1 allowed, 0.21s`. `concise` prints no line for an allowed finding.
 - **`check::run` takes the environment** (`config::Environment`), so the log goes to the state folder of the caller and a test can choose it.
 - **The level words are spelled once,** in `Level::word`. The configuration, the error text and the summary line use it.
 - **The permitted top-level keys are one list** in `config.rs`, and the error for an unknown key is made from it.
 
 - **One table of rules.** Every rule has exactly one entry in `rules::REGISTRY`. A test checks that every rule folder has an entry and every entry has a folder, so the list and the files can't drift apart.
 - **The fingerprint.** Each finding gets an id that survives the code moving around: the SHA-256 (64 hex digits) of the rule slug, the file, the name of the innermost enclosing function, and the offending code with its whitespace squashed, with a zero byte between the parts. A finding outside any function has an empty function name. Insert ten lines above it and the fingerprint stays the same. Change the offending code and it changes. Two findings of one rule with the same code in the same function of the same file share a fingerprint. Later designs use this to remember findings across commits.
-- **The `jsonl` line.** One JSON object per finding, with the fields `schema` (`proctor.finding/1`), `rule`, `code`, `level`, `path`, `line`, `column`, `message`, `fix` and `fingerprint`. The schema only grows: a new field keeps the version.
+- **The `jsonl` line.** One JSON object per finding, with the fields `schema` (`proctor.finding/1`), `rule`, `code`, `level`, `path`, `line`, `column`, `message`, `fix` and `fingerprint`. A finding that an `allow` comment covers (docs/design/pattern-rules.md) also has `"allowed": true` and `"reason"`, after `fingerprint`. The schema only grows: a new field keeps the version.
 - **The log.** Report-only findings are appended as `jsonl` to `<state>/proctor/findings/<repository hash>/<date>.jsonl`, using the same state folder as the gates. The repository hash is the SHA-256 of the path of the git top level, and the date is the UTC day. A line of the log is the `jsonl` line of the finding, so the log and `--format jsonl --include-report-only` write the same lines.
 - **Two places touch the outside world.** `check::sources` runs a process (`git ls-files`) and walks the disk. `check::write_log` reads the clock and, through `log::append`, makes folders and appends to the log. Everything else takes plain values, so it's easy to test.
 - **Formats are a closed list.** `Format` is an enum matched in full, so adding a format is a compile error everywhere it needs handling.

@@ -12,6 +12,7 @@ use std::path::Path;
 use std::process::Command;
 use std::time::{Instant, SystemTime};
 
+use crate::allow;
 use crate::config::{self, EnabledRule, Environment};
 use crate::finding::{Finding, Fingerprint, Level};
 use crate::language::Language;
@@ -117,7 +118,7 @@ pub fn run(cwd: &Path, options: Options, environment: &Environment) -> Report {
     };
     let blocking = findings
         .iter()
-        .any(|finding| finding.level.fails_the_check(options.strict));
+        .any(|finding| !finding.is_allowed() && finding.level.fails_the_check(options.strict));
     let printed: Vec<Finding<'_>> = findings
         .iter()
         .filter(|finding| options.include_report_only || finding.level != Level::ReportOnly)
@@ -218,8 +219,9 @@ pub fn sources(top_level: &Path, exclude: &ExcludedPaths) -> Result<Vec<Source>,
     Ok(sources)
 }
 
-/// The findings of the enabled rules in the sources, sorted by file, line and
-/// rule (then by column). Each pattern is parsed once.
+/// The findings of the enabled rules in the sources, with the `allow` comments
+/// applied (`allow::apply`), sorted by file, line and rule (then by column).
+/// Each pattern is parsed once.
 ///
 /// # Errors
 ///
@@ -230,7 +232,10 @@ pub fn find<'a>(
 ) -> Result<Vec<Finding<'a>>, CheckError> {
     let mut compiled: Vec<(EnabledRule, Vec<(Language, Pattern)>)> = Vec::new();
     for entry in enabled {
-        let RuleKind::Pattern(patterns) = entry.rule.kind;
+        // A rule of another kind finds its findings elsewhere.
+        let RuleKind::Pattern(patterns) = entry.rule.kind else {
+            continue;
+        };
         let patterns = patterns
             .iter()
             .map(|pattern: &LanguagePattern| Ok((pattern.language, pattern.compile()?)))
@@ -257,10 +262,12 @@ pub fn find<'a>(
                         found.function.as_deref(),
                         &found.code,
                     ),
+                    allow_reason: None,
                 }));
             }
         }
     }
+    let mut findings = allow::apply(sources, enabled, findings);
     findings.sort_by(|a, b| {
         (a.path, a.line, a.rule.id, a.column).cmp(&(b.path, b.line, b.rule.id, b.column))
     });
@@ -287,6 +294,38 @@ mod tests {
             language: Language::Rust,
             text: text.to_owned(),
         }
+    }
+
+    #[test]
+    fn an_allow_suppresses_the_findings_of_the_rule_it_names_and_no_other_rule() {
+        let sources = [source(
+            "src/a.rs",
+            "fn f(r: Result<(), E>) {\n    // proctor: allow no-swallowed-error: the cache may miss\n    r.ok();\n}\n",
+        )];
+        let enabled = [
+            EnabledRule {
+                rule: &REGISTRY[0],
+                level: Level::Required,
+            },
+            EnabledRule {
+                rule: &EARLIER_RULE,
+                level: Level::Required,
+            },
+        ];
+
+        let found = find(&enabled, &sources).expect("the patterns parse");
+
+        let allowed: Vec<(&str, bool)> = found
+            .iter()
+            .map(|finding| (finding.rule.id, finding.is_allowed()))
+            .collect();
+        assert_eq!(
+            allowed,
+            [
+                ("a-rule-that-sorts-first", false),
+                ("no-swallowed-error", true)
+            ]
+        );
     }
 
     #[test]
