@@ -1,6 +1,10 @@
 // Code that R1 no-swallowed-error must catch, in a file with JSX. Each line that
 // it must flag ends with the expect marker. This file is test data: it is not
 // compiled.
+//
+// A marker straight after the `}` of a `catch` body is read as a comment inside
+// the body, and the body is then not empty. So an empty `catch` here ends with
+// `{};` and the marker comes after the `;`.
 
 import { useEffect, useState } from "react";
 
@@ -17,7 +21,7 @@ export function Profile({ id }: { id: string }) {
   async function save() {
     try {
       await fetch("/api/people/" + id, { method: "PUT", body: name });
-    } catch (e) {} // proctor: expect
+    } catch (e) {}; // proctor: expect
   }
 
   async function reload() {

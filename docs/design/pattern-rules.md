@@ -87,7 +87,7 @@ One test runs every rule's YAML on its examples, in every language, and checks t
 2. The lines the YAML flags in `bad` are exactly the marked lines. A marked line with no finding means the rule misses something. A finding on an unmarked line means the rule fires too widely.
 3. The YAML flags nothing in `good`.
 
-Put the marker on the line where the finding starts, outside the code being matched. A marker inside an empty handler would make the handler no longer empty.
+Put the marker on the line where the finding starts, outside the code being matched. A marker inside an empty handler would make the handler no longer empty. In TypeScript the grammar reads a comment straight after the `}` of a `catch` body as a comment inside the body, so an empty `catch` in the examples ends with `{};` and the marker comes after the `;`. A test cuts the YAML down to empty bodies only and checks that these examples are still flagged.
 
 These tests matter more than they look. Our mutation testing proves that Rust tests can fail by breaking the Rust code and checking a test notices, but it can't break a YAML file. So for pattern rules, the example files are what prove the rule works. A change to a pattern starts with a new example that fails.
 
@@ -122,7 +122,7 @@ It deliberately does **not** flag `let _ = something();`. That's Rust's way of s
 - *Only logs* means that the body holds nothing but comments and calls that log: any call on `console`, or a call on an object named `log`, `logger`, `LOG` or `LOGGER` (also `this.logger`).
 - A comment never counts as handling, so a `catch` whose only content is a `TODO` or `FIXME` comment is caught by the same shape as an empty one.
 - *A bare `catch`* is a `catch { … }` with no name for the error. It cannot look at the error, so with no `throw` statement anywhere in its body, at any depth, it is a finding whatever else the body does. TypeScript has no exception types in a `catch`, so there is no `Exception` or `Throwable` case. A `catch (e)` that names the error and does real work, such as returning a fallback value, is not a finding.
-- *A promise `.catch`* is a call `.catch(callback)` whose callback is an arrow function or a function expression with an empty body, a body that holds only comments and logging, or (for an arrow function) a call that only logs. The finding starts at the word `catch`, not at the start of the call chain, so a chain over many lines gives the line of its `catch`, and an `allow` comment goes on the line before it. The fingerprint does not use the word `catch` alone: it holds the whole call, with its receiver and its callback, so two promise catches in one function have two fingerprints (`Language::offending_code`). `.then(a, b)` and `.catch(handler)` with a named handler are not findings.
+- *A promise `.catch`* is a call `.catch(callback)` whose callback is an arrow function or a function expression with an empty body, a body that holds only comments and logging, or (for an arrow function) a call that only logs. The finding starts at the word `catch`, not at the start of the call chain, so a chain over many lines gives the line of its `catch`, and an `allow` comment goes on the line before it. The fingerprint does not use the word `catch` alone: it holds the whole call, with its receiver and its callback, so two promise catches in one function have two fingerprints. The rule decides this, not the language: the rule's TypeScript and TSX patterns set `offending_code: OffendingCode::EnclosingCall` in `LanguagePattern`, and a pattern that does not set it fingerprints the text it matched, also when that text is the method word of a call. `.then(a, b)` and `.catch(handler)` with a named handler are not findings.
 
 **How C# does it (#20).** `.cs` files are read with the C# grammar (`tree-sitter-c-sharp` 0.23, through ast-grep's `tree-sitter-c-sharp` feature). The language is `csharp`, with its own examples and `csharp.yml`. A finding starts at the `catch` keyword, so a marker goes at the end of the line that holds `catch`.
 
@@ -189,7 +189,8 @@ How the rows were measured: `cargo build --release` on macOS (arm64) with the de
 
 ```rust
 pub enum Language { Rust, Java, TypeScript, Tsx, CSharp }
-pub struct LanguagePattern { pub language: Language, pub yaml: &'static str }
+pub struct LanguagePattern { pub language: Language, pub yaml: &'static str, pub offending_code: OffendingCode }
+pub enum OffendingCode { Matched, EnclosingCall }   // what a fingerprint holds: the matched text, or the whole call of a matched method word
 ```
 
 - The YAML files and `explain.md` are built into the binary with `include_str!`, so a missing file stops the build.

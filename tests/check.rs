@@ -34,31 +34,31 @@ const R1_TSX_GOOD: &str = "src/rules/no_swallowed_error/examples/tsx/good.tsx";
 /// the `catch` that starts the finding (7 after `} ` in a method, 9 in a nested block, 8 in a
 /// call chain).
 const BAD_TS_PLACES: [(usize, usize); 21] = [
-    (10, 7),
-    (16, 7),
-    (23, 7),
-    (29, 7),
-    (37, 7),
-    (45, 7),
-    (53, 7),
-    (61, 7),
-    (69, 7),
-    (77, 7),
-    (87, 7),
-    (95, 7),
-    (103, 7),
-    (115, 9),
-    (121, 9),
+    (14, 7),
+    (20, 7),
+    (27, 7),
+    (33, 7),
+    (41, 7),
+    (49, 7),
+    (57, 7),
+    (65, 7),
+    (73, 7),
+    (81, 7),
+    (91, 7),
+    (99, 7),
+    (107, 7),
+    (119, 9),
     (125, 9),
     (129, 9),
     (133, 9),
-    (139, 9),
+    (137, 9),
     (143, 9),
-    (151, 8),
+    (147, 9),
+    (155, 8),
 ];
 
 /// The same for a copy of R1's `bad.tsx`.
-const BAD_TSX_PLACES: [(usize, usize); 4] = [(14, 8), (20, 7), (26, 7), (34, 7)];
+const BAD_TSX_PLACES: [(usize, usize); 4] = [(18, 8), (24, 7), (30, 7), (38, 7)];
 
 /// The concise output of R1 at each of `places` (line, column) in `path`.
 fn r1_concise(path: &str, places: &[(usize, usize)]) -> String {

@@ -412,7 +412,7 @@ fn a_typescript_pattern_that_finds_nothing_leaves_every_marked_line_of_the_types
     assert_eq!(problems.len(), 21, "{problems:?}");
     assert_eq!(
         problems[0],
-        "no-swallowed-error: no_swallowed_error/examples/typescript/bad.ts:10 is marked but not flagged"
+        "no-swallowed-error: no_swallowed_error/examples/typescript/bad.ts:14 is marked but not flagged"
     );
     assert!(
         problems
@@ -432,7 +432,7 @@ fn a_tsx_pattern_that_finds_nothing_leaves_every_marked_line_of_the_tsx_bad_exam
     assert_eq!(problems.len(), 4, "{problems:?}");
     assert_eq!(
         problems[0],
-        "no-swallowed-error: no_swallowed_error/examples/tsx/bad.tsx:14 is marked but not flagged"
+        "no-swallowed-error: no_swallowed_error/examples/tsx/bad.tsx:18 is marked but not flagged"
     );
 }
 
@@ -494,4 +494,63 @@ fn a_java_pattern_that_flags_every_catch_flags_the_java_good_example() {
         ),
         "{problems:?}"
     );
+}
+
+/// R1's TypeScript YAML with the block that does nothing (`drops-the-error`)
+/// cut down to a block with no child but its braces: an empty body, and not a
+/// body that holds only comments or logging.
+fn typescript_yaml_for_empty_bodies_only() -> &'static str {
+    let yaml = include_str!("../src/rules/no_swallowed_error/typescript.yml");
+    let start = yaml.find("        not:\n          any:\n").unwrap();
+    let end = yaml.find("  # A function that does nothing").unwrap();
+    let cut = format!(
+        "{}        not:\n          regex: '^[{{}}]$'\n{}",
+        &yaml[..start],
+        &yaml[end..]
+    );
+    Box::leak(cut.into_boxed_str())
+}
+
+#[test]
+fn the_typescript_examples_hold_a_catch_with_a_truly_empty_body() {
+    // A truly empty body is the only body that this YAML flags. A marker that
+    // sits inside the braces is a comment in the body, and the body is no longer empty.
+    let pattern = LanguagePattern {
+        language: Language::TypeScript,
+        yaml: typescript_yaml_for_empty_bodies_only(),
+        offending_code: OffendingCode::Matched,
+    }
+    .compile()
+    .unwrap();
+    let tsx_pattern = LanguagePattern {
+        language: Language::Tsx,
+        yaml: typescript_yaml_for_empty_bodies_only(),
+        offending_code: OffendingCode::Matched,
+    }
+    .compile()
+    .unwrap();
+
+    for (file, pattern, empty_catches) in [
+        ("typescript/bad.ts", &pattern, 3),
+        ("tsx/bad.tsx", &tsx_pattern, 1),
+    ] {
+        let source =
+            fs::read_to_string(rules_dir().join("no_swallowed_error/examples").join(file)).unwrap();
+        let flagged: BTreeSet<usize> = pattern
+            .find(&source)
+            .into_iter()
+            .filter(|found| {
+                source
+                    .lines()
+                    .nth(found.line - 1)
+                    .unwrap()
+                    .contains("catch (")
+            })
+            .map(|found| found.line)
+            .collect();
+        let marked = marked_lines(&source);
+
+        assert!(flagged.is_subset(&marked), "{file}: {flagged:?}");
+        assert_eq!(flagged.len(), empty_catches, "{file}: {flagged:?}");
+    }
 }
