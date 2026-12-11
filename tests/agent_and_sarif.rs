@@ -40,6 +40,14 @@ impl Repo {
             .output()
             .unwrap();
         assert!(init.status.success(), "{init:?}");
+        // Git for Windows refuses a path of more than 260 characters unless this is set, and some
+        // tests here write such a path on purpose.
+        let longpaths = Process::new("git")
+            .args(["config", "core.longpaths", "true"])
+            .current_dir(repo.dir.path())
+            .output()
+            .unwrap();
+        assert!(longpaths.status.success(), "{longpaths:?}");
         repo.write(".proctor/config.toml", &format!("[rules]\n{rules}\n"));
         repo
     }
