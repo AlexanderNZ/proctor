@@ -31,7 +31,7 @@ pub fn whole_file(finished: &FinishedCall) -> Option<PathBuf> {
             .is_some_and(|read| read.is_whole())
             .then(|| cwd.join(path)),
         Tool::Shell { command } => {
-            let file = shell_path(cwd, &cat_target(command)?);
+            let file = shell_path(cwd, &cat_target(command)?, cfg!(windows));
             let on_disk = fs::read_to_string(&file).ok()?;
             finished
                 .output_texts
@@ -59,14 +59,15 @@ fn cat_target(command: &str) -> Option<String> {
 
 /// The file that a shell word names. A relative word is relative to `cwd`.
 ///
-/// On Windows the shell is Git Bash, and an agent can write a drive as `/c/`
-/// there (`/c/repo/docs/foundations.md`). Rust reads that as a path on the
-/// current drive, so this turns it into `C:/repo/docs/foundations.md` first.
-/// A word with a drive and `/` (`C:/repo/a.md`) is a Windows path already.
-/// On other systems `/c/...` is an ordinary path.
-fn shell_path(cwd: &Path, word: &str) -> PathBuf {
+/// With `git_bash` set, the shell is Git Bash (the shell of Claude Code on
+/// Windows), where an agent can write a drive as `/c/`
+/// (`/c/repo/docs/foundations.md`). Rust reads that as a path on the current
+/// drive, so this turns it into `C:/repo/docs/foundations.md` first. A word
+/// with a drive and `/` (`C:/repo/a.md`) is a Windows path already. With
+/// `git_bash` unset, `/c/...` is an ordinary path.
+fn shell_path(cwd: &Path, word: &str, git_bash: bool) -> PathBuf {
     match git_bash_drive_path(word) {
-        Some(native) if cfg!(windows) => PathBuf::from(native),
+        Some(native) if git_bash => PathBuf::from(native),
         Some(_) | None => cwd.join(word),
     }
 }
@@ -106,6 +107,30 @@ mod tests {
             ("/c", "C:/"),
         ] {
             assert_eq!(git_bash_drive_path(word).as_deref(), Some(native), "{word}");
+        }
+    }
+
+    #[test]
+    fn a_git_bash_drive_path_is_a_drive_path_only_for_git_bash() {
+        let cwd = Path::new("/repo/dir");
+
+        assert_eq!(
+            shell_path(cwd, "/c/repo/a.md", true),
+            PathBuf::from("C:/repo/a.md")
+        );
+        assert_eq!(
+            shell_path(cwd, "/c/repo/a.md", false),
+            PathBuf::from("/c/repo/a.md")
+        );
+        for git_bash in [true, false] {
+            assert_eq!(
+                shell_path(cwd, "docs/a.md", git_bash),
+                PathBuf::from("/repo/dir/docs/a.md")
+            );
+            assert_eq!(
+                shell_path(cwd, "/tmp/a.md", git_bash),
+                PathBuf::from("/tmp/a.md")
+            );
         }
     }
 
