@@ -59,6 +59,16 @@ impl Repo {
         assert!(add.status.success(), "{add:?}");
     }
 
+    /// Stage every file, so git tracks them.
+    fn add_all(&self) {
+        let add = Process::new("git")
+            .args(["add", "--all"])
+            .current_dir(self.dir.path())
+            .output()
+            .unwrap();
+        assert!(add.status.success(), "{add:?}");
+    }
+
     fn check(&self, args: &[&str]) -> Output {
         Command::cargo_bin("proctor")
             .unwrap()
@@ -268,8 +278,9 @@ fn a_finding_with_a_very_long_path_is_still_at_most_700_characters() {
 /// `count` source files, each with one finding.
 fn many_findings(repo: &Repo, count: usize) {
     for number in 1..=count {
-        repo.track(&format!("src/file_{number:03}.rs"), SWALLOWS);
+        repo.write(&format!("src/file_{number:03}.rs"), SWALLOWS);
     }
+    repo.add_all();
 }
 
 #[test]
@@ -290,7 +301,7 @@ fn a_run_in_the_agent_format_is_at_most_4000_characters_and_says_how_many_findin
     let closing = format!(
         "{left_out} more findings not shown: fix the ones above, then run `proctor check` again\n"
     );
-    assert!(text.ends_with(&closing), "{text}");
+    assert!(text.ends_with(&format!("\n\n{closing}")), "{text}");
     // The findings shown are the first ones, in order.
     assert!(text.contains("at src/file_001.rs:2:5"));
     assert!(text.contains(&format!("at src/file_{shown:03}.rs:2:5")));
@@ -314,28 +325,42 @@ fn the_agent_format_shows_as_many_findings_as_fit_in_4000_characters() {
     assert!(!text.contains("more finding"), "{text}");
     assert!(text.chars().count() <= 4000);
 
-    // One finding too many: the note takes room, so the findings shown are those that fit with it.
-    let repo = Repo::with_rules(R1_REQUIRED);
-    many_findings(&repo, fit + 1);
-    let text = stdout(&repo.check(&["--format", "agent"]));
-    let shown = text.matches("R1 no-swallowed-error").count();
-    let left_out = fit + 1 - shown;
-    assert!(left_out >= 1);
-    assert!(text.chars().count() <= 4000);
-    assert!(
-        text.ends_with(&format!(
-            "{left_out} more finding{} not shown: fix the ones above, then run `proctor check` again\n",
-            if left_out == 1 { "" } else { "s" }
-        )),
-        "{text}"
-    );
-    // Nothing is left out that would have fitted: one more finding (and a note that is one
-    // character shorter at most) would pass the cap.
-    assert!(
-        text.chars().count() + one > 4000,
-        "{}",
-        text.chars().count()
-    );
+    // More findings than fit: the note takes room, so the findings shown are the most that fit
+    // with it. The note is its own line, after a blank line.
+    for total in [fit + 1, fit + 2, 60, 150] {
+        let repo = Repo::with_rules(R1_REQUIRED);
+        many_findings(&repo, total);
+        let text = stdout(&repo.check(&["--format", "agent"]));
+        let shown = most_that_fit(one, total);
+        assert_eq!(
+            text.matches("R1 no-swallowed-error").count(),
+            shown,
+            "{total}"
+        );
+        assert!(
+            text.ends_with(&format!("\n\n{}", note(total - shown))),
+            "{text}"
+        );
+        assert!(text.chars().count() <= 4000);
+    }
+}
+
+/// How many findings of `one` characters each a run shows when `total` exist and not all fit:
+/// the most for which the findings, their blank lines, one more blank line and the note come
+/// to 4000 characters or fewer.
+fn most_that_fit(one: usize, total: usize) -> usize {
+    (1..total)
+        .rev()
+        .find(|&shown| shown * one + (shown - 1) + 1 + note(total - shown).chars().count() <= 4000)
+        .unwrap()
+}
+
+/// The note that says how many findings a run left out.
+fn note(left_out: usize) -> String {
+    let findings = if left_out == 1 { "finding" } else { "findings" };
+    format!(
+        "{left_out} more {findings} not shown: fix the ones above, then run `proctor check` again\n"
+    )
 }
 
 /// Words that tell a reader how to switch a rule off or allow a finding.

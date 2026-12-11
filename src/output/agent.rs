@@ -32,38 +32,43 @@ pub(super) fn agent(findings: &[Finding<'_>]) -> String {
         .filter(|finding| !finding.is_allowed() && finding.level != Level::ReportOnly)
         .map(block)
         .collect();
+    if blocks.is_empty() {
+        return String::new();
+    }
     let shown = how_many_fit(&blocks);
     let mut text = blocks[..shown].join("\n");
     if shown < blocks.len() {
-        if !text.is_empty() {
-            text.push('\n');
-        }
+        // A blank line, then the note.
+        text.push('\n');
         text.push_str(&left_out(blocks.len() - shown));
     }
     text
 }
 
+/// A block holds at most [`FINDING_LIMIT`] characters, and the note about the
+/// findings left out is short, so one block always fits in a run.
+const _: () = assert!(FINDING_LIMIT + 200 < RUN_LIMIT);
+
 /// How many of the first `blocks` fit in [`RUN_LIMIT`] characters, with the
-/// note about the rest when they are not all shown.
+/// note about the rest when they are not all shown. At least one, because one
+/// block always fits. `blocks` is not empty.
 fn how_many_fit(blocks: &[String]) -> usize {
     let lengths: Vec<usize> = blocks.iter().map(|block| block.chars().count()).collect();
     // The characters of the first `shown` blocks, with a blank line (one character) between them.
-    let mut used = (lengths.iter().sum::<usize>() + blocks.len()).saturating_sub(1);
-    for shown in (0..=blocks.len()).rev() {
+    let mut used = lengths.iter().sum::<usize>() + blocks.len() - 1;
+    for shown in (1..=blocks.len()).rev() {
         let note = if shown < blocks.len() {
-            // A blank line before the note, unless the note is all there is.
-            usize::from(shown > 0) + left_out(blocks.len() - shown).chars().count()
+            // A blank line, then the note.
+            1 + left_out(blocks.len() - shown).chars().count()
         } else {
             0
         };
         if used + note <= RUN_LIMIT {
             return shown;
         }
-        if shown > 0 {
-            used -= lengths[shown - 1] + usize::from(shown > 1);
-        }
+        used = used.saturating_sub(lengths[shown - 1] + 1);
     }
-    0
+    1
 }
 
 /// The note that ends a run that left findings out.
