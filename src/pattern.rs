@@ -72,7 +72,9 @@ pub struct Match {
     pub column: usize,
     /// How many characters of the first line the match covers. At least 1.
     pub width: usize,
-    /// The text of the matched code.
+    /// The text of the offending code, for the fingerprint. It is the matched
+    /// code, or the whole call when the match is the word `catch` of a promise
+    /// `.catch(..)`.
     pub code: String,
     /// The name of the innermost function that holds the match, or `None` when
     /// no function holds it.
@@ -119,12 +121,11 @@ impl Pattern {
             .map(|found| {
                 let start = found.start_pos();
                 let function = self.language.enclosing_function(found.get_node());
-                let code = found.text().into_owned();
                 Match {
                     line: start.line() + 1,
                     column: start.column(found.get_node()) + 1,
-                    width: first_line_width(&code),
-                    code,
+                    width: first_line_width(&found.text()),
+                    code: self.language.offending_code(found.get_node()),
                     function,
                 }
             })

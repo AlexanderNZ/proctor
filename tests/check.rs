@@ -1190,6 +1190,33 @@ fn the_same_typescript_catch_in_another_kind_of_function_has_another_fingerprint
 }
 
 #[test]
+fn two_promise_catches_in_one_typescript_function_have_other_fingerprints_and_start_at_catch() {
+    let repo = Repo::with_rules(R1_REQUIRED);
+    repo.track(
+        "src/a.ts",
+        "function f() {\n  a.catch(() => {});\n  b\n    .catch((e) => console.error(e));\n}\n",
+    );
+
+    let output = repo.check(&["--format", "jsonl"]);
+
+    let all = fingerprints(&output);
+    assert_eq!(all.len(), 2, "{all:?}");
+    assert_ne!(all[0], all[1], "{all:?}");
+    // The position stays at the word `catch`, whatever code the fingerprint holds.
+    let positions: Vec<(u64, u64)> = stdout(&output)
+        .lines()
+        .map(|line| {
+            let finding: serde_json::Value = serde_json::from_str(line).unwrap();
+            (
+                finding["line"].as_u64().unwrap(),
+                finding["column"].as_u64().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(positions, [(2, 5), (4, 6)]);
+}
+
+#[test]
 fn a_report_only_finding_that_cannot_be_logged_warns_on_stderr_and_still_exits_0() {
     let repo = Repo::with_rules(R1_REPORT_ONLY);
     repo.track("src/lib.rs", SWALLOWS);

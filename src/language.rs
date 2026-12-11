@@ -103,6 +103,23 @@ impl Language {
             .map(|name| name.text().into_owned())
     }
 
+    /// The text of the offending code of a match that starts at `node`: the
+    /// code that a fingerprint holds. It is the text of `node`, except for the
+    /// word `catch` of a TypeScript promise `.catch(..)`: the finding starts at
+    /// that word, but the offending code is the whole call, with its receiver
+    /// and its callback (docs/design/check-engine.md, "The fingerprint").
+    pub(crate) fn offending_code<D: Doc>(self, node: &Node<'_, D>) -> String {
+        let call = match self {
+            Self::TypeScript | Self::Tsx if node.kind() == "property_identifier" => node
+                .parent()
+                .filter(|member| member.kind() == "member_expression")
+                .and_then(|member| member.parent())
+                .filter(|call| call.kind() == "call_expression"),
+            _ => None,
+        };
+        call.as_ref().unwrap_or(node).text().into_owned()
+    }
+
     /// Every line comment in `source`, in source order. A `//` inside a string
     /// is not a comment.
     #[must_use]
