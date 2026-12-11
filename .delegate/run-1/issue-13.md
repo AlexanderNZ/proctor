@@ -25,3 +25,22 @@ proctor checks itself from here on: proctor's own repository turns R1 on as `req
 
 
 The accepted design that this ticket names is the spec. If the design and the ticket disagree, or the design is wrong, stop and report: the coordinator changes the design first.
+
+## Retry after a failed first attempt (coordinator, 2026-12-11)
+
+A first attempt is on the branch `delegate/run-1-issue-13-failed-1`. Start by cherry-picking exactly these three commits onto your branch, in this order, unchanged: `2dcbd50`, `9218cee`, `8316408`. Don't cherry-pick `be478c3` (a `flake.nix` change: the coordinator owns that file and adds it again if the flake gate needs it) or `1e85686` (it removed the setting below).
+
+**Maintainer's ruling (2026-12-11): the `[check] exclude` setting is accepted.** proctor can't pass its own R1 while R1's deliberately bad examples sit in `src/rules/*/examples/`, and the accepted design had no way to skip files. So `.proctor/config.toml` may hold a `[check]` table with `exclude = [globs]` (repository-relative globs, `*` within one folder, `**` across folders; an invalid glob or an unknown key exits 2), and `docs/design/check-engine.md` records it. The text that `9218cee` wrote into the design is the accepted text; keep it.
+
+Then fix the first review's remaining points, each as a new commit:
+
+1. **The sort must be provable.** A test must fail when the sort of findings is removed. Build an input where the unsorted order differs from the sorted one (for example two rules, or files whose order of discovery differs from path order).
+2. **One rule, one place.** The level words (`required`, `flagged`) live in one place; config parsing, `Level` and the error text all use it.
+3. **The configuration error message** that lists the permitted top-level tables comes from the one list of keys, not a second copy.
+4. **The design's implementer section** (`docs/design/check-engine.md`, "For the implementer") matches the code of this slice, or records each departure: `check::sources`, a `Finding` that borrows the `RuleSpec`, no fingerprint yet (that's #14), and `src/output.rs`.
+
+Known and handled by the coordinator, not this ticket: proctor 0.1.0 in the agents' hooks treats `[rules]` and `[check]` as a broken gate and refuses code search in this repository until a release with this change is installed. Search with scripts if you need to, as the first attempt did. `docs/foundations.md` still mentions `anyhow`; the coordinator updates it.
+
+- [ ] The three cherry-picked commits come first, unchanged
+- [ ] `[check] exclude` is present, documented in the design, and proctor's own `proctor check` passes with R1 required
+- [ ] Points 1-4 above are fixed, each in its own commit

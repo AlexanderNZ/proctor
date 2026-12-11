@@ -112,7 +112,7 @@ There's one hole, and it's worth naming. An agent can change a file through the 
 
 The point is to read the whole document, not to skim the first screen, so the rules are strict. proctor checks them in the after-hook, on the result:
 
-- **A Read that succeeded and returned every line of the file** counts. Asking for the whole file isn't enough: Claude Code's Read tool stops at about 2,000 lines even with no `offset` or `limit`, and a document that long doesn't count from one read. The ticket confirms the shape of Claude Code's Read result from a captured event. If the result reports the file's total line count, proctor compares it with the lines returned. If it doesn't, proctor counts the line-numbered lines in the result and compares them with the file on disk.
+- **A Read that succeeded and returned every line of the file** counts. Asking for the whole file isn't enough: Claude Code's Read tool stops at about 2,000 lines even with no `offset` or `limit`, and a document that long doesn't count from one read. A captured Claude Code 2.1.336 event settles how: the Read result is `{ type: "text", file: { filePath, content, numLines, startLine, totalLines } }`, and a read is complete when `startLine` is 1 and `numLines` equals `totalLines`. (`totalLines` counts the empty line after a final newline.) The request's `offset` and `limit` don't matter; the result decides.
 - **A shell `cat` of the file, on its own, that exits 0** counts, for harnesses that have no Read tool, such as Codex. `cat AGENTS.md | head` doesn't. proctor compares the output with the file on disk, so output the harness shortened doesn't count either.
 - A partial read, a failed read, or a read of some other file changes nothing.
 

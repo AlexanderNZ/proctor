@@ -3,6 +3,8 @@
 # docs/agents/delegation.md § Verification gates. Run it from the
 # repository root inside the dev shell:
 #   nix develop -c scripts/mutants-in-diff <base-ref>
+#   nix develop -c scripts/mutants-in-diff <base-ref> --jobs 2
+# Any arguments after the base ref go to cargo mutants.
 # A surviving mutant in the changed code fails the gate (exit non-zero).
 set -euo pipefail
 
@@ -15,4 +17,5 @@ if [ ! -s "$diff" ]; then
   echo "mutants-in-diff: no change under src/ since $base"
   exit 0
 fi
-exec cargo mutants --in-diff "$diff" --test-tool nextest
+shift
+exec cargo mutants --in-diff "$diff" --test-tool nextest "$@"

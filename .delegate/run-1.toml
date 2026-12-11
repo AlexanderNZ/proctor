@@ -31,9 +31,9 @@ gates = [
   # checks the run branch against it before the merge.
   { name = "nextest", command = "nix develop -c cargo nextest run" },
   { name = "flake", command = "nix flake check" },
-  # Mutation testing of this ticket's own src/ changes. In assure mode the
-  # ticket branch starts from the run tip, so run-branch...HEAD is the ticket.
-  { name = "mutants", command = "nix develop -c scripts/mutants-in-diff delegate/run-1" },
+  # No per-ticket mutation gate (maintainer, 2026-12-11): it cost about 50
+  # minutes a ticket. The run branch is mutation-tested once, in CI, on its
+  # pull request, before the merge (docs/agents/delegation.md).
 ]
 # docs/agents/delegation.md § Hotspots. Cargo.toml and Cargo.lock are not
 # listed: a ticket may add a dependency that an accepted design names
@@ -59,7 +59,7 @@ Notes for each proctor ticket:
 - Your working directory is the run worktree. Run git there as plain `git ...`. Never run `git checkout`, `git switch` or `git commit` in another checkout.
 - Read AGENTS.md, docs/agents/delegation.md, docs/foundations.md, the design that the ticket names, and the ticket before you start. The design is the spec.
 - A behaviour change starts with a failing test. Show it red, then green, and put the red output in your report. Tests run the built `proctor` binary (assert_cmd) and check what a user or a harness sees.
-- Run only the tests that your change touches, for example `nix develop -c cargo nextest run --test hook_pre_tool`. The engine runs the full gates after you finish, including `cargo mutants` on your src/ changes: kill each surviving mutant with a test, or list it in your report with a reason.
+- Run only the tests that your change touches, for example `nix develop -c cargo nextest run --test hook_pre_tool`. The engine runs the full gates after you finish. Mutation testing runs once on the whole run branch, in CI, before the merge: write tests that fail when the behaviour is broken, as if every mutant will be checked.
 - `nix flake check` sees only files that git tracks. `git add` each new file.
 - Commit each green slice at once. The engine counts only committed work.
 - Cargo.toml and Cargo.lock: you may add or remove only a dependency that the accepted design names, pinned as the design says, with a one-line reason comment above it. Any other change there is a stop-and-report.
@@ -154,3 +154,11 @@ id = "issue-20"
 text-file = "run-1/issue-20.md"
 stack = "rust"
 blocked-by = ["issue-13"]
+
+# Added 2026-12-11 by a plan change: the Codex exit-status gap from the
+# review of #8. Rule 1 keeps issue-11's text fixed, so this is a new ticket.
+[[tickets]]
+id = "codex-failed-shell"
+text-file = "run-1/codex-failed-shell.md"
+stack = "rust"
+blocked-by = ["issue-11"]
