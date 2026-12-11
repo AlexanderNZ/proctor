@@ -19,6 +19,7 @@
 
 use std::collections::BTreeSet;
 use std::fs;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 use assert_fs::TempDir;
@@ -102,13 +103,20 @@ fn pattern_problems(
     let mut problems = Vec::new();
     for (name, must_flag) in [("bad", true), ("good", false)] {
         let file = example_file(rule, language, name);
-        let Ok(source) = fs::read_to_string(rules_dir.join(&file)) else {
-            problems.push(format!(
-                "{}: the rule claims {} but has no {file}",
-                rule.id,
-                language.name()
-            ));
-            continue;
+        let source = match fs::read_to_string(rules_dir.join(&file)) {
+            Ok(source) => source,
+            Err(error) if error.kind() == ErrorKind::NotFound => {
+                problems.push(format!(
+                    "{}: the rule claims {} but has no {file}",
+                    rule.id,
+                    language.name()
+                ));
+                continue;
+            }
+            Err(error) => {
+                problems.push(format!("{}: cannot read {file}: {error}", rule.id));
+                continue;
+            }
         };
         let expected: BTreeSet<usize> = if must_flag {
             marked_lines(&source)
@@ -197,6 +205,24 @@ fn a_rule_that_claims_a_language_with_no_good_example_fails() {
             "no-swallowed-error: the rule claims rust but has no no_swallowed_error/examples/rust/good.rs"
         ]
     );
+}
+
+#[test]
+fn an_example_that_cannot_be_read_fails_with_the_read_error_not_a_missing_file() {
+    let copy = copy_of_rules();
+    // A file that is not UTF-8 exists, so the error is not "not found".
+    fs::write(copy.child(R1_BAD).path(), [0xff, 0xfe, b'\n']).unwrap();
+
+    let problems = example_problems(REGISTRY, copy.path());
+
+    assert_eq!(problems.len(), 1, "{problems:?}");
+    assert!(
+        problems[0].starts_with(
+            "no-swallowed-error: cannot read no_swallowed_error/examples/rust/bad.rs: "
+        ),
+        "{problems:?}"
+    );
+    assert!(problems[0].contains("UTF-8"), "{problems:?}");
 }
 
 #[test]
