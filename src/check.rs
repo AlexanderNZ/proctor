@@ -62,6 +62,18 @@ pub struct Source {
     pub text: String,
 }
 
+impl Source {
+    /// The text of line `number`, counted from 1, without its line break. It is
+    /// empty for a number past the last line.
+    #[must_use]
+    pub fn line(&self, number: usize) -> &str {
+        self.text
+            .lines()
+            .nth(number.saturating_sub(1))
+            .unwrap_or_default()
+    }
+}
+
 /// Something that stops the check from running: git, the disk or a pattern.
 #[derive(Debug, PartialEq, Eq)]
 pub struct CheckError(String);
@@ -256,6 +268,8 @@ pub fn find<'a>(
                     path: &source.path,
                     line: found.line,
                     column: found.column,
+                    width: found.width,
+                    line_text: source.line(found.line),
                     fingerprint: Fingerprint::of(
                         entry.rule.id,
                         &source.path,

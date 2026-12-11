@@ -1,9 +1,11 @@
-//! How findings are written out. The `concise` and `jsonl` formats exist so far
-//! (docs/design/check-engine.md, "One finding, four readers").
+//! How findings are written out. The `full`, `concise` and `jsonl` formats exist
+//! so far (docs/design/check-engine.md, "One finding, four readers").
 
 use std::fmt::Write as _;
 use std::time::Duration;
 
+use annotate_snippets::renderer::DecorStyle;
+use annotate_snippets::{AnnotationKind, Group, Level as Severity, Renderer, Snippet};
 use clap::ValueEnum;
 use serde::Serialize;
 
@@ -17,19 +19,102 @@ const SCHEMA: &str = "proctor.finding/1";
 /// full, so a new format is a compile error until it is handled.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 pub enum Format {
+    /// Like a compiler error: the code with the problem underlined, the fix and
+    /// a pointer to `proctor explain`. For a person at a terminal.
+    Full,
     /// One line per finding, for logs and scripts.
     Concise,
     /// One JSON object per line, for other tools and the findings log.
     Jsonl,
 }
 
-/// The findings in the order given, in `format`.
+impl Format {
+    /// The format that `check` uses when the command line names none: `full`
+    /// for a person at a terminal, and `concise` for a pipe or a file.
+    #[must_use]
+    pub fn default_for(stdout_is_terminal: bool) -> Self {
+        if stdout_is_terminal {
+            Self::Full
+        } else {
+            Self::Concise
+        }
+    }
+}
+
+/// The findings in the order given, in `format`. The `full` format holds ANSI
+/// colour codes: the caller writes it through a stream that strips them when the
+/// output is not a terminal, or when colour is off.
 #[must_use]
 pub fn render(format: Format, findings: &[Finding<'_>]) -> String {
     match format {
+        Format::Full => full(findings),
         Format::Concise => concise(findings),
         Format::Jsonl => jsonl(findings),
     }
+}
+
+/// One block per finding, in the order given, each followed by a blank line:
+///
+/// ```text
+/// error[R1]: the error is matched and dropped
+///  --> src/lib.rs:2:5
+///   |
+/// 2 |     if let Err(_) = r {}
+///   |     ^^^^^^^^^^^^^^^^^^^^
+///   |
+/// help: handle the error, return it with `?`, or say in code why it's safe to ignore
+/// see: proctor explain no-swallowed-error
+/// ```
+///
+/// A required finding is an `error`, a flagged one a `warning`, and a
+/// report-only one `report-only`. An allowed finding has no block.
+fn full(findings: &[Finding<'_>]) -> String {
+    let renderer = Renderer::styled().decor_style(DecorStyle::Ascii);
+    let mut text = String::new();
+    for finding in findings.iter().filter(|finding| !finding.is_allowed()) {
+        let rule = finding.rule;
+        let severity = match finding.level {
+            Level::Required => Severity::ERROR,
+            Level::Flagged => Severity::WARNING,
+            Level::ReportOnly => Severity::NOTE.with_name(finding.level.word()),
+        };
+        let (start, end) = underline(finding);
+        let report = [
+            severity.primary_title(rule.message).id(rule.code).element(
+                Snippet::source(finding.line_text)
+                    .line_start(finding.line)
+                    .path(finding.path)
+                    .annotation(AnnotationKind::Primary.span(start..end)),
+            ),
+            Group::with_title(Severity::HELP.secondary_title(rule.fix)),
+            Group::with_title(
+                Severity::NOTE
+                    .with_name("see")
+                    .secondary_title(format!("proctor explain {}", rule.id)),
+            ),
+        ];
+        text.push_str(&renderer.render(&report));
+        text.push_str(
+            "
+
+",
+        );
+    }
+    text
+}
+
+/// The bytes of `finding.line_text` to underline: from its column, for its
+/// width, and no further than the end of the line.
+fn underline(finding: &Finding<'_>) -> (usize, usize) {
+    let line = finding.line_text;
+    let byte_of = |character: usize| {
+        line.char_indices()
+            .nth(character)
+            .map_or(line.len(), |(byte, _)| byte)
+    };
+    let start = byte_of(finding.column.saturating_sub(1));
+    let end = byte_of(finding.column.saturating_sub(1) + finding.width);
+    (start, end.max(start))
 }
 
 /// One line per finding, in the order given:
@@ -135,4 +220,18 @@ pub fn summary(findings: &[Finding<'_>], files: usize, elapsed: Duration) -> Str
         allowed.len(),
         elapsed.as_secs_f64()
     )
+}
+
+#[cfg(test)]
+mod tests {
+    //! A unit test of a pure function: the default format depends on whether stdout is a
+    //! terminal, which a test of the built binary cannot make without a pseudo-terminal.
+
+    use super::*;
+
+    #[test]
+    fn the_default_format_is_full_at_a_terminal_and_concise_when_piped() {
+        assert_eq!(Format::default_for(true), Format::Full);
+        assert_eq!(Format::default_for(false), Format::Concise);
+    }
 }

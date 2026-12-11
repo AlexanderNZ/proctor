@@ -100,10 +100,20 @@ impl Repo {
 
     /// Run `proctor check` with `args` in `directory` of the repository.
     fn check_in(&self, directory: &str, args: &[&str]) -> Output {
+        self.check_with_env(directory, args, &[])
+    }
+
+    /// Run `proctor check` with `env` set. The colour variables of the caller are removed first,
+    /// so a test does not depend on the terminal that runs it.
+    fn check_with_env(&self, directory: &str, args: &[&str], env: &[(&str, &str)]) -> Output {
         Command::cargo_bin("proctor")
             .unwrap()
             .arg("check")
             .args(args)
+            .env_remove("NO_COLOR")
+            .env_remove("CLICOLOR")
+            .env_remove("CLICOLOR_FORCE")
+            .envs(env.iter().copied())
             .env("XDG_STATE_HOME", self.state.path())
             .current_dir(self.path().join(directory))
             .output()
@@ -1337,4 +1347,327 @@ fn no_allow_comment_is_read_while_no_rule_is_on() {
     let loud = Repo::with_rules(R1_FLAGGED);
     loud.track("src/lib.rs", &allowed_above(comment));
     assert!(stdout(&loud.check(&[])).contains("A2[allow-names-unknown-rule]"));
+}
+
+/// What `--format full` prints for `SWALLOWS` at `src/lib.rs`, with colour off. Worked out by
+/// hand from how the Rust compiler shows an error: the title with the rule's code, the place,
+/// the code with the problem underlined, the fix as `help:`, and the pointer to `explain`.
+const SWALLOWS_FULL: &str = "\
+error[R1]: the error is matched and dropped
+ --> src/lib.rs:2:5
+  |
+2 |     if let Err(_) = r {}
+  |     ^^^^^^^^^^^^^^^^^^^^
+  |
+help: handle the error, return it with `?`, or say in code why it's safe to ignore
+see: proctor explain no-swallowed-error
+
+";
+
+/// What `--format full` prints for a copy of R1's `bad.rs` at `src/bad.rs`, with colour off.
+/// Each block was read against the marked line of the example: the line number, the column
+/// where the underline starts, and the first line of the dropped handler under it.
+const BAD_RS_FULL: &str = "\
+error[R1]: the error is matched and dropped
+ --> src/bad.rs:9:9
+  |
+9 |         Err(_) => {} // proctor: expect
+  |         ^^^^^^^^^^^^
+  |
+help: handle the error, return it with `?`, or say in code why it's safe to ignore
+see: proctor explain no-swallowed-error
+
+error[R1]: the error is matched and dropped
+  --> src/bad.rs:16:9
+   |
+16 |         Err(_) => (), // proctor: expect
+   |         ^^^^^^^^^^^^^
+   |
+help: handle the error, return it with `?`, or say in code why it's safe to ignore
+see: proctor explain no-swallowed-error
+
+error[R1]: the error is matched and dropped
+  --> src/bad.rs:23:9
+   |
+23 |         Err(error) => { // proctor: expect
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+help: handle the error, return it with `?`, or say in code why it's safe to ignore
+see: proctor explain no-swallowed-error
+
+error[R1]: the error is matched and dropped
+  --> src/bad.rs:33:9
+   |
+33 |         Err(e) if input.is_empty() => {} // proctor: expect
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+help: handle the error, return it with `?`, or say in code why it's safe to ignore
+see: proctor explain no-swallowed-error
+
+error[R1]: the error is matched and dropped
+  --> src/bad.rs:41:9
+   |
+41 |         Result::Err(_) => {} // proctor: expect
+   |         ^^^^^^^^^^^^^^^^^^^^
+   |
+help: handle the error, return it with `?`, or say in code why it's safe to ignore
+see: proctor explain no-swallowed-error
+
+error[R1]: the error is matched and dropped
+  --> src/bad.rs:46:5
+   |
+46 |     if let Err(_) = cache.remove(key) {} // proctor: expect
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+help: handle the error, return it with `?`, or say in code why it's safe to ignore
+see: proctor explain no-swallowed-error
+
+error[R1]: the error is matched and dropped
+  --> src/bad.rs:50:5
+   |
+50 |     if let Err(_) = cache.remove(key) { // proctor: expect
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+help: handle the error, return it with `?`, or say in code why it's safe to ignore
+see: proctor explain no-swallowed-error
+
+error[R1]: the error is matched and dropped
+  --> src/bad.rs:59:9
+   |
+59 |         Err(error) => println!(\"cannot read {path}: {error}\"), // proctor: expect
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+help: handle the error, return it with `?`, or say in code why it's safe to ignore
+see: proctor explain no-swallowed-error
+
+error[R1]: the error is matched and dropped
+  --> src/bad.rs:66:9
+   |
+66 |         Err(error) => { // proctor: expect
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+help: handle the error, return it with `?`, or say in code why it's safe to ignore
+see: proctor explain no-swallowed-error
+
+error[R1]: the error is matched and dropped
+  --> src/bad.rs:75:9
+   |
+75 |         Err(error) => { // proctor: expect
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+help: handle the error, return it with `?`, or say in code why it's safe to ignore
+see: proctor explain no-swallowed-error
+
+error[R1]: the error is matched and dropped
+  --> src/bad.rs:83:5
+   |
+83 |     if let Err(error) = queue.push(job) { // proctor: expect
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+help: handle the error, return it with `?`, or say in code why it's safe to ignore
+see: proctor explain no-swallowed-error
+
+error[R1]: the error is matched and dropped
+  --> src/bad.rs:90:5
+   |
+90 |     if let Err(error) = queue.push(job) { // proctor: expect
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+help: handle the error, return it with `?`, or say in code why it's safe to ignore
+see: proctor explain no-swallowed-error
+
+error[R1]: the error is matched and dropped
+  --> src/bad.rs:96:5
+   |
+96 |     fs::remove_file(path).ok(); // proctor: expect
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+help: handle the error, return it with `?`, or say in code why it's safe to ignore
+see: proctor explain no-swallowed-error
+
+error[R1]: the error is matched and dropped
+   --> src/bad.rs:100:5
+    |
+100 |     fs::read_dir(dir) // proctor: expect
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |
+help: handle the error, return it with `?`, or say in code why it's safe to ignore
+see: proctor explain no-swallowed-error
+
+";
+
+#[test]
+fn the_full_format_of_the_rule_example_matches_the_saved_example() {
+    let repo = Repo::with_rules(R1_REQUIRED);
+    repo.track("src/bad.rs", &example(R1_BAD));
+
+    let output = repo.check(&["--format", "full"]);
+
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(stdout(&output), BAD_RS_FULL);
+}
+
+#[test]
+fn the_full_format_shows_the_code_underlined_with_the_fix_and_the_explain_pointer() {
+    let repo = Repo::with_rules(R1_REQUIRED);
+    repo.track("src/lib.rs", SWALLOWS);
+
+    let output = repo.check(&["--format", "full"]);
+
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(stdout(&output), SWALLOWS_FULL);
+}
+
+const ESCAPE: char = '\u{1b}';
+
+#[test]
+fn colour_is_off_when_the_output_is_not_a_terminal() {
+    let repo = Repo::with_rules(R1_REQUIRED);
+    repo.track("src/lib.rs", SWALLOWS);
+
+    let output = repo.check(&["--format", "full"]);
+
+    assert!(!stdout(&output).contains(ESCAPE), "{}", stdout(&output));
+}
+
+#[test]
+fn colour_is_on_when_the_environment_forces_it_so_the_off_cases_below_are_real() {
+    let repo = Repo::with_rules(R1_REQUIRED);
+    repo.track("src/lib.rs", SWALLOWS);
+
+    let output = repo.check_with_env("", &["--format", "full"], &[("CLICOLOR_FORCE", "1")]);
+
+    assert!(stdout(&output).contains(ESCAPE), "{}", stdout(&output));
+    // The colour changes how the text looks, not what it says.
+    let plain: String = stdout(&output)
+        .split(ESCAPE)
+        .enumerate()
+        .map(|(index, part)| {
+            if index == 0 {
+                part
+            } else {
+                part.split_once('m').map_or(part, |(_, text)| text)
+            }
+        })
+        .collect();
+    assert_eq!(plain, SWALLOWS_FULL);
+}
+
+#[test]
+fn no_color_in_the_environment_turns_colour_off() {
+    let repo = Repo::with_rules(R1_REQUIRED);
+    repo.track("src/lib.rs", SWALLOWS);
+
+    let output = repo.check_with_env(
+        "",
+        &["--format", "full"],
+        &[("CLICOLOR_FORCE", "1"), ("NO_COLOR", "1")],
+    );
+
+    assert_eq!(stdout(&output), SWALLOWS_FULL);
+}
+
+#[test]
+fn the_no_color_flag_turns_colour_off() {
+    let repo = Repo::with_rules(R1_REQUIRED);
+    repo.track("src/lib.rs", SWALLOWS);
+
+    let output = repo.check_with_env(
+        "",
+        &["--format", "full", "--no-color"],
+        &[("CLICOLOR_FORCE", "1")],
+    );
+
+    assert_eq!(stdout(&output), SWALLOWS_FULL);
+}
+
+#[test]
+fn a_flagged_finding_is_a_warning_and_a_report_only_finding_is_marked_report_only() {
+    let flagged = Repo::with_rules(R1_FLAGGED);
+    flagged.track("src/lib.rs", SWALLOWS);
+    assert!(stdout(&flagged.check(&["--format", "full"])).starts_with("warning[R1]: "));
+
+    let report_only = Repo::with_rules(R1_REPORT_ONLY);
+    report_only.track("src/lib.rs", SWALLOWS);
+    let output = report_only.check(&["--format", "full", "--include-report-only"]);
+    assert!(
+        stdout(&output).starts_with("report-only[R1]: "),
+        "{}",
+        stdout(&output)
+    );
+}
+
+#[test]
+fn the_full_format_underlines_from_the_column_when_a_wide_character_comes_first() {
+    let repo = Repo::with_rules(R1_REQUIRED);
+    repo.track(
+        "src/lib.rs",
+        "fn drop_it(r: Result<(), E>) {\n    /* é */ if let Err(_) = r {}\n}\n",
+    );
+
+    let output = repo.check(&["--format", "full"]);
+
+    assert_eq!(
+        stdout(&output),
+        "\
+error[R1]: the error is matched and dropped
+ --> src/lib.rs:2:13
+  |
+2 |     /* é */ if let Err(_) = r {}
+  |             ^^^^^^^^^^^^^^^^^^^^
+  |
+help: handle the error, return it with `?`, or say in code why it's safe to ignore
+see: proctor explain no-swallowed-error
+
+"
+    );
+}
+
+#[test]
+fn the_full_format_has_no_block_for_an_allowed_finding() {
+    let repo = Repo::with_rules(R1_REQUIRED);
+    repo.track("src/lib.rs", &allowed_above(ALLOW_R1));
+
+    let output = repo.check(&["--format", "full"]);
+
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(stdout(&output), "");
+}
+
+#[test]
+fn the_pointer_of_a_finding_about_an_allow_comment_leads_to_an_explanation() {
+    let repo = Repo::with_rules(R1_REQUIRED);
+    repo.track(
+        "src/lib.rs",
+        &allowed_above("// proctor: allow no-swallowed-error"),
+    );
+
+    let output = repo.check(&["--format", "full"]);
+
+    let text = stdout(&output);
+    assert!(text.contains("error[A1]: "), "{text}");
+    assert!(
+        text.contains("see: proctor explain allow-needs-reason\n"),
+        "{text}"
+    );
+    let explained = Command::cargo_bin("proctor")
+        .unwrap()
+        .args(["explain", "allow-needs-reason"])
+        .output()
+        .unwrap();
+    assert_eq!(explained.status.code(), Some(0));
+}
+
+#[test]
+fn the_full_format_shows_a_finding_far_down_a_file_with_its_own_line_number() {
+    let repo = Repo::with_rules(R1_REQUIRED);
+    let filler = "// padding\n".repeat(40);
+    repo.track("src/lib.rs", &format!("{filler}{SWALLOWS}"));
+
+    let output = repo.check(&["--format", "full"]);
+
+    let text = stdout(&output);
+    assert!(text.contains(" --> src/lib.rs:42:5\n"), "{text}");
+    assert!(text.contains("42 |     if let Err(_) = r {}\n"), "{text}");
+    assert!(!text.contains("padding"), "{text}");
 }

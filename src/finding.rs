@@ -62,6 +62,12 @@ pub struct Finding<'a> {
     pub line: usize,
     /// The column, counted from 1 in characters.
     pub column: usize,
+    /// How many characters of its first line the finding covers, for the `full`
+    /// format to underline. At least 1.
+    pub width: usize,
+    /// The text of the line where the finding starts, without its line break,
+    /// for the `full` format to show.
+    pub line_text: &'a str,
     /// The id of the finding across edits.
     pub fingerprint: Fingerprint,
     /// The reason of the `allow` comment that covers the finding, or `None`

@@ -70,6 +70,8 @@ pub struct Match {
     pub line: usize,
     /// The column, counted from 1 in characters.
     pub column: usize,
+    /// How many characters of the first line the match covers. At least 1.
+    pub width: usize,
     /// The text of the matched code.
     pub code: String,
     /// The name of the innermost function that holds the match, or `None` when
@@ -117,15 +119,25 @@ impl Pattern {
             .map(|found| {
                 let start = found.start_pos();
                 let function = self.language.enclosing_function(found.get_node());
+                let code = found.text().into_owned();
                 Match {
                     line: start.line() + 1,
                     column: start.column(found.get_node()) + 1,
-                    code: found.text().into_owned(),
+                    width: first_line_width(&code),
+                    code,
                     function,
                 }
             })
             .collect()
     }
+}
+
+/// The characters of the first line of `code`, and at least 1, so that a span is never empty.
+pub(crate) fn first_line_width(code: &str) -> usize {
+    code.lines()
+        .next()
+        .map_or(0, |line| line.chars().count())
+        .max(1)
 }
 
 /// The error and each of its causes, joined, because ast-grep puts the detail

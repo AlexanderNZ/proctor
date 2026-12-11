@@ -9,6 +9,7 @@ use crate::check::Source;
 use crate::config::EnabledRule;
 use crate::finding::{Finding, Fingerprint, Level};
 use crate::language::LineComment;
+use crate::pattern::first_line_width;
 use crate::rules::{REGISTRY, RuleKind, RuleSpec};
 
 /// What the three rules about `allow` comments explain.
@@ -133,6 +134,8 @@ pub fn apply<'a>(
                 path: &source.path,
                 line: comment.line,
                 column: comment.column,
+                width: first_line_width(&comment.text),
+                line_text: source.line(comment.line),
                 fingerprint: Fingerprint::of(
                     rule.id,
                     &source.path,

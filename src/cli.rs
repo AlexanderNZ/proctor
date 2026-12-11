@@ -5,9 +5,11 @@
 //! `--version`. A hook always exits 0: a harness reads a deny from stdout.
 
 use std::ffi::OsString;
-use std::io::Write;
+use std::io::{IsTerminal, Write};
 use std::process::ExitCode;
 
+use anstream::AutoStream;
+use anstream::ColorChoice;
 use clap::{Parser, Subcommand};
 
 use crate::config::Environment;
@@ -46,9 +48,14 @@ enum Command {
         /// exit code stays the same, and they are still written to the log.
         #[arg(long)]
         include_report_only: bool,
-        /// How to write the findings.
-        #[arg(long, value_enum, default_value = "concise")]
-        format: Format,
+        /// How to write the findings. The default is `full` when stdout is a
+        /// terminal, and `concise` when it is not.
+        #[arg(long, value_enum)]
+        format: Option<Format>,
+        /// Write no colour, whatever the terminal is. Colour is also off when
+        /// stdout is not a terminal and when `NO_COLOR` is set.
+        #[arg(long)]
+        no_color: bool,
     },
     /// Print the long explanation of a rule: what it catches, why it matters, and examples.
     ///
@@ -101,12 +108,20 @@ where
                     strict,
                     include_report_only,
                     format,
+                    no_color,
                 },
-        }) => run_check(check::Options {
-            strict,
-            include_report_only,
-            format,
-        }),
+        }) => {
+            let stdout = std::io::stdout();
+            let format = format.unwrap_or_else(|| Format::default_for(stdout.is_terminal()));
+            run_check(
+                check::Options {
+                    strict,
+                    include_report_only,
+                    format,
+                },
+                no_color,
+            )
+        }
         Ok(Cli {
             command: Command::Explain { slug },
         }) => run_explain(&slug),
@@ -118,7 +133,7 @@ where
     }
 }
 
-fn run_check(options: check::Options) -> ExitCode {
+fn run_check(options: check::Options, no_color: bool) -> ExitCode {
     let report = match std::env::current_dir() {
         Ok(cwd) => check::run(&cwd, options, &Environment::from_process()),
         Err(error) => check::Report {
@@ -127,8 +142,16 @@ fn run_check(options: check::Options) -> ExitCode {
             exit_code: 2,
         },
     };
+    // The stream takes the colour codes out of the text when the output is not a
+    // terminal or `NO_COLOR` is set, and turns them into console calls on old Windows.
+    let colour = if no_color {
+        ColorChoice::Never
+    } else {
+        ColorChoice::Auto
+    };
+    let mut stdout = AutoStream::new(std::io::stdout(), colour);
     // A closed stream leaves the exit code as the only signal.
-    let _ = std::io::stdout().write_all(report.stdout.as_bytes());
+    let _ = stdout.write_all(report.stdout.as_bytes());
     let _ = std::io::stderr().write_all(report.stderr.as_bytes());
     ExitCode::from(report.exit_code)
 }

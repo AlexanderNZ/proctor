@@ -101,6 +101,8 @@ The log lives on the machine that ran the check, and in CI that machine is throw
 
 `proctor explain no-swallowed-error` prints the rule's full story: what it catches, why it matters, a bad and a good example, and where the idea comes from. The help text inside the SARIF output is the same text, so there's one explanation per rule, not two that drift.
 
+It knows every rule that a finding can name: the rules a repository can turn on, and the three rules about `allow` comments, so that each `see:` line leads to a page. A slug that no rule has is an error: the command exits 2 and lists the known slugs on stderr.
+
 ## Proctor checks proctor
 
 proctor's own repository turns each rule on the moment that rule supports Rust, and CI runs the freshly built `proctor check` on proctor itself. If proctor can't pass its own rules, it shouldn't ask anyone else to.
@@ -114,6 +116,7 @@ The shape of the code. You can skip this section if you're not building it.
  ├── cli.rs           # ~ the `check` command
 +├── check.rs         # `run`; `sources` finds the files; `find` runs the enabled rules and sorts
 +├── allow.rs         # the `allow` comments: mark the findings they cover, add the findings about the comments
++├── explain.rs       # `proctor explain`: the explanation of one rule, by slug
 +├── finding.rs       # Finding, Fingerprint, Level
 +├── hash.rs          # the SHA-256 hex digest that markers, the log folder and fingerprints share
 +├── log.rs           # the findings log: where it is, its date, and the append
@@ -123,9 +126,9 @@ The shape of the code. You can skip this section if you're not building it.
 ```
 
 ```rust
-pub struct Finding<'a> { pub rule: &'a RuleSpec, pub level: Level, pub path: &'a str, pub line: usize, pub column: usize, pub fingerprint: Fingerprint, pub allow_reason: Option<String> }
+pub struct Finding<'a> { pub rule: &'a RuleSpec, pub level: Level, pub path: &'a str, pub line: usize, pub column: usize, pub width: usize, pub line_text: &'a str, pub fingerprint: Fingerprint, pub allow_reason: Option<String> }
 pub enum Level { Required, Flagged, ReportOnly }   // `off` rules never run
-pub enum Format { Concise, Jsonl }
+pub enum Format { Full, Concise, Jsonl }
 pub struct RuleSpec { pub id: &'static str, pub code: &'static str, pub summary: &'static str, pub message: &'static str, pub fix: &'static str, pub explain: &'static str, pub kind: RuleKind }
 pub enum RuleKind { Pattern(&'static [LanguagePattern]), Allow }   // docs/design/pattern-rules.md; more kinds later; `Allow` marks the three rules about `allow` comments, which are not in the registry
 ```
@@ -134,8 +137,9 @@ The first slice differs from the first sketch of this design in these places:
 
 - **A `Finding` borrows its `RuleSpec`.** The rule's message and fix are in one place, and a finding holds only where it is. There is no `Location` type: the path, line and column are fields of the finding.
 - **No `RuleId`.** The rule's slug is its `RuleSpec::id`.
-- **Only `--strict`, `--format` and `--include-report-only` exist.** `PATH` and `--no-color` come with the slices that need them. `--format` knows `concise` (the default) and `jsonl`; `full`, `agent` and `sarif` come with their slices.
-- **One output module, `output.rs`.** It holds `Format`, `concise`, `jsonl` and the summary line. It becomes a folder with one module per format when a third format arrives. The summary counts every level, and counts report-only findings that were not printed. It counts the findings that an `allow` comment covers apart from the others, as `allowed`: `1 finding (1 required, 0 flagged, 0 report-only) in 2 files, 1 allowed, 0.21s`. `concise` prints no line for an allowed finding.
+- **Only `--strict`, `--format`, `--include-report-only` and `--no-color` exist.** `PATH` comes with the slice that needs it. `--format` knows `full`, `concise` and `jsonl`; `agent` and `sarif` come with their slices. With no `--format`, `check` uses `full` when stdout is a terminal and `concise` when it is not (`Format::default_for`).
+- **A `Finding` holds what `full` shows.** `width` is how many characters of its first line the finding covers, so the format knows how much to underline. `line_text` is that line, borrowed from the source, so the format needs no lookup of the file. A finding that spans lines is underlined on its first line only.
+- **One output module, `output.rs`.** It holds `Format`, `full`, `concise`, `jsonl` and the summary line. The design said it becomes a folder when a third format arrives; `full` is the third, and the module stays one file while it is short. The split changes no behaviour. The summary counts every level, and counts report-only findings that were not printed. It counts the findings that an `allow` comment covers apart from the others, as `allowed`: `1 finding (1 required, 0 flagged, 0 report-only) in 2 files, 1 allowed, 0.21s`. `concise` and `full` print nothing for an allowed finding.
 - **`check::run` takes the environment** (`config::Environment`), so the log goes to the state folder of the caller and a test can choose it.
 - **The level words are spelled once,** in `Level::word`. The configuration, the error text and the summary line use it.
 - **The permitted top-level keys are one list** in `config.rs`, and the error for an unknown key is made from it.
@@ -164,7 +168,9 @@ Each later format and rule brings its own tests.
 - **`annotate-snippets`**, pinned to 0.12, draws the compiler-style underlined code for the `full` format. rustc and cargo use it. ruff keeps its own copy because a new release changed its look once, so we pin it and test its output.
 - **`anstream` and `anstyle`** handle colour properly: off when the output isn't a terminal, off when `NO_COLOR` is set, right on Windows. clap already uses `anstyle`.
 
-Both arrive with the ticket that adds the `full` format.
+`annotate-snippets` and `anstream` arrived with the ticket that added the `full` format. `anstyle` did not become a direct dependency: `annotate-snippets` and `anstream` already bring it, and proctor names none of its types.
+
+**How colour works.** `full` always renders with colour codes. `cli` writes stdout through `anstream::AutoStream`, which strips the codes unless stdout is a terminal that can show them. `NO_COLOR` and `CLICOLOR` are read by `anstream`; `--no-color` forces the strip. The `Report` of `check::run` holds the text with its codes, so the output is chosen in one place.
 
 ## Not in this design
 
