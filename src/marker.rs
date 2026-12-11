@@ -73,11 +73,7 @@ impl MarkerStore {
         if let (Some(directory), Some(gate_dir)) =
             (self.read_dir(gate, session), self.gate_dir(gate))
         {
-            create_file(
-                &directory,
-                &gate_dir,
-                &sha256_hex(&[file.as_text().as_bytes()]),
-            );
+            create_file(&directory, &gate_dir, &read_marker_name(file));
         }
     }
 
@@ -121,11 +117,9 @@ impl MarkerStore {
         files
             .iter()
             .filter(|file| {
-                !directory.as_ref().is_some_and(|directory| {
-                    directory
-                        .join(sha256_hex(&[file.as_text().as_bytes()]))
-                        .exists()
-                })
+                !directory
+                    .as_ref()
+                    .is_some_and(|directory| directory.join(read_marker_name(file)).exists())
             })
             .collect()
     }
@@ -160,6 +154,11 @@ fn key(session: &SessionKey) -> String {
         &[0u8],
         session.agent_id().as_bytes(),
     ])
+}
+
+/// The file name of the read marker of one file: the SHA-256 of its path.
+fn read_marker_name(file: &RepoPath) -> String {
+    sha256_hex(&[file.as_text().as_bytes()])
 }
 
 fn create_dir(directory: &Path) -> std::io::Result<()> {

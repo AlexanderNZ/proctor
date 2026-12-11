@@ -136,7 +136,11 @@ mod tests {
             .unwrap()
             .map(|entry| entry.unwrap().path())
             .collect();
-        assert_eq!(folders.len(), 1, "one folder for one repository: {folders:?}");
+        assert_eq!(
+            folders.len(),
+            1,
+            "one folder for one repository: {folders:?}"
+        );
         let files: Vec<_> = fs::read_dir(&folders[0])
             .unwrap()
             .map(|entry| entry.unwrap().path())

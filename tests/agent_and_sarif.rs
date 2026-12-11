@@ -399,14 +399,11 @@ fn findings_with_one_longer(repo: &Repo, count: usize, tuned: usize, pad: usize)
 /// not with an underflow in a subtraction. This happens when the agent words of a rule grow
 /// until a block of one finding is too long for the cap of a run.
 fn boundary(whole: usize, part: usize, slack: usize, what: &str) -> usize {
-    whole
-        .checked_sub(part)
-        .filter(|&left| left >= slack)
-        .unwrap_or_else(|| {
-            panic!(
-                "{what}: {part} of {whole} characters are used, so there is no room for the {slack} below the boundary; use fewer findings or shorter agent words"
-            )
-        })
+    assert!(
+        whole >= part + slack,
+        "{what}: {part} of {whole} characters are used, so there is no room for the {slack} below the boundary; use fewer findings or shorter agent words"
+    );
+    whole - part
 }
 
 /// The characters of one block, found from a run of one finding.

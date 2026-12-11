@@ -127,6 +127,9 @@ const RULES_KEY: &str = "rules";
 /// The top-level key of the table of `check` settings.
 const CHECK_KEY: &str = "check";
 
+/// The key of the `[check]` table that lists the files that `check` skips.
+const EXCLUDE_KEY: &str = "exclude";
+
 /// The top-level keys of the repository file besides `gate`, which this reader
 /// does not own.
 const REPOSITORY_KEYS: &[&str] = &[RULES_KEY, CHECK_KEY];
@@ -322,12 +325,12 @@ fn excluded_paths(table: Option<&toml::Value>) -> Result<ExcludedPaths, String> 
     let Some(table) = table.as_table() else {
         return Err("`check` must be a table: write `[check]`".to_owned());
     };
-    if let Some(key) = table.keys().find(|key| key.as_str() != "exclude") {
+    if let Some(key) = table.keys().find(|key| key.as_str() != EXCLUDE_KEY) {
         return Err(format!(
-            "check.{key}: unknown key; the table holds `exclude`"
+            "check.{key}: unknown key; the table holds `{EXCLUDE_KEY}`"
         ));
     }
-    let Some(exclude) = table.get("exclude") else {
+    let Some(exclude) = table.get(EXCLUDE_KEY) else {
         return Ok(ExcludedPaths::none());
     };
     let globs: Option<Vec<String>> = exclude.as_array().and_then(|globs| {
@@ -337,7 +340,9 @@ fn excluded_paths(table: Option<&toml::Value>) -> Result<ExcludedPaths, String> 
             .collect()
     });
     let Some(globs) = globs else {
-        return Err("check.exclude: must be a list of globs, each one text".to_owned());
+        return Err(format!(
+            "check.{EXCLUDE_KEY}: must be a list of globs, each one text"
+        ));
     };
     ExcludedPaths::try_from(globs)
 }
