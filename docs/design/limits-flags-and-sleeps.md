@@ -194,7 +194,7 @@ One ticket per rule, each covering every language the rule has patterns for. The
 The coordinator (the maintainer's lead agent, which alone may change these files) makes two edits to other documents:
 
 - **`docs/foundations.md`:** a rule covers every supported language, except a language where the problem it checks for doesn't exist, as for R7b in C#. The rule's explanation says why.
-- **[Pattern rules](pattern-rules.md):** the sentence that leaves `let _ =` to "R2: check every result" points at this document's R2 section, and § Languages gets the same exception as foundations.
+- **[Pattern rules](pattern-rules.md):** the sentence that leaves `let _ =` to R2 points at this document's R2 section, and names R2 "use every result", as this document does, and § Languages gets the same exception as foundations.
 
 ## Not in this design
 
