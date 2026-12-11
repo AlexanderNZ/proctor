@@ -31,7 +31,9 @@ pub fn whole_file(finished: &FinishedCall) -> Option<PathBuf> {
             .is_some_and(|read| read.is_whole())
             .then(|| cwd.join(path)),
         Tool::Shell { command } => {
-            let file = shell_path(cwd, &cat_target(command)?, cfg!(windows));
+            let file = // On Windows, read the word as Git Bash would: that is the shell
+            // Claude Code uses there.
+            shell_path(cwd, &cat_target(command)?, cfg!(windows));
             let on_disk = fs::read_to_string(&file).ok()?;
             finished
                 .output_texts
@@ -59,15 +61,18 @@ fn cat_target(command: &str) -> Option<String> {
 
 /// The file that a shell word names. A relative word is relative to `cwd`.
 ///
-/// With `git_bash` set, the shell is Git Bash (the shell of Claude Code on
-/// Windows), where an agent can write a drive as `/c/`
-/// (`/c/repo/docs/foundations.md`). Rust reads that as a path on the current
-/// drive, so this turns it into `C:/repo/docs/foundations.md` first. A word
-/// with a drive and `/` (`C:/repo/a.md`) is a Windows path already. With
-/// `git_bash` unset, `/c/...` is an ordinary path.
-fn shell_path(cwd: &Path, word: &str, git_bash: bool) -> PathBuf {
+/// proctor assumes that on Windows the shell is Git Bash, the shell of Claude
+/// Code there, so with `windows` set a word is read as Git Bash reads it. An
+/// agent can write a drive as `/c/` there (`/c/repo/docs/foundations.md`).
+/// Rust reads that as a path on the current drive, so this turns it into
+/// `C:/repo/docs/foundations.md` first. A word with a drive and `/`
+/// (`C:/repo/a.md`) is a Windows path already. With `windows` unset, `/c/...`
+/// is an ordinary path. A shell that is not Git Bash (PowerShell, cmd) is not
+/// supported (docs/design/read-first-gate.md, "What counts as reading a
+/// file").
+fn shell_path(cwd: &Path, word: &str, windows: bool) -> PathBuf {
     match git_bash_drive_path(word) {
-        Some(native) if git_bash => PathBuf::from(native),
+        Some(native) if windows => PathBuf::from(native),
         Some(_) | None => cwd.join(word),
     }
 }
@@ -111,7 +116,7 @@ mod tests {
     }
 
     #[test]
-    fn a_git_bash_drive_path_is_a_drive_path_only_for_git_bash() {
+    fn a_git_bash_drive_path_is_a_drive_path_only_on_windows() {
         let cwd = Path::new("/repo/dir");
 
         assert_eq!(
@@ -122,13 +127,13 @@ mod tests {
             shell_path(cwd, "/c/repo/a.md", false),
             PathBuf::from("/c/repo/a.md")
         );
-        for git_bash in [true, false] {
+        for windows in [true, false] {
             assert_eq!(
-                shell_path(cwd, "docs/a.md", git_bash),
+                shell_path(cwd, "docs/a.md", windows),
                 PathBuf::from("/repo/dir/docs/a.md")
             );
             assert_eq!(
-                shell_path(cwd, "/tmp/a.md", git_bash),
+                shell_path(cwd, "/tmp/a.md", windows),
                 PathBuf::from("/tmp/a.md")
             );
         }
