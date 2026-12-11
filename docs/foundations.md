@@ -92,7 +92,7 @@ These follow the research recommendations and need no new ruling. Any line can b
 
 ## Rule and language decisions (2026-12-10)
 
-- **A rule ticket covers every supported language.** The rule is the unit of work and a language is a translation of it, so one ticket holds one rule's whole context. A ticket that adds a language adds the patterns of every existing rule for it.
+- **A rule ticket covers every supported language.** The rule is the unit of work and a language is a translation of it, so one ticket holds one rule's whole context. A ticket that adds a language adds the patterns of every existing rule for it. The one exception is a language where the problem a rule checks for doesn't exist, as for R7b `no-call-without-timeout` in C#, whose `HttpClient` has a 100-second default timeout. The rule then has no pattern for that language, and its explanation says why (`docs/design/limits-flags-and-sleeps.md`).
 - **Rust is the first language of the check engine,** so proctor checks its own code from the first rule. Java and TypeScript follow, then C#.
 - **proctor builds proctor from its last release.** Agents working on proctor are gated by the released binary (installed by a consumer configuration), never by the binary they are changing. proctor's CI also runs the freshly built `proctor check` on proctor itself.
 - **The plan is the accepted design document.** Work starts from a design in `docs/design/` that a maintainer accepted. Tickets are slices of an accepted design, and a delegate run implements a batch of them.

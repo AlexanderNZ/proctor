@@ -1,6 +1,6 @@
 # Design: limits, flag arguments and sleeps (R7a, R7b, F2, F7), and why R2 is a different kind of rule
 
-Status: **proposed**, waiting for maintainer approval.
+Status: **accepted** 2026-12-12, with the false-alarm bar below. It adds no dependency. A change to the design is a change to this document first.
 
 This design adds four code rules. Each one is a **pattern**: a shape that proctor looks for in the code's **syntax tree**, the structure a compiler builds from the text (this is a loop, this is a function call). The [pattern rules design](pattern-rules.md) built the engine for patterns and the first rule, R1 ("never swallow an error"). These four rules use that engine as it is.
 
@@ -180,7 +180,7 @@ A case that needs different imports from the good file can't share it, so it's t
 
 ## Turning the rules on
 
-- **In other repositories:** proctor never turns a rule on by itself. The advice for each new rule is to run it as `report-only` for about a week, read the log, and move it to its recommended level only if false alarms are rare. The suggested bar is fewer than one false alarm in ten findings; the maintainer decides it.
+- **In other repositories:** proctor never turns a rule on by itself. The advice for each new rule is to run it as `report-only` for about a week, read the log, and move it to its recommended level only if false alarms are rare: fewer than one false alarm in ten findings (the maintainer's bar, 2026-12-12).
 - **In proctor's own repository:** each rule is turned on at its recommended level in the ticket that adds it, as R1 is in proctor's own configuration. The check engine design's "proctor checks proctor" makes this a deliberate exception to "no rule goes straight to failing builds". Any case already in proctor's code is fixed, or given an `allow` with a reason, in the same ticket.
 
 ## The work

@@ -55,7 +55,7 @@ We don't write the parser or the pattern language ourselves. proctor embeds **as
 | TypeScript | `.ts`, `.mts`, `.cts`, `.tsx` | Third, with #19 |
 | C# | `.cs` | Fourth, with #20 |
 
-The rule is the unit of work and a language is a translation of it. A ticket that adds a **rule** adds it for every supported language. A ticket that adds a **language** brings every existing rule to it.
+The rule is the unit of work and a language is a translation of it. A ticket that adds a **rule** adds it for every supported language. A ticket that adds a **language** brings every existing rule to it. The one exception is a language where the problem a rule checks for doesn't exist, as for R7b in C#: the rule has no pattern there, and its explanation says why ([limits, flags and sleeps](limits-flags-and-sleeps.md)).
 
 ## What a rule is made of
 
@@ -102,7 +102,7 @@ The words of a finding live in `rule.rs`, not in the YAML, so each rule says thi
 - an `Err` arm, or `if let Err` body, that only logs: `println!`, `eprintln!`, `log::…!`, `tracing::…!`;
 - `.ok();` on its own line, which turns a failure into nothing and throws it away.
 
-It deliberately does **not** flag `let _ = something();`. That's Rust's way of saying "I'm ignoring this on purpose", and whether you're allowed to is a different rule (R2: check every result).
+It deliberately does **not** flag `let _ = something();`. That's Rust's way of saying "I'm ignoring this on purpose", and whether you're allowed to is a different rule (R2: use every result), which needs a design of its own ([limits, flags and sleeps](limits-flags-and-sleeps.md#r2-a-different-kind-of-rule) says why).
 
 **In Java, TypeScript and C#**, each language's ticket makes the same sentence precise:
 - an empty `catch`, or one that only logs;
