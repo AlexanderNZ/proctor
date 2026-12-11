@@ -25,7 +25,7 @@ use std::path::{Path, PathBuf};
 use assert_fs::TempDir;
 use assert_fs::prelude::*;
 use proctor::language::Language;
-use proctor::pattern::LanguagePattern;
+use proctor::pattern::{LanguagePattern, OffendingCode};
 use proctor::rules::{REGISTRY, RuleKind, RuleSpec};
 
 /// The comment that ends each line a `bad` example must flag.
@@ -333,8 +333,11 @@ fn problems_with_rust_yaml(yaml: &'static str) -> Vec<String> {
 
 /// The problems of R1 when `yaml` is its only pattern, for `language`.
 fn problems_with_yaml(language: Language, yaml: &'static str) -> Vec<String> {
-    let patterns: &'static [LanguagePattern] =
-        Box::leak(Box::new([LanguagePattern { language, yaml }]));
+    let patterns: &'static [LanguagePattern] = Box::leak(Box::new([LanguagePattern {
+        language,
+        yaml,
+        offending_code: OffendingCode::Matched,
+    }]));
     let registry = [RuleSpec {
         kind: RuleKind::Pattern(patterns),
         ..REGISTRY[0]

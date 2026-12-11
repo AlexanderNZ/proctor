@@ -118,24 +118,19 @@ impl Language {
             .map(|name| name.text().into_owned())
     }
 
-    /// The text of the offending code of a match that starts at `node`: the
-    /// code that a fingerprint holds. It is the text of `node`, except for a
-    /// TypeScript match that sits directly in a member expression that is the
-    /// callee of a call, as the word `catch` of a promise `.catch(..)` does:
-    /// the finding starts at that word, but the offending code is the whole
-    /// call, with its receiver and its callback
-    /// (docs/design/check-engine.md, "The fingerprint"). Today only R1 makes
-    /// such a match.
-    pub(crate) fn offending_code<D: Doc>(self, node: &Node<'_, D>) -> String {
-        let call = match self {
+    /// The call that `node` is the method word of, as the word `catch` of
+    /// `job.catch(..)`: a TypeScript node that sits directly in a member
+    /// expression that is the callee of a call. `None` for any other node, and
+    /// for a language whose call shape this does not know.
+    pub(crate) fn call_of_method_word<'r, D: Doc>(self, node: &Node<'r, D>) -> Option<Node<'r, D>> {
+        match self {
             Self::TypeScript | Self::Tsx => node
                 .parent()
                 .filter(|member| member.kind() == "member_expression")
                 .and_then(|member| member.parent())
                 .filter(|call| call.kind() == "call_expression"),
             _ => None,
-        };
-        call.as_ref().unwrap_or(node).text().into_owned()
+        }
     }
 
     /// Every line comment in `source`, in source order. A `//` inside a string

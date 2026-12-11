@@ -8,16 +8,34 @@ use std::collections::HashMap;
 use std::fmt;
 
 use ast_grep_config::{DeserializeEnv, RuleCore, SerializableRule, SerializableRuleCore};
+use ast_grep_core::{Doc, Node};
 use ast_grep_language::LanguageExt;
 use serde::Deserialize;
 
 use crate::language::Language;
+
+/// What a finding's fingerprint holds as the offending code of a match.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OffendingCode {
+    /// The text of the matched node.
+    Matched,
+    /// The text of the call that the matched node is the method word of, when
+    /// it is one: the finding starts at the word, as the word `catch` of a
+    /// promise `.catch(..)`, but the fingerprint holds the whole call, with its
+    /// receiver and its arguments (docs/design/check-engine.md, "The
+    /// fingerprint"). A match that is not the method word of a call, and a
+    /// language with no such call shape, keep the matched text.
+    EnclosingCall,
+}
 
 /// The shape of a rule in one language: ast-grep YAML, built into the binary.
 #[derive(Debug, Clone, Copy)]
 pub struct LanguagePattern {
     pub language: Language,
     pub yaml: &'static str,
+    /// What the fingerprint holds as the offending code. The rule decides: no
+    /// language and no word makes a match fingerprint a whole call by itself.
+    pub offending_code: OffendingCode,
 }
 
 /// The keys that a pattern YAML can hold. The language comes from the
@@ -60,6 +78,7 @@ impl std::error::Error for PatternError {}
 )]
 pub struct Pattern {
     language: Language,
+    offending_code: OffendingCode,
     matcher: RuleCore,
 }
 
@@ -73,8 +92,8 @@ pub struct Match {
     /// How many characters of the first line the match covers. At least 1.
     pub width: usize,
     /// The text of the offending code, for the fingerprint. It is the matched
-    /// code, or the whole call when the match is the word `catch` of a promise
-    /// `.catch(..)` (see `Language::offending_code`).
+    /// code, or the whole call when the pattern asks for it
+    /// ([`OffendingCode::EnclosingCall`]).
     pub code: String,
     /// The name of the innermost function that holds the match, or `None` when
     /// no function holds it.
@@ -106,6 +125,7 @@ impl LanguagePattern {
             .map_err(|e| error(error_chain(&e)))?;
         Ok(Pattern {
             language: self.language,
+            offending_code: self.offending_code,
             matcher,
         })
     }
@@ -125,11 +145,22 @@ impl Pattern {
                     line: start.line() + 1,
                     column: start.column(found.get_node()) + 1,
                     width: first_line_width(&found.text()),
-                    code: self.language.offending_code(found.get_node()),
+                    code: self.code_of(found.get_node()),
                     function,
                 }
             })
             .collect()
+    }
+}
+
+impl Pattern {
+    /// The offending code of a match that starts at `node`.
+    fn code_of<D: Doc>(&self, node: &Node<'_, D>) -> String {
+        let call = match self.offending_code {
+            OffendingCode::Matched => None,
+            OffendingCode::EnclosingCall => self.language.call_of_method_word(node),
+        };
+        call.as_ref().unwrap_or(node).text().into_owned()
     }
 }
 
@@ -152,4 +183,70 @@ fn error_chain(error: &dyn std::error::Error) -> String {
         cause = inner.source();
     }
     text
+}
+
+#[cfg(test)]
+mod tests {
+    //! Unit tests of a pure function: `Pattern::find` reads a source text and
+    //! returns matches. The fingerprint code of a match has no output of its own
+    //! that a test of the binary can reach with a second rule.
+
+    use super::*;
+
+    /// The word of a method call, as a shape that a later rule can have.
+    const METHOD_WORD: &str = "rule:\n  kind: property_identifier\n  regex: '^then$'\n  inside:\n    kind: member_expression\n    inside:\n      kind: call_expression\n";
+
+    #[test]
+    fn a_typescript_method_call_word_fingerprints_the_word_unless_its_rule_asks_for_the_call() {
+        let source = "job.then(() => done());\n";
+
+        for language in [Language::TypeScript, Language::Tsx] {
+            let pattern = LanguagePattern {
+                language,
+                yaml: METHOD_WORD,
+                offending_code: OffendingCode::Matched,
+            }
+            .compile()
+            .unwrap();
+
+            let codes: Vec<String> = pattern.find(source).into_iter().map(|m| m.code).collect();
+
+            assert_eq!(codes, ["then"], "{language:?}");
+        }
+    }
+
+    #[test]
+    fn a_pattern_that_asks_for_the_call_fingerprints_the_whole_call_of_a_method_word() {
+        let source = "job.then(() => done());\n";
+
+        for language in [Language::TypeScript, Language::Tsx] {
+            let pattern = LanguagePattern {
+                language,
+                yaml: METHOD_WORD,
+                offending_code: OffendingCode::EnclosingCall,
+            }
+            .compile()
+            .unwrap();
+
+            let codes: Vec<String> = pattern.find(source).into_iter().map(|m| m.code).collect();
+
+            assert_eq!(codes, ["job.then(() => done())"], "{language:?}");
+        }
+    }
+
+    #[test]
+    fn a_match_that_is_not_a_method_word_keeps_its_own_text_even_when_the_call_is_asked_for() {
+        let source = "try { run(); } catch (e) {}\n";
+        let pattern = LanguagePattern {
+            language: Language::TypeScript,
+            yaml: "rule:\n  kind: catch_clause\n",
+            offending_code: OffendingCode::EnclosingCall,
+        }
+        .compile()
+        .unwrap();
+
+        let codes: Vec<String> = pattern.find(source).into_iter().map(|m| m.code).collect();
+
+        assert_eq!(codes, ["catch (e) {}"]);
+    }
 }

@@ -1,7 +1,7 @@
 //! The name, words and patterns of R1 `no-swallowed-error`.
 
 use crate::language::Language;
-use crate::pattern::LanguagePattern;
+use crate::pattern::{LanguagePattern, OffendingCode};
 use crate::rules::{AgentWords, RuleKind, RuleSpec};
 
 pub const RULE: RuleSpec = RuleSpec {
@@ -19,24 +19,33 @@ pub const RULE: RuleSpec = RuleSpec {
         LanguagePattern {
             language: Language::Rust,
             yaml: include_str!("rust.yml"),
+            offending_code: OffendingCode::Matched,
         },
         LanguagePattern {
             language: Language::Java,
             yaml: include_str!("java.yml"),
+            offending_code: OffendingCode::Matched,
         },
         // TypeScript and TSX share one YAML: their grammars give the same node
         // kinds for what the rule matches, and each has its own examples.
         LanguagePattern {
             language: Language::TypeScript,
             yaml: include_str!("typescript.yml"),
+            // The promise `.catch(..)` match is the word `catch`: two of them in one
+            // function are two findings, so the fingerprint holds the whole call.
+            offending_code: OffendingCode::EnclosingCall,
         },
         LanguagePattern {
             language: Language::Tsx,
             yaml: include_str!("typescript.yml"),
+            // The promise `.catch(..)` match is the word `catch`: two of them in one
+            // function are two findings, so the fingerprint holds the whole call.
+            offending_code: OffendingCode::EnclosingCall,
         },
         LanguagePattern {
             language: Language::CSharp,
             yaml: include_str!("csharp.yml"),
+            offending_code: OffendingCode::Matched,
         },
     ]),
 };
