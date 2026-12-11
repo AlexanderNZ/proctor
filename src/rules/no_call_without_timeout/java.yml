@@ -1,0 +1,43 @@
+# R7b no-call-without-timeout, in Java: a java.net.http request built with no
+# `.timeout(..)`. Its default is to wait forever. `HttpClient` itself has no
+# reply timeout, so it is not flagged. The words of a finding are in rule.rs.
+# The examples are the tests.
+rule:
+  # The start of the chain, `HttpRequest.newBuilder(..)`.
+  kind: method_invocation
+  all:
+    - has:
+        field: object
+        regex: '^HttpRequest$'
+    - has:
+        field: name
+        regex: '^newBuilder$'
+    # The chain reaches `.build()`.
+    - inside:
+        matches: call-named-build
+        stopBy:
+          not:
+            matches: chain-link
+    # The chain sets no `.timeout(..)`.
+    - not:
+        inside:
+          matches: call-named-timeout
+          stopBy:
+            not:
+              matches: chain-link
+
+utils:
+  # A method call on the result of the call before it. An argument list ends
+  # the chain.
+  chain-link:
+    kind: method_invocation
+  call-named-build:
+    kind: method_invocation
+    has:
+      field: name
+      regex: '^build$'
+  call-named-timeout:
+    kind: method_invocation
+    has:
+      field: name
+      regex: '^timeout$'

@@ -18,9 +18,16 @@ pub const RULE: RuleSpec = RuleSpec {
         message: "this HTTP client or call can wait forever for a reply",
         fix: "give it a timeout",
     },
-    kind: RuleKind::Pattern(&[LanguagePattern {
-        language: Language::Rust,
-        yaml: include_str!("rust.yml"),
-        offending_code: OffendingCode::Matched,
-    }]),
+    kind: RuleKind::Pattern(&[
+        LanguagePattern {
+            language: Language::Rust,
+            yaml: include_str!("rust.yml"),
+            offending_code: OffendingCode::Matched,
+        },
+        LanguagePattern {
+            language: Language::Java,
+            yaml: include_str!("java.yml"),
+            offending_code: OffendingCode::Matched,
+        },
+    ]),
 };
