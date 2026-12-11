@@ -988,6 +988,24 @@ fn the_same_java_catch_in_another_method_or_a_constructor_has_another_fingerprin
 }
 
 #[test]
+fn the_same_java_catch_in_a_constructor_and_in_an_initializer_block_has_another_fingerprint() {
+    let repo = Repo::with_rules(R1_REQUIRED);
+    let catch =
+        "{\n        try {\n            g();\n        } catch (RuntimeException e) {}\n    }\n";
+    // An initializer block is no method and no constructor, so no function name
+    // belongs to it. Only the constructor name can set the two catches apart.
+    repo.track(
+        "src/A.java",
+        &format!("class A {{\n    A() {catch}    {catch}}}\n"),
+    );
+
+    let all = fingerprints(&repo.check(&["--format", "jsonl"]));
+
+    assert_eq!(all.len(), 2, "{all:?}");
+    assert_ne!(all[0], all[1], "{all:?}");
+}
+
+#[test]
 fn a_report_only_finding_that_cannot_be_logged_warns_on_stderr_and_still_exits_0() {
     let repo = Repo::with_rules(R1_REPORT_ONLY);
     repo.track("src/lib.rs", SWALLOWS);
