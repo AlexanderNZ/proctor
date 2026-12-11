@@ -52,7 +52,7 @@ We don't write the parser or the pattern language ourselves. proctor embeds **as
 |---|---|---|
 | Rust | `.rs` | First. proctor is written in Rust, so it can check itself from day one. |
 | Java | `.java` | Second, with #18 |
-| TypeScript | `.ts`, `.mts`, `.cts`, `.tsx` | Its own ticket |
+| TypeScript | `.ts`, `.mts`, `.cts`, `.tsx` | Third, with #19 |
 | C# | `.cs` | Its own ticket |
 
 The rule is the unit of work and a language is a translation of it. A ticket that adds a **rule** adds it for every supported language. A ticket that adds a **language** brings every existing rule to it.
@@ -67,6 +67,7 @@ src/rules/no_swallowed_error/
 ├── explain.md       # the long explanation that `proctor explain` prints
 ├── rust.yml         # the shape, in Rust
 ├── java.yml         # the shape, in Java (added with Java)
+├── typescript.yml   # the shape, in TypeScript and TSX (added with TypeScript)
 └── examples/
     ├── rust/bad.rs  # code the rule must catch; each line it must flag ends with `// proctor: expect`
     └── rust/good.rs # code the rule must leave alone
@@ -114,6 +115,13 @@ It deliberately does **not** flag `let _ = something();`. That's Rust's way of s
 - A comment never counts as handling. So a `catch` whose only content is a `TODO` or `FIXME` comment is caught by the same shape as an empty one; the examples have a case for each.
 - *Does not rethrow* means that no `throw` statement is anywhere in the body, at any depth. A `catch` of `Exception` or `Throwable`, alone, in a multi-catch or with the `java.lang.` prefix, with no `throw`, is a finding whatever else the body does. A narrower type that does real work is not.
 
+**How TypeScript does it (#19).** `.ts`, `.mts` and `.cts` files are read with the TypeScript grammar, and `.tsx` files with the TSX grammar, because the first cannot read JSX. They are two languages (`typescript` and `tsx`) with their own examples. They share one YAML, `typescript.yml`, because the two grammars give the same node kinds for what the rule matches. A finding of a `catch` starts at the `catch` keyword, so a marker goes at the end of the line that holds `catch`.
+
+- *Only logs* means that the body holds nothing but comments and calls that log: any call on `console`, or a call on an object named `log`, `logger`, `LOG` or `LOGGER` (also `this.logger`).
+- A comment never counts as handling, so a `catch` whose only content is a `TODO` or `FIXME` comment is caught by the same shape as an empty one.
+- *A bare `catch`* is a `catch { … }` with no name for the error. It cannot look at the error, so with no `throw` statement anywhere in its body, at any depth, it is a finding whatever else the body does. TypeScript has no exception types in a `catch`, so there is no `Exception` or `Throwable` case. A `catch (e)` that names the error and does real work, such as returning a fallback value, is not a finding.
+- *A promise `.catch`* is a call `.catch(callback)` whose callback is an arrow function or a function expression with an empty body, a body that holds only comments and logging, or (for an arrow function) a call that only logs. The finding starts at the word `catch`, not at the start of the call chain, so a chain over many lines gives the line of its `catch`, and an `allow` comment goes on the line before it. `.then(a, b)` and `.catch(handler)` with a named handler are not findings.
+
 ## A deliberate exception, said in code
 
 R1's fix says "or say in code why it's safe to ignore", so there has to be a way to say it. Without one, a single wrong finding on a required rule blocks the build for good, and people switch the whole rule off instead.
@@ -155,8 +163,9 @@ The results go in this document, one row per ticket, so a jump shows which langu
 |---|---|---|---|---|
 | #13 `proctor check` reports R1 | Rust | 6.5 MiB (6,783,168 bytes) | 29.8 ms ± 4.3 ms | 27.2 ms ± 18.3 ms |
 | #18 Java joins proctor and brings R1 | Rust, Java | 7.1 MiB (7,492,880 bytes) | 30.2 ms ± 3.9 ms | 23.1 ms ± 3.0 ms |
+| #19 TypeScript joins proctor and brings R1 | Rust, Java, TypeScript, TSX | 9.9 MiB (10,398,064 bytes) | 29.8 ms ± 6.1 ms | 21.8 ms ± 5.0 ms |
 
-How the rows were measured: `cargo build --release` on macOS (arm64) with the default release profile, then `hyperfine -N --warmup 10 --runs 200` (mean ± standard deviation). The hook call is `proctor hook pre-tool` with a code-search call on stdin, in a repository whose `.proctor/config.toml` holds one gate that denies the call, so the call reads the configuration and prints a refusal. In every row, both times are inside the 50 millisecond budget. The Java grammar adds about 0.6 MiB and no measurable start-up time. A start-up time on macOS includes the system's check of a new binary, so a Linux time can be lower.
+How the rows were measured: `cargo build --release` on macOS (arm64) with the default release profile, then `hyperfine -N --warmup 10 --runs 200` (mean ± standard deviation). The hook call is `proctor hook pre-tool` with a code-search call on stdin, in a repository whose `.proctor/config.toml` holds one gate that denies the call, so the call reads the configuration and prints a refusal. In every row, both times are inside the 50 millisecond budget. The Java grammar adds about 0.6 MiB and no measurable start-up time. The TypeScript and TSX grammars add about 2.8 MiB, and no measurable start-up time or hook-call time. A start-up time on macOS includes the system's check of a new binary, so a Linux time can be lower.
 
 ## For the implementer
 
@@ -169,7 +178,7 @@ How the rows were measured: `cargo build --release` on macOS (arm64) with the de
 ```
 
 ```rust
-pub enum Language { Rust, Java /* TypeScript, Tsx, CSharp arrive with their tickets */ }
+pub enum Language { Rust, Java, TypeScript, Tsx /* CSharp arrives with its ticket */ }
 pub struct LanguagePattern { pub language: Language, pub yaml: &'static str }
 ```
 

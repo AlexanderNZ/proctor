@@ -24,6 +24,55 @@ const R1_GOOD: &str = "src/rules/no_swallowed_error/examples/rust/good.rs";
 const R1_JAVA_BAD: &str = "src/rules/no_swallowed_error/examples/java/bad.java";
 const R1_JAVA_GOOD: &str = "src/rules/no_swallowed_error/examples/java/good.java";
 
+const R1_TS_BAD: &str = "src/rules/no_swallowed_error/examples/typescript/bad.ts";
+const R1_TS_GOOD: &str = "src/rules/no_swallowed_error/examples/typescript/good.ts";
+const R1_TSX_BAD: &str = "src/rules/no_swallowed_error/examples/tsx/bad.tsx";
+const R1_TSX_GOOD: &str = "src/rules/no_swallowed_error/examples/tsx/good.tsx";
+
+/// The line and column of each finding that a copy of R1's `bad.ts` gives. Each pair was worked
+/// out by hand from the marked lines of the example: the line of the marker, and the column of
+/// the `catch` that starts the finding (7 after `} ` in a method, 9 in a nested block, 8 in a
+/// call chain).
+const BAD_TS_PLACES: [(usize, usize); 21] = [
+    (10, 7),
+    (16, 7),
+    (23, 7),
+    (29, 7),
+    (37, 7),
+    (45, 7),
+    (53, 7),
+    (61, 7),
+    (69, 7),
+    (77, 7),
+    (87, 7),
+    (95, 7),
+    (103, 7),
+    (115, 9),
+    (121, 9),
+    (125, 9),
+    (129, 9),
+    (133, 9),
+    (139, 9),
+    (143, 9),
+    (151, 8),
+];
+
+/// The same for a copy of R1's `bad.tsx`.
+const BAD_TSX_PLACES: [(usize, usize); 4] = [(14, 8), (20, 7), (26, 7), (34, 7)];
+
+/// The concise output of R1 at each of `places` (line, column) in `path`.
+fn r1_concise(path: &str, places: &[(usize, usize)]) -> String {
+    places
+        .iter()
+        .map(|(line, column)| {
+            format!(
+                "{path}:{line}:{column}: required R1[no-swallowed-error] {R1_MESSAGE}; fix: {R1_FIX}\n"
+            )
+        })
+        .collect::<Vec<_>>()
+        .concat()
+}
+
 const R1_MESSAGE: &str = "the error is matched and dropped";
 const R1_FIX: &str = "handle the error, return it with `?`, or say in code why it's safe to ignore";
 
@@ -519,6 +568,123 @@ fn a_copy_of_the_java_good_example_has_no_finding() {
 }
 
 #[test]
+fn a_copy_of_the_typescript_bad_example_reports_every_marked_case_and_exits_1() {
+    let repo = Repo::with_rules(R1_REQUIRED);
+    repo.track("src/bad.ts", &example(R1_TS_BAD));
+
+    let output = repo.check(&[]);
+
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(stdout(&output), r1_concise("src/bad.ts", &BAD_TS_PLACES));
+}
+
+#[test]
+fn a_copy_of_the_typescript_good_example_has_no_finding() {
+    let repo = Repo::with_rules(R1_REQUIRED);
+    repo.track("src/good.ts", &example(R1_TS_GOOD));
+
+    let output = repo.check(&[]);
+
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(stdout(&output), "");
+}
+
+#[test]
+fn a_copy_of_the_tsx_bad_example_reports_every_marked_case_and_exits_1() {
+    let repo = Repo::with_rules(R1_REQUIRED);
+    repo.track("src/Bad.tsx", &example(R1_TSX_BAD));
+
+    let output = repo.check(&[]);
+
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(stdout(&output), r1_concise("src/Bad.tsx", &BAD_TSX_PLACES));
+}
+
+#[test]
+fn a_copy_of_the_tsx_good_example_has_no_finding() {
+    let repo = Repo::with_rules(R1_REQUIRED);
+    repo.track("src/Good.tsx", &example(R1_TSX_GOOD));
+
+    let output = repo.check(&[]);
+
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(stdout(&output), "");
+}
+
+#[test]
+fn ts_mts_and_cts_files_are_read_as_typescript() {
+    let repo = Repo::with_rules(R1_REQUIRED);
+    let source = "try {\n  run();\n} catch (e) {}\n";
+    repo.track("src/a.ts", source);
+    repo.track("src/b.mts", source);
+    repo.track("src/c.cts", source);
+
+    let output = repo.check(&[]);
+
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(
+        stdout(&output),
+        ["src/a.ts", "src/b.mts", "src/c.cts"]
+            .iter()
+            .map(|path| r1_concise(path, &[(3, 3)]))
+            .collect::<String>()
+    );
+}
+
+#[test]
+fn a_tsx_file_is_read_with_the_grammar_that_reads_jsx() {
+    // The TypeScript grammar cannot read this JSX, and then it does not find the `catch` after it.
+    let repo = Repo::with_rules(R1_REQUIRED);
+    let source = "export function view() {\n  const el = <p>hi</p>;\n  try {\n    run();\n  } catch (e) {}\n  return el;\n}\n";
+    repo.track("src/view.tsx", source);
+
+    let output = repo.check(&[]);
+
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(stdout(&output), r1_concise("src/view.tsx", &[(5, 5)]));
+}
+
+#[test]
+fn typescript_code_is_not_read_in_a_file_with_another_extension() {
+    let repo = Repo::with_rules(R1_REQUIRED);
+    repo.track("notes.txt", &example(R1_TS_BAD));
+    repo.track("src/script.js", "try { run(); } catch (e) {}\n");
+
+    let output = repo.check(&[]);
+
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(stdout(&output), "");
+}
+
+#[test]
+fn a_block_comment_is_not_an_allow_comment_in_typescript() {
+    let repo = Repo::with_rules(R1_REQUIRED);
+    repo.track(
+        "src/block.ts",
+        "try {\n  run();\n/* proctor: allow no-swallowed-error: the block form is not an allow */\n} catch (e) {}\n",
+    );
+
+    let output = repo.check(&[]);
+
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(stdout(&output), r1_concise("src/block.ts", &[(4, 3)]));
+}
+
+#[test]
+fn a_reasoned_allow_comment_covers_a_typescript_catch_and_a_promise_catch() {
+    let repo = Repo::with_rules(R1_REQUIRED);
+    repo.track(
+        "src/allowed.ts",
+        "export function f(job: Promise<void>) {\n  try {\n    run();\n  // proctor: allow no-swallowed-error: run fails when the cache is cold, which is normal\n  } catch (e) {}\n  job\n    .then(next)\n    // proctor: allow no-swallowed-error: the job reports its own failure\n    .catch(() => {});\n}\n",
+    );
+
+    let output = repo.check(&[]);
+
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(stdout(&output), "");
+}
+
+#[test]
 fn java_code_is_read_by_its_extension_and_rust_code_is_not_read_as_java() {
     let repo = Repo::with_rules(R1_REQUIRED);
     // An empty catch in a file that is not `.java` is not checked as Java, and Rust syntax in a
@@ -1003,6 +1169,24 @@ fn the_same_java_catch_in_a_constructor_and_in_an_initializer_block_has_another_
 
     assert_eq!(all.len(), 2, "{all:?}");
     assert_ne!(all[0], all[1], "{all:?}");
+}
+
+#[test]
+fn the_same_typescript_catch_in_another_kind_of_function_has_another_fingerprint() {
+    let repo = Repo::with_rules(R1_REQUIRED);
+    let catch = "try { g(); } catch (e) {}";
+    repo.track(
+        "src/a.ts",
+        &format!(
+            "{catch}\nfunction first() {{ {catch} }}\nfunction* second() {{ {catch} }}\nclass A {{ third() {{ {catch} }} }}\n"
+        ),
+    );
+
+    let all = fingerprints(&repo.check(&["--format", "jsonl"]));
+
+    assert_eq!(all.len(), 4);
+    let distinct: std::collections::BTreeSet<&String> = all.iter().collect();
+    assert_eq!(distinct.len(), 4, "{all:?}");
 }
 
 #[test]

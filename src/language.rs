@@ -4,11 +4,15 @@
 use ast_grep_core::{Doc, Node};
 use ast_grep_language::{LanguageExt, SupportLang};
 
-/// A language that proctor parses. TypeScript and C# arrive with their tickets.
+/// A language that proctor parses. C# arrives with its ticket. TSX has its own
+/// grammar, so it is a language of its own: the grammar of TypeScript cannot
+/// read JSX.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Language {
     Rust,
     Java,
+    TypeScript,
+    Tsx,
 }
 
 /// A line comment in a source file: `//` to the end of its line.
@@ -29,7 +33,7 @@ pub struct LineComment {
 
 impl Language {
     /// Every language, in the order that the docs list them.
-    pub const ALL: &'static [Self] = &[Self::Rust, Self::Java];
+    pub const ALL: &'static [Self] = &[Self::Rust, Self::Java, Self::TypeScript, Self::Tsx];
 
     /// The language of a source file, from its extension, or `None` for a file
     /// that proctor does not check.
@@ -39,7 +43,7 @@ impl Language {
         Self::ALL
             .iter()
             .copied()
-            .find(|language| language.extension() == extension)
+            .find(|language| language.extensions().contains(&extension))
     }
 
     /// The lower-case name, used as the folder of a rule's examples
@@ -49,15 +53,20 @@ impl Language {
         match self {
             Self::Rust => "rust",
             Self::Java => "java",
+            Self::TypeScript => "typescript",
+            Self::Tsx => "tsx",
         }
     }
 
-    /// The file extension of the language's source files, without the dot.
+    /// The file extensions of the language's source files, without the dot.
+    /// The first one is the extension of the language's rule examples.
     #[must_use]
-    pub fn extension(self) -> &'static str {
+    pub fn extensions(self) -> &'static [&'static str] {
         match self {
-            Self::Rust => "rs",
-            Self::Java => "java",
+            Self::Rust => &["rs"],
+            Self::Java => &["java"],
+            Self::TypeScript => &["ts", "mts", "cts"],
+            Self::Tsx => &["tsx"],
         }
     }
 
@@ -68,14 +77,20 @@ impl Language {
         match self {
             Self::Rust => kind == "function_item",
             Self::Java => matches!(kind, "method_declaration" | "constructor_declaration"),
+            Self::TypeScript | Self::Tsx => matches!(
+                kind,
+                "function_declaration" | "generator_function_declaration" | "method_definition"
+            ),
         }
     }
 
-    /// True when a syntax node of the kind `kind` is a comment that starts with
-    /// `//` and ends with its line.
-    fn is_line_comment(self, kind: &str) -> bool {
+    /// True when a syntax node of the kind `kind` and the text `text` is a
+    /// comment that starts with `//` and ends with its line.
+    fn is_line_comment(self, kind: &str, text: &str) -> bool {
         match self {
             Self::Rust | Self::Java => kind == "line_comment",
+            // The TypeScript grammar has one kind for line and block comments.
+            Self::TypeScript | Self::Tsx => kind == "comment" && text.starts_with("//"),
         }
     }
 
@@ -95,7 +110,7 @@ impl Language {
         let root = self.grammar().ast_grep(source);
         root.root()
             .dfs()
-            .filter(|node| self.is_line_comment(&node.kind()))
+            .filter(|node| self.is_line_comment(&node.kind(), &node.text()))
             .map(|node| {
                 let start = node.range().start;
                 // The text before the comment on its line. It starts at the newline
@@ -118,6 +133,37 @@ impl Language {
         match self {
             Self::Rust => SupportLang::Rust,
             Self::Java => SupportLang::Java,
+            Self::TypeScript => SupportLang::TypeScript,
+            Self::Tsx => SupportLang::Tsx,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    //! Unit tests of a pure function: no output of the built binary tells a block comment from a
+    //! line comment, because an `allow` comment is parsed from its text as well.
+
+    use super::*;
+
+    #[test]
+    fn typescript_line_comments_are_the_double_slash_comments_and_not_the_block_comments() {
+        let source = "/* block */\nconst a = 1; // after code\n// own line\n/** doc */\nconst s = \"// not a comment\";\n";
+
+        for language in [Language::TypeScript, Language::Tsx] {
+            let found: Vec<(usize, String)> = language
+                .line_comments(source)
+                .into_iter()
+                .map(|comment| (comment.line, comment.text))
+                .collect();
+            assert_eq!(
+                found,
+                [
+                    (2, "// after code".to_owned()),
+                    (3, "// own line".to_owned())
+                ],
+                "{language:?}"
+            );
         }
     }
 }

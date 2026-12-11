@@ -142,7 +142,8 @@ fn example_file(rule: &RuleSpec, language: Language, name: &str) -> String {
         "{}/examples/{}/{name}.{}",
         folder(rule),
         language.name(),
-        language.extension()
+        // The first extension of a language is the one its example files use.
+        language.extensions()[0]
     )
 }
 
@@ -367,6 +368,54 @@ fn a_java_pattern_that_finds_nothing_leaves_every_marked_line_of_the_java_bad_ex
         problems
             .iter()
             .all(|problem| problem.ends_with("is marked but not flagged")),
+        "{problems:?}"
+    );
+}
+
+#[test]
+fn a_typescript_pattern_that_finds_nothing_leaves_every_marked_line_of_the_typescript_bad_example_unflagged()
+ {
+    let problems = problems_with_yaml(
+        Language::TypeScript,
+        "rule:\n  kind: catch_clause\n  regex: '^never$'\n",
+    );
+
+    assert_eq!(problems.len(), 21, "{problems:?}");
+    assert_eq!(
+        problems[0],
+        "no-swallowed-error: no_swallowed_error/examples/typescript/bad.ts:10 is marked but not flagged"
+    );
+    assert!(
+        problems
+            .iter()
+            .all(|problem| problem.ends_with("is marked but not flagged")),
+        "{problems:?}"
+    );
+}
+
+#[test]
+fn a_tsx_pattern_that_finds_nothing_leaves_every_marked_line_of_the_tsx_bad_example_unflagged() {
+    let problems = problems_with_yaml(
+        Language::Tsx,
+        "rule:\n  kind: catch_clause\n  regex: '^never$'\n",
+    );
+
+    assert_eq!(problems.len(), 4, "{problems:?}");
+    assert_eq!(
+        problems[0],
+        "no-swallowed-error: no_swallowed_error/examples/tsx/bad.tsx:14 is marked but not flagged"
+    );
+}
+
+#[test]
+fn a_typescript_pattern_that_flags_every_catch_flags_the_typescript_good_example() {
+    let problems = problems_with_yaml(Language::TypeScript, "rule:\n  kind: catch_clause\n");
+
+    assert!(
+        problems.contains(
+            &"no-swallowed-error: no_swallowed_error/examples/typescript/good.ts:12 is flagged but not marked"
+                .to_owned()
+        ),
         "{problems:?}"
     );
 }

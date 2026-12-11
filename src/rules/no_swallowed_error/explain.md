@@ -22,6 +22,16 @@ In Java:
 
 A `catch` of a narrower type that does real work, such as returning a fallback value, is handling and is left alone.
 
+In TypeScript and TSX:
+
+- an empty `catch`;
+- a `catch` that only logs: `console.log(..)` or another `console` call, or a call on `log`, `logger`, `LOG` or `LOGGER`;
+- a `catch` whose only content is a comment, also a `TODO` or `FIXME` comment;
+- a bare `catch`, with no name for the error, that has no `throw` in its body, whatever else it does;
+- a promise `.catch(..)` whose callback is empty, holds only comments, or only logs: `.catch(() => {})`, `.catch((e) => console.error(e))`.
+
+A `catch (e)` that names the error and does real work, such as returning a fallback value, is handling and is left alone.
+
 ## Why it matters
 
 A failure that nobody sees still happens. The program carries on in a state that its author did not plan for, and the first sign of trouble is a symptom far from its cause. A 2014 study of production failures in distributed systems (Yuan et al., "Simple Testing Can Prevent Most Critical Failures", OSDI) found that 92% of the catastrophic failures came from errors that were signalled and then handled badly, and 35% came from handlers this simple: empty, only logging, or a TODO.
@@ -45,6 +55,14 @@ try {
 }
 ```
 
+```typescript
+try {
+  await charge.refund();
+} catch (e) {
+  // TODO
+}
+```
+
 ## Good
 
 ```rust
@@ -57,6 +75,14 @@ try {
     charge.refund();
 } catch (PaymentException e) {
     throw new IllegalStateException("refund failed", e);
+}
+```
+
+```typescript
+try {
+  await charge.refund();
+} catch (e) {
+  throw new Error("refund failed", { cause: e });
 }
 ```
 

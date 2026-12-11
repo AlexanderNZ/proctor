@@ -41,8 +41,8 @@ globset = { version = "0.4", default-features = false }
 ast-grep-core = "=0.51.3"
 # Pattern rules: parse each rule's YAML, pinned to one exact version (docs/design/pattern-rules.md).
 ast-grep-config = "=0.51.3"
-# Pattern rules: the grammars of the languages proctor checks, Rust and Java so far (docs/design/pattern-rules.md).
-ast-grep-language = { version = "=0.51.3", default-features = false, features = ["tree-sitter-rust", "tree-sitter-java"] }
+# Pattern rules: the grammars of the languages proctor checks, Rust, Java and TypeScript (with TSX) so far (docs/design/pattern-rules.md).
+ast-grep-language = { version = "=0.51.3", default-features = false, features = ["tree-sitter-rust", "tree-sitter-java", "tree-sitter-typescript"] }
 # The `full` format: compiler-style underlined code, pinned to the minor version because its look changed once (docs/design/check-engine.md).
 annotate-snippets = "0.12"
 # Colour off when output is not a terminal, with NO_COLOR, or with --no-color; right on Windows (docs/design/check-engine.md).
