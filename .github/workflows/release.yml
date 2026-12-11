@@ -89,6 +89,9 @@ jobs:
     env:
       VERSION: ${{ needs.plan.outputs.version }}
       TARGET: ${{ matrix.target }}
+      # The C compiler that cc-rs uses for each musl target (see "Install the musl C compiler").
+      CC_x86_64_unknown_linux_musl: musl-gcc
+      CC_aarch64_unknown_linux_musl: musl-gcc
     defaults:
       run:
         shell: bash
@@ -105,6 +108,12 @@ jobs:
         with:
           toolchain: stable
           targets: ${{ matrix.target }}
+
+      # tree-sitter's grammars are C code, so a musl target needs a musl C compiler. Each Linux
+      # runner builds for its own architecture, where `musl-gcc` is the right compiler.
+      - name: Install the musl C compiler
+        if: contains(matrix.target, 'linux-musl')
+        run: sudo apt-get update && sudo apt-get install -y musl-tools
 
       # The version changes in this job's copy only. The release job makes the real change.
       - name: Set the version
