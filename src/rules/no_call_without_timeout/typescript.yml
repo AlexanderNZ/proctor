@@ -125,22 +125,59 @@ rule:
 
 utils:
   # A file with `import axios from "axios"`, also with named imports beside
-  # it. An import under another name is not recognised.
+  # it, `import axios = require("axios")`, or a top-level
+  # `const axios = require("axios")`. An import under another name is not
+  # recognised.
   in-a-file-that-imports-axios:
     inside:
       kind: program
       stopBy: end
       has:
-        kind: import_statement
-        all:
-          - has:
-              field: source
-              regex: '^["'']axios["'']$'
-          - has:
-              kind: import_clause
-              has:
-                kind: identifier
-                regex: '^axios$'
+        any:
+          - kind: import_statement
+            all:
+              - has:
+                  field: source
+                  matches: the-module-axios
+              - has:
+                  kind: import_clause
+                  has:
+                    kind: identifier
+                    regex: '^axios$'
+          - kind: import_statement
+            has:
+              kind: import_require_clause
+              all:
+                - has:
+                    kind: identifier
+                    regex: '^axios$'
+                - has:
+                    field: source
+                    matches: the-module-axios
+          - any:
+              - kind: lexical_declaration
+              - kind: variable_declaration
+            has:
+              kind: variable_declarator
+              all:
+                - has:
+                    field: name
+                    regex: '^axios$'
+                - has:
+                    field: value
+                    kind: call_expression
+                    all:
+                      - has:
+                          field: function
+                          regex: '^require$'
+                      - has:
+                          field: arguments
+                          has:
+                            matches: the-module-axios
+  # The module name "axios", in either kind of quotes.
+  the-module-axios:
+    kind: string
+    regex: '^["'']axios["'']$'
   # The callee: `axios`, or a method of `axios`.
   calls-axios:
     has:

@@ -2364,6 +2364,48 @@ fn r7b_leaves_a_get_alone_when_the_name_axios_is_imported_from_another_module() 
 }
 
 #[test]
+fn r7b_flags_a_get_with_no_config_when_a_const_requires_axios() {
+    let repo = Repo::with_rules(R7B_REQUIRED);
+    repo.track(
+        "src/client.ts",
+        "const axios = require(\"axios\");\n\nexport async function load(url: string): Promise<void> {\n  await axios.get(url);\n}\n",
+    );
+
+    let output = repo.check(&[]);
+
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(stdout(&output), r7b_concise("src/client.ts", &[(4, 9)]));
+}
+
+#[test]
+fn r7b_flags_a_get_with_no_config_when_an_import_requires_axios() {
+    let repo = Repo::with_rules(R7B_REQUIRED);
+    repo.track(
+        "src/client.ts",
+        "import axios = require(\"axios\");\n\nexport async function load(url: string): Promise<void> {\n  await axios.get(url);\n}\n",
+    );
+
+    let output = repo.check(&[]);
+
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(stdout(&output), r7b_concise("src/client.ts", &[(4, 9)]));
+}
+
+#[test]
+fn r7b_leaves_a_get_alone_when_the_name_axios_requires_another_module() {
+    let repo = Repo::with_rules(R7B_REQUIRED);
+    repo.track(
+        "src/client.ts",
+        "const axios = require(\"./http\");\nimport other = require(\"axios\");\n\nexport async function load(url: string): Promise<void> {\n  await axios.get(url);\n}\n",
+    );
+
+    let output = repo.check(&[]);
+
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(stdout(&output), "");
+}
+
+#[test]
 fn r7b_has_no_csharp_pattern_so_a_new_http_client_gives_no_finding() {
     let repo = Repo::with_rules(R7B_REQUIRED);
     repo.track(
