@@ -26,3 +26,12 @@ R7b `no-call-without-timeout`: flag an HTTP call only where the library's own de
 
 
 The accepted design that this ticket names is the spec. If the design and the ticket disagree, or the design is wrong, stop and report: the coordinator changes the design first.
+
+## Coordinator ruling (2026-12-12), after the first attempt
+
+The first attempt is on the branch `delegate/run-3-issue-29` (the engine can rename it to `delegate/run-3-issue-29-failed-1` when this ticket starts again). Its last commit, `f27054a`, is the coordinator's change to `docs/design/limits-flags-and-sleeps.md`, R7b section. It settles the only open review finding:
+- `axios(options)`, a config in a variable passed as the only argument, is flagged, as a named false alarm with its answer (write the config out in place, or call an instance from `axios.create({ timeout })`), because it looks the same as `axios(url)`;
+- the miss for a variable or spread config is narrowed to the arguments where a call takes a config, and `axios.get(...args)` is not flagged;
+- the table records the forms the code reads: `::reqwest::…` paths, `java.net.http.HttpRequest`, and `require("axios")`.
+
+Start by cherry-picking every commit of that first-attempt branch onto your branch, in order (`git log --reverse <base>..<that branch>`), including `f27054a`. Then check that the code and `explain.md` agree with the design as it now reads, fix any gap test first, and run the tests your change touches. Do not change the design again; if it is still wrong, stop and report.
