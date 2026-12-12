@@ -2180,6 +2180,20 @@ fn r7b_flags_a_client_without_the_reqwest_prefix_when_a_use_line_imports_it_alon
 }
 
 #[test]
+fn r7b_flags_a_client_builder_without_the_reqwest_prefix_when_a_grouped_use_line_imports_it() {
+    let repo = Repo::with_rules(R7B_REQUIRED);
+    repo.track(
+        "src/lib.rs",
+        "use reqwest::{ClientBuilder, Url};\n\nfn client(_base: Url) -> reqwest::Result<reqwest::Client> {\n    ClientBuilder::new().build()\n}\n",
+    );
+
+    let output = repo.check(&[]);
+
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(stdout(&output), r7b_concise("src/lib.rs", &[(4, 5)]));
+}
+
+#[test]
 fn r7b_flags_each_async_reqwest_path_written_from_the_crate_root() {
     let repo = Repo::with_rules(R7B_REQUIRED);
     repo.track(

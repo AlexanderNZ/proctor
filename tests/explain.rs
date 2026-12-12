@@ -80,7 +80,10 @@ fn explain_prints_the_explanation_of_r7b_with_its_level_its_false_alarms_and_wha
     .unwrap();
     let text = String::from_utf8(output.stdout).unwrap();
     assert_eq!(text, saved);
-    assert!(text.starts_with("# no-call-without-timeout (R7b)\n"), "{text}");
+    assert!(
+        text.starts_with("# no-call-without-timeout (R7b)\n"),
+        "{text}"
+    );
     assert!(text.contains("Recommended level: `required`"), "{text}");
     assert!(text.contains("## False alarms and what to do"), "{text}");
     assert!(text.contains("## What it misses, by design"), "{text}");
