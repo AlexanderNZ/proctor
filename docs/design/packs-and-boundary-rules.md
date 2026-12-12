@@ -1,6 +1,6 @@
 # Design: packs, and rules that know your architecture (boundary rules)
 
-Status: **proposed** 2026-12-12, revised twice the same day after two blind reviews. The second revision made the design smaller (§ What's in, and what's out). A third rule, L3, joined the `layers` pack afterwards, when *Clean Architecture* was added to the research. It adds no dependency. A change to the design is a change to this document first.
+Status: **proposed** 2026-12-12, revised twice the same day after two blind reviews. The second revision made the design smaller (§ What's in, and what's out). A third rule, L3, joined the `layers` pack afterwards, when *Clean Architecture* was added to the research. The maintainer has read it, accepts packs and layers, and took the recommended answer to all eleven questions. He also found a gap, which § Bootstrapping a repository now fills; that section is new and carries three questions of its own. The design adds no dependency. A change to the design is a change to this document first.
 
 proctor's rule list is about to grow from five to dozens, and the next rules worth having can't be checked from one file. This design answers both: rules come in **packs** that a repository switches on as a group, and a new kind of rule, the **boundary rule**, reads a map of the repository's architecture from its configuration.
 
@@ -69,7 +69,7 @@ read-model-tables = ["order_summary"]
 read-model-writers = ["projections"]
 ```
 
-(This example repository keeps each Rust module's first file inside its folder, as `src/web/mod.rs`. § The layer map says what changes when it's `src/web.rs`.) And `proctor check` reports the code that's in the wrong place:
+(This example repository keeps each Rust module's first file inside its folder, as `src/web/mod.rs`. § The layer map says what changes when it's `src/web.rs`.) Nobody writes that map from a blank page: `proctor layers draft` prints a first one from the code as it is (§ Bootstrapping a repository). And `proctor check` reports the code that's in the wrong place:
 
 ```
 src/application/place_order.rs:41:9: flagged E2[read-model-written-by-projections] this SQL writes the read-model table `order_summary`, which only `projections` may write; fix: record an event, and let a projection update the table
@@ -453,7 +453,7 @@ src/storage/orders.rs:2:5: required L2[no-layer-cycle] layer `storage` imports l
 
 ## L3 `no-banned-package-import`
 
-**The rule in one line:** a layer doesn't import an package that its `banned-packages` list names. Recommended level: `required`. Languages: all four.
+**The rule in one line:** a layer doesn't import a package that its `banned-packages` list names. Recommended level: `required`. Languages: all four.
 
 This is the rule that keeps the web framework and the database library out of the domain. Java and C# are where it bites hardest: a Spring annotation here, a JPA or Entity Framework attribute there, and the business objects can't be built or tested without the framework. Martin, in *Clean Architecture* ("Testable Architectures"):
 
@@ -477,7 +477,7 @@ banned-packages = ["org.springframework", "jakarta.persistence"]
 | Java | the name in `import` and `import static`, with or without `.*` | `x`, and any name that starts with `x.` |
 | C# | the name in `using N;`, `using static N.Type;`, `using Alias = N.Type;`, and each with `global` | `x`, and any name that starts with `x.` |
 | TypeScript | the string of every import form L1 reads, when it isn't relative. `import type` counts | `x`, and any string that starts with `x/` |
-| Rust | every path in a `use` line; in the rest of the code, every path of two or more parts (`sqlx::query(..)`), which includes the path of an attribute (`#[tokio::main]`); and the name in `extern crate x;`. A leading `::` is dropped. A path that starts with `crate`, `super` or `self`, or with a module the same file declares with `mod name;`, isn't read. A crate is written as code writes it: `tokio_util`, not `tokio-util` | `x`, and any path that starts with `x::` |
+| Rust | every path in a `use` line; in the rest of the code, every path of two or more parts (`sqlx::query(..)`), which includes the path of an attribute (`#[tokio::main]`); and the name in `extern crate x;`. A leading `::` is dropped. A path that starts with `crate`, `super` or `self`, or with a module the same file declares (`mod name;` or `mod name { … }`), isn't read. A crate is written as code writes it: `tokio_util`, not `tokio-util` | `x`, and any path that starts with `x::` |
 
 One list serves every language in the layer. `"react"` can only ever match TypeScript, and that's fine. When two entries ban one import (`org` and `org.springframework`), the message names the longer.
 
@@ -493,7 +493,7 @@ One list serves every language in the layer. `"react"` can only ever match TypeS
 - **C# usings that apply to a whole project:** a `global using` is checked in the file that holds it, and its effect on every other file isn't seen. Nor is a `<Using Include="…">` or implicit usings in a `.csproj`.
 - **A wrapper or a re-export.** If `shared` re-exports a framework type, or wraps it in a type of its own, the domain imports `shared`, and the framework's name never appears.
 - **A framework base class reached through another layer.** A domain class that extends `application.BaseEntity`, which extends a framework class, imports only `application`. In Rust and TypeScript, L1 decides whether that import is allowed. In Java and C#, nothing does yet.
-- **Rust attribute arguments and macro bodies.** What's inside the brackets of `#[derive(sqlx::FromRow)]`, and anything inside a macro call, reach the syntax tree as loose tokens, so the path isn't read. (The attribute's own path, as in `#[tokio::main]`, is read.) For crates that work mostly through derives, that's most of their use.
+- **Rust attribute arguments and macro bodies.** What's inside the brackets of `#[derive(sqlx::FromRow)]`, and anything inside a macro call, reach the syntax tree as loose tokens, so the path isn't read. (The attribute's own path, as in `#[tokio::main]`, is read. So is a macro's own path, as in `sqlx::query!(..)`.) For crates that work mostly through derives, that's most of their use.
 - **Rust crates under another name:** a crate renamed in `Cargo.toml`, and `extern crate sqlx as db;`, where the `extern crate` line is flagged and the later `db::` paths aren't.
 - **A bare name in Rust code.** Outside a `use` line, one word alone (`let redis = …`, a parameter named `sqlx`) is never read as a package.
 - **An entry narrower than the import.** The entry `jakarta.persistence.Entity` doesn't match `import jakarta.persistence.*;`, and a C# entry that names a type never matches `using N;`. Ban the package, not the type. There's also no way to ban a package and let one name under it through, short of an `allow`.
@@ -695,7 +695,7 @@ Near misses that each example repository holds:
 | L1, Rust | a path that starts with a name from an earlier `use` (missed by design, so a change that starts following it is noticed); `use super::*` inside `mod tests { … }`; `super::` that stays inside the layer; `pub(in crate::web)` in a file of another layer; a `crate::` path inside a macro call; `crate::Error` where `src/lib.rs` is in a layer on the list |
 | L1, TypeScript | a non-relative import; `./order.js` that names `order.ts` in an allowed layer; an import of a stylesheet in no layer |
 | L2 | a one-way arrow between two layers; in TypeScript, a circle closed only by `import type` |
-| L3 | an import of a package that isn't on the list; a banned package imported from another layer, and from a file in no layer; `org.springframeworkx.Foo` against the entry `org.springframework`; a relative TypeScript import whose path holds a banned name; a Rust `crate::sqlx::helper` path; a Rust path that starts with a module the file declares (`mod http;` and `http::get(..)`, against the entry `http`); a bare Rust name (`let sqlx = 1;`); the banned name in a comment and in a string; `@jakarta.persistence.Entity` with no import (missed by design) |
+| L3 | an import of a package that isn't on the list; a banned package imported from another layer, and from a file in no layer; `org.springframeworkx.Foo` against the entry `org.springframework`; a relative TypeScript import whose path holds a banned name; a Rust `crate::sqlx::helper` path; a Rust path that starts with a module the file declares (`mod http;` and `http::get(..)`, and the same with `mod http { … }`, against the entry `http`); a bare Rust name (`let sqlx = 1;`); the banned name in a comment and in a string; `@jakarta.persistence.Entity` with no import (missed by design) |
 | E1 | `INSERT INTO events`; `SELECT … FROM events`; `DELETE FROM events_archive`; `DELETE FROM events.snapshots`; a delete in an `event-rewriters` layer; the SQL in a comment; a call named `deleteStreams`; a method declared with the name `deleteStream`; `store.deleteStream` passed as a value |
 | E2 | a write in a `read-model-writers` layer; `SELECT … FROM order_summary`; a write to a table that isn't listed |
 
@@ -705,7 +705,7 @@ Marked lines that the examples must hold, because they're easy to get wrong:
 - **L1, Rust:** a type imported from a module's first file (`src/web.rs`, with `use crate::web::Session`); a `use` group with one bad path among good ones; `pub use web::Session;` in a file that declares `mod web;`; `crate::Error` where `src/lib.rs` is in no layer.
 - **L1, TypeScript:** `import "./x"`; an `export … from`; an `import type`; a target that is `x/index.mts`; an import of a `.js` file in no layer.
 - **L2:** a cycle through three layers; a cycle whose every arrow is on a `may-import` list; a cycle with L1 off.
-- **L3, each of the four languages:** the entry's own name, and a name under it. And a Java `.*` import and `import static`; a C# `using static`, an alias and a `global using`; a TypeScript `import type` and a `require("x/sub")`; a Rust path in the code with no `use` (`sqlx::query(..)`), one path in a `use` group, an attribute (`#[tokio::main]`), `::sqlx::query(..)`, and `extern crate sqlx;`.
+- **L3, each of the four languages:** the entry's own name, and a name under it. And a Java `.*` import and `import static`; a C# `using static`, an alias and a `global using`; a TypeScript `import type` and a `require("x/sub")`; a Rust path in the code with no `use` (`sqlx::query(..)`), one path in a `use` group, an attribute (`#[tokio::main]`), a macro's own path (`sqlx::query!(..)`), `::sqlx::query(..)`, and `extern crate sqlx;`.
 - **E1 and E2, each of the four languages:** SQL in lower case, with a schema, with quotes, and across the lines of a multi-line string (marked with `expect-next`); a call with `<T>`. And a string inside `sqlx::query!` in Rust, and `x?.deleteStream()` in TypeScript and C#.
 
 **Packs** are tested through `proctor check`, as the check engine is:
@@ -722,9 +722,123 @@ Marked lines that the examples must hold, because they're easy to get wrong:
 10. Each pack's editions run from 1 with no gap, and each edition after the first holds one rule.
 11. With `[packs]`, `[layers]` and `[event-sourcing]` in the file, a hook call still reads its gates, and a broken layer map doesn't break a gate.
 
+## Bootstrapping a repository
+
+Everything above assumes the repository already has its map. Where does `paths = ["src/projections/**"]` come from? If a person writes the map from memory, it'll be wrong the way memory is wrong. If an agent guesses it, the map is the agent's opinion of the architecture, and every finding after that is an argument with a guess.
+
+So proctor writes the first draft from the one thing nobody has to guess: the code as it is today. Two commands do it. Both read, and neither writes a file. Both work before a repository has a `.proctor/` folder, and both give the same output, byte for byte, for the same repository.
+
+### `proctor layers draft`
+
+It prints a `[layers]` table on stdout: one layer for each folder of source, and in each `may-import` exactly the imports that exist today.
+
+```toml
+# proctor layers draft: 5 layers under src/, with the imports as they are today.
+# A draft for a maintainer to review. An agent shows it to the maintainer and doesn't add it to .proctor/config.toml.
+# To forbid an import, delete its line from a may-import list. Each use of it is then an L1 finding to fix.
+
+[layers.application]
+paths = ["src/application/**"]
+may-import = [
+  "domain",
+  "storage",
+]
+
+[layers.domain]
+paths = ["src/domain/**"]
+may-import = [
+  "storage",   # review: on a cycle: domain → storage → domain
+  "web",       # review: a layer named `domain` doesn't usually import one named `web`
+]
+
+[layers.root]
+paths = ["src/*"]
+except = ["src/web.rs"]
+may-import = [
+  "application",
+  "web",
+]
+
+[layers.storage]
+paths = ["src/storage/**"]
+may-import = [
+  "domain",    # review: on a cycle: storage → domain → storage
+]
+
+[layers.web]
+paths = ["src/web.rs", "src/web/**"]
+may-import = [
+  "application",
+]
+```
+
+**The draft describes; a person decides.** It holds no intent at all. Saved as the repository's map, it gives no configuration error and no L1 finding, because every import that exists is on a list. The intent arrives when a person deletes a line: "`domain` may not import `web`" is an edit a human makes, and proctor then shows every place that breaks it. That's also the answer to who adopts the draft. Putting it in `.proctor/config.toml` is a person's call, as an `allow` is. The second line of the output says so to whoever runs the command, person or agent, and the command has no other wording.
+
+**What becomes a layer.** The draft covers Rust and TypeScript files, because those are the imports proctor can follow.
+
+- A **source root** is the nearest folder named `src` above a file. A file with no `src` above it has the top of the repository as its root.
+- Each folder directly under a source root that holds a checked Rust or TypeScript file, at any depth, is one layer, named after the folder. So is a folder that holds only a file one of them imports (a JavaScript file, or one that `check.exclude` skips), so that no import in the draft leads outside the map. In Rust, the module's first file beside the folder (`src/web.rs`) goes in its `paths`.
+- Files directly in a source root are one layer, `root`, with `paths = ["src/*"]` and the first files of the other layers under `except`.
+- With more than one source root, each name gets the root's parent folder in front: `orders-domain`, `billing-domain`. A character that a layer name can't hold becomes `-`. Two names that still clash get `-2`, `-3`, in path order.
+- Layers are printed in name order, and each list in name order, one entry to a line.
+
+**The edges of that.** A repository whose source is all in one folder, or in none, gets a draft with one layer, and a first comment line that says a map needs two: proctor won't invent folders. Java and C# files aren't drafted. Their folder that means something is several levels down a package path (`src/main/java/com/example/orders/domain`), and picking the level would be a guess; a comment line says how many such files there are, and that their layers are written by hand. A repository with no Rust or TypeScript gets the comment lines and no table. The exit code is 0 in every one of these.
+
+**Three marks, and only three.** A mark is a comment that starts `# review:`. It changes nothing in the table.
+
+| Mark | When |
+|---|---|
+| `on a cycle: a → b → a` | The arrow is on a cycle, by L2's definition, with L2's way of spelling the way back. These are exactly the findings L2 would give with this map |
+| `a layer named X doesn't usually import one named Y` | X is `domain`, `model` or `entities`, and Y is `web`, `api`, `http`, `ui`, `cli`, `controllers`, `handlers`, `db`, `storage`, `persistence`, `infrastructure` or `infra`. The whole name, in any letter case, after any root prefix |
+| On the first comment line: how many files went into `root` | A flat `src/` is the common reason a draft says little |
+
+The second mark is the only place the draft has an opinion, so it's kept where you can see it: one fixed list, written here and printed by `proctor explain layers`, and each mark says the convention in words. It's the direction Martin's Dependency Rule gives (§ L1). The storage names are on it though Fowler would let that import stand, because a mark is a question, not a verdict. The arrow stays in the list either way.
+
+**What the draft doesn't do.** It doesn't read an existing `[layers]` table or merge with one. It doesn't draft `banned-packages`: a ban is pure intent, and there's nothing in the code to read it from. And everything in "What proctor can't see" applies: an import that proctor can't follow isn't in the draft, so the draft of a Rust workspace with one crate per layer has the folders right and the lists empty.
+
+### `proctor packs`
+
+It lists every pack, in the registry's order, with what the pack needs, whether it's on here, and what proctor can see in this repository that bears on it:
+
+```
+core (edition 1): any code in a supported language
+  needs: nothing
+  here: on, level required, reviewed 1
+  found: nothing to set up
+
+layers (edition 3): a repository that names its layers
+  needs: [layers]
+  here: off
+  found: 143 Rust and TypeScript files in 5 folders under src/; 2 arrows on a cycle today. See `proctor layers draft`
+
+event-sourcing (edition 2): a repository that stores events and builds read models from them
+  needs: [event-sourcing], and [layers] for the layers it names
+  here: off
+  found: SQL in strings writes 3 tables: events (12 add, 0 change, 1 remove), order_summary (4 add, 6 change, 0 remove), sessions (2 add, 0 change, 2 remove)
+
+A maintainer switches a pack on in .proctor/config.toml. proctor never does. An agent shows this list to the maintainer.
+```
+
+- **`here`** is `off`, or the level and `reviewed` from `[packs]`, with the rules on trial named.
+- **`found`** is a fixed line for each pack. For `layers`: the counts the draft would be built from. For `event-sourcing`: each table that SQL in the checked files writes, found with the verb table of "What \"writes to\" means", in name order, with how often it's added to, changed and removed. At most twenty, then "and N more". A pack with nothing to see says "nothing found".
+- **It sorts nothing for you.** A table that's only ever added to looks like an event table, and proctor doesn't say so. Which tables are events and which are read models is the person's call. This list is also the draft for `[event-sourcing]`: there's no third command.
+- **Its false alarms are the SQL reader's.** A sentence that reads like SQL shows up as a table called `the`.
+
+### How we'll know it works
+
+1. Each command, run twice on one repository, prints the same bytes, and neither creates or changes a file. A repository with no `.proctor/` folder still has none.
+2. The draft is valid TOML. Saved as a repository's `[layers]`, with the `layers` pack on, it gives no configuration error and no L1 finding, and its L2 findings are exactly the arrows it marked as on a cycle.
+3. Deleting one line from a `may-import` list in the draft makes each import behind that line an L1 finding.
+4. The draft of the example tree matches its snapshot: name order, one entry to a line, the three comment lines at the top.
+5. A Rust module's first file is in its layer's `paths`. Files directly in `src/` are in `root`, with those first files under `except`.
+6. Two source roots give prefixed names, and a clash gives `-2`.
+7. One folder, and no folder, each give one layer and the comment that a map needs two. No Rust or TypeScript gives the comment lines only. Java and C# files are counted in a comment and are in no drafted layer. Each exits 0.
+8. The naming mark appears for each pair on the fixed list, in any letter case, and for no other pair. A marked arrow is still in its list.
+9. `proctor packs` prints the packs in the registry's order, with `here` right for a pack that's off, on, and on with a rule on trial, and with the `found` line of each pack. It prints the same with and without a `.proctor/` folder, apart from `here`.
+
 ## Turning it on
 
-- **In other repositories.** Upgrade proctor everywhere first. Write the layer map, and get it past its errors: a wrong map stops the run at every level, `report-only` included, because a map has to be right before any finding means anything. Then start the pack at `level = "report-only"`, read the findings for about a week (and, for the `layers` pack, the import count line), and raise the level if fewer than one finding in ten is a false alarm. That's the bar the limits design set, applied to a pack.
+- **In other repositories.** Upgrade proctor everywhere first. Run `proctor packs` to see what applies, and `proctor layers draft` for a first map. Edit the map until it says what you mean, and get it past its errors: a wrong map stops the run at every level, `report-only` included, because a map has to be right before any finding means anything. Then start the pack at `level = "report-only"`, read the findings for about a week (and, for the `layers` pack, the import count line), and raise the level if fewer than one finding in ten is a false alarm. That's the bar the limits design set, applied to a pack.
 - **In proctor's own repository.** Later than usual, and that's deliberate. The accepted designs say proctor turns each rule on in its own repository in the ticket that adds it. But agents working on proctor are gated by the *released* proctor, and a released proctor that doesn't know `[packs]` or `[layers]` would call the whole file broken and refuse their tool calls. So proctor's own `.proctor/config.toml` gets the new tables only after a release that understands them is the one installed. Until then, the example repositories are what prove the rules, and CI runs them.
 
 ## The work
@@ -740,7 +854,9 @@ Each ticket lists the behaviours above that it must prove. Tickets 1 and 2 don't
 | 5 | **L3 `no-banned-package-import`,** in all four languages, with `banned-packages` and its two error rows | 3 and 4. It's edition 3, and the editions test needs edition 2 to exist |
 | 6 | **E1 `no-event-update-or-delete`,** in all four languages. The whole `[event-sourcing]` table is read and checked here, E2's keys included, so the file in "Before and after" is valid from this ticket on. SQL text and named calls | 3 |
 | 7 | **E2 `read-model-written-by-projections`,** in all four languages | 6 |
-| 8 | **proctor's own repository** moves to `[packs]` and declares its layers. The ticket proposes a map from the imports as they are today, and a maintainer accepts it, because the map is a statement about proctor's architecture | a release that holds 1 to 7, installed |
+| 8 | **`proctor layers draft`.** The draft, its three marks, and the fixed list of names in `proctor explain layers` | 3 and 4 |
+| 9 | **`proctor packs`.** The list, `here`, and the `found` line of each pack | 1, 4 and 6 |
+| 10 | **proctor's own repository** moves to `[packs]` and declares its layers. The ticket starts from `proctor layers draft` on proctor itself, and a maintainer edits and accepts the map, because the map is a statement about proctor's architecture | a release that holds 1 to 9, installed |
 
 No rule in this design gains a language after the ticket that adds it.
 
@@ -748,7 +864,8 @@ No ticket needs a new dependency, and none touches the release flow. SQL is foun
 
 The coordinator (the maintainer's lead agent, which alone may change these files) makes these edits when the design is accepted:
 
-- **`docs/foundations.md`, the entry-point table.** `explain <rule>` becomes `explain <rule or pack>`.
+- **`docs/foundations.md`, the entry-point table.** `explain <rule>` becomes `explain <rule or pack>`, and the same row gains `packs` and `layers draft`: human text, read-only, for the maintainers of the repository that uses proctor.
+- **`docs/foundations.md`, Scope rule 3.** After `proctor init`: "`proctor packs` and `proctor layers draft` show what a repository could switch on and print a first layer map. Neither writes."
 - **`docs/foundations.md`, Scope rule 4.** The list of what a repository configures gains "which packs are on, at which ceiling, and reviewed at which edition", and "layers" becomes "the layer map: each layer's files, what it may import and which packages it bans; and the tables and calls of the event store and the read models".
 - **`docs/foundations.md`, Rule and language decisions.** Three lines. "A rule is in one pack, and never changes pack, edition, name or recommended level. A rule that joins a pack after the edition a repository reviewed runs `report-only` there until the repository moves `reviewed` on." And a second dated exception to "a rule ticket covers every supported language": "L1 and L2 cover Rust and TypeScript, where an import names a file. Java and C# wait for a design of their own (packs and boundary rules)." And: "proctor's own configuration can use a new configuration table only after a release that knows the table is installed."
 - **`docs/foundations.md`, Docs site: no edit.** "Each rule carries a `since` field" stays as it is. `since` is the release a rule first shipped in, for the documentation. An edition is a different fact, and the two don't replace each other.
@@ -781,6 +898,8 @@ The coordinator (the maintainer's lead agent, which alone may change these files
 
 ## Questions for the maintainer
 
+**Ruled, 2026-12-12.** The maintainer took the recommended answer to each of questions 1 to 11. They stay below as the record of what was asked. Questions 12 to 14 are new, and they're about bootstrapping.
+
 1. **Does a rule that joins a switched-on pack run `report-only` by itself, or stay off until someone moves `reviewed`?** It's the one place where proctor starts running something nobody named, and it rewrites a sentence in the limits design and one in the check engine design. Recommended: `report-only`. It can't fail a build or reach an agent, and it's the only way the trial happens without each repository remembering to start it.
 2. **Is `reviewed`, as an edition number, worth a second key on every pack line?** Without it, either an upgrade can fail a build, or a pack is frozen at the day it was switched on. An edition is a plain count that a ticket can write down, so it needs nothing from the release flow. Recommended: keep it.
 3. **Do L1 and L2 ship for Rust and TypeScript only?** It's a second exception to "a rule covers every supported language", and it leaves Java and C# repositories with L3 alone from the `layers` pack. Recommended: yes. Those two languages need a design that argues their false alarms one by one, and the event-sourcing rules cover all four meanwhile.
@@ -792,3 +911,6 @@ The coordinator (the maintainer's lead agent, which alone may change these files
 9. **The codes.** L1, L2, E1 and E2 take their letter from the pack. The R and F codes took theirs from the level a rule was meant for, which is now a fact of its own. Recommended: the pack letter for new rules, and leave R and F as they are. Codes are nicknames and can change.
 10. **The `check` budget of "at most double" on the benchmark repository.** It's a first number, picked before anything was measured. Recommended: accept it, and let ticket 3's measurement overrule it.
 11. **Must a `banned-packages` entry match an import somewhere in the repository?** It's what catches a typo in the list. It has three prices: a package can't be banned before the first file uses it, the commit that removes the last import must remove the entry, and a package used only in forms L3 can't read can't be banned at all. Recommended: yes. A ban that can't be checked against anything is a ban nobody can trust.
+12. **Does the draft cover Rust and TypeScript only?** Java and C# layers would be written by hand, because proctor can't follow their imports and would have to guess which folder level is a layer. Recommended: yes, for the reason L1 and L2 stop at those two languages.
+13. **Is the list of names behind the draft's second mark right?** `domain`, `model` or `entities` importing `web`, `api`, `http`, `ui`, `cli`, `controllers`, `handlers`, `db`, `storage`, `persistence`, `infrastructure` or `infra`. It's the draft's only opinion. The storage names are the debatable part: Martin would mark them and Fowler wouldn't. Recommended: keep the list as written, since a mark only asks a question.
+14. **One wording for people and agents?** The brief for this section had the two commands speak differently in the `agent` format. This design gives them one output, whose own lines say that a maintainer adopts it and an agent shows it. Recommended: one wording. A second one is a second text to keep true, and nothing in it would differ but that line.
