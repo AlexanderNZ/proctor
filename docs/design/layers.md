@@ -257,7 +257,7 @@ The same goes for the domain layer. Evans writes, in *Domain-Driven Design*:
 
 > Isolating the domain implementation is a prerequisite for domain-driven design.
 
-That's `may-import = []` on the domain layer, or `["shared"]`. Whether your domain may import your storage layer is where the books part. Martin says no (his line on entities is under L3), and Fowler's own layering puts the data source below the domain. It's your list's call.
+That's `may-import = []` on the domain layer, or `["shared"]`. Whether your domain may import your storage layer is where the books part. Martin says no (the line on entities is under L3), and Fowler's own layering puts the data source below the domain. It's your list's call.
 
 **Two things the list already does,** with no rule of their own.
 
