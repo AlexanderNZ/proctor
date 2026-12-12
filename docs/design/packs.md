@@ -138,7 +138,7 @@ If the new rule ran at its recommended level, an upgrade of proctor could turn a
 `reviewed` is the way through. **Switching on a pack chooses the rules it holds at the edition you reviewed. A rule that joins later gets its trial, and nothing more, until you say so.**
 
 - **Later means on trial.** A rule whose edition is later than the pack's `reviewed` runs `report-only`. That's silent to the agent, isn't printed, and can't fail a build. Its findings go to the log.
-- **A rule on trial never stops the run.** Some packs need configuration, and a new rule can need something the repository hasn't written yet. Then the rule doesn't run, and a stderr line of its own, after the note below, says what it's waiting for: `proctor: <pack>: <slug> is on trial and isn't running yet; it needs <what>`. The design that adds such a rule writes the `<what>`, and says when the need is met. A need that isn't met is an error only for a rule the repository asked for. No rule in `core` needs configuration, so this design promises the line and its words, and doesn't build it (§ The work).
+- **A rule on trial never stops the run.** Some packs need configuration, and a new rule can need something the repository hasn't written yet. Then the rule doesn't run, and a stderr line of its own, after the note below, says what it's waiting for: `proctor: <pack>: <slug> is on trial and isn't running yet; it needs <what>`. The design that adds such a rule writes the `<what>` and says when the need is met, or says that the rule waits without a line. A need that isn't met is an error only for a rule the repository asked for. No rule in `core` needs configuration, so this design promises the line and its words, and doesn't build it (§ The work).
 - **proctor says so,** on stderr, once per run, with one line for each pack that has a rule on trial, in the order of the packs:
 
   ```
@@ -190,19 +190,19 @@ A maintainer switches a pack on in .proctor/config.toml. proctor never does. An 
 
 It prints to stdout and exits 0. It reads, and never writes a file. It works before a repository has a `.proctor/` folder, and it gives the same output, byte for byte, for the same repository. It has one wording, for a person and for an agent: its last line says who switches a pack on.
 
-- **When it stops.** Outside a git repository, it exits 2. With a `.proctor/config.toml` that `proctor check` would refuse over its `[packs]` or `[rules]` table, or that isn't valid TOML, it exits 2 with the error `proctor check` gives: a `here` line read from a broken table would be a guess. Nothing else in the file stops it: not an unknown top-level key, and not a bad `[check]` table. (`proctor check` refuses those before it reads `[packs]`, so this command reads the file its own way.)
-- **`here`** is `off`, or the level and `reviewed` from `[packs]`, then `; on trial:` and the slugs of its rules on trial, when there are any. When `[rules]` names rules of a pack, they follow as `; named in [rules]: no-swallowed-error (required)`. Several slugs are in the registry's order, with `, ` between them. `reviewed` is printed as the file has it, also when it's ahead of this proctor's edition, so a pack that's `off` with one of its rules running doesn't read as nothing.
+- **When it stops.** Outside a git repository, it exits 2. With a `.proctor/config.toml` that `proctor check` would refuse over its `[packs]` or `[rules]` table, or that isn't valid TOML, it exits 2 with the error `proctor check` gives: a `here` line read from a broken table would be a guess. Nothing else in the file stops it: not an unknown top-level key, and not a bad `[check]` table. A later pack's design can add a stop, where its `found` line needs more of the file. (`proctor check` refuses those before it reads `[packs]`, so this command reads the file its own way.)
+- **`here`** is `off`, or the level and `reviewed` from `[packs]`, then `; on trial:` and the slugs of its rules on trial, when there are any. When `[rules]` names rules of a pack, they follow as `; named in [rules]: no-swallowed-error (required)`, so a pack that's `off` with one of its rules running doesn't read as nothing. Several slugs are in the registry's order, with `, ` between them. `reviewed` is printed as the file has it, also when it's ahead of this proctor's edition.
 - **`found`** is a fixed line for each pack. A pack that needs nothing says `nothing to set up`. A pack that needs something, where proctor sees nothing that bears on it, says `nothing found`. `core` needs nothing. A pack that needs a table has its own `found` line, written in the design that adds the pack.
 
 ## How we'll know it works
 
-Through the built binary, as the check engine is tested:
+Through the built binary, as the check engine is tested (test 7 is the one unit test: the check takes the registry as an argument):
 
 1. Each row of the table in "The level of one rule" gives the level it says.
 2. A `[rules]` line beats the pack for that rule, also with `off`.
 3. An unknown pack, an unknown level, `level = "off"`, a missing `reviewed` and a `reviewed` that isn't a whole number of 1 or more each exit 2 and name the key.
 4. A `reviewed` later than the pack's edition is accepted, with its note. The note isn't printed with `--format agent`.
-5. A configuration with `[rules]` and no `[packs]` gives the same output, byte for byte, as before this design, in every format. Two exceptions. The rule help inside `sarif` gains the pack line. And the error for an unknown top-level key, which lists the tables the file may hold, now lists three: "the `[rules]`, `[check]` and `[packs]` tables". A hook's refusal over a broken file carries the same words.
+5. A configuration with `[rules]` and no `[packs]` gives the same output, byte for byte, as before this design, in every format. Two exceptions. The rule help inside `sarif` gains the pack line. And the error for an unknown top-level key, which lists the tables the file may hold, now lists three: "the `[rules]`, `[check]` and `[packs]` tables". (Each later design that adds a table adds it to that list; layers.md gives the four-table words.) A hook's refusal over a broken file carries the same words.
 6. `proctor explain core` lists the pack's rules with their recommended levels and editions, `proctor explain allow-needs-reason` says "always on, in no pack", and an unknown name lists the rules and the packs.
 7. Each pack's editions run from 1 with no gap, and each edition after the first holds one rule.
 8. With `[packs]` in the file, a hook call still reads its gates.
@@ -214,10 +214,12 @@ Through the built binary, as the check engine is tested:
 That isn't proof through the binary, so this design makes a rule of it: **the ticket that first gives any pack an edition 2 proves these through `proctor check`.** Whichever design that ticket belongs to, it can't land without them:
 
 - a rule on trial isn't printed, is in the log, and leaves the exit code at 0; the note names the rule, both editions and `--include-report-only`; moving `reviewed` on makes the rule run at its level;
-- a `[rules]` line beats the pack for a rule on trial, and the note stops listing it;
-- `proctor packs` shows `; on trial:` and the rule's slug.
+- a `[rules]` line beats the pack for a rule on trial, and the note stops listing it.
 
-Today that ticket is expected to be L2 in [layers](layers.md). In the same way, **the first ticket that adds a rule with a configuration need builds the "waiting" line and proves it through `proctor check`**: the rule doesn't run, the run isn't an error, and the line says what it needs.
+Today that ticket is expected to be L2 in [layers](layers.md). Two more hand-overs work the same way:
+
+- **The first ticket in which `proctor packs` can show a real rule on trial proves `; on trial:`** and the rule's slug in the `here` line. That needs the pack's block in `proctor packs`, so it's expected to be a later ticket of layers than L2's.
+- **The first ticket that adds a rule whose design gives it a "waiting" line builds the line and proves it through `proctor check`**: the rule doesn't run, the run isn't an error, and the line says what it needs. A design may also say that a rule on trial with an unmet need simply doesn't run, and prints nothing.
 
 ## Turning it on
 
@@ -253,7 +255,7 @@ The coordinator (the maintainer's lead agent, which alone may change these files
   - "The recommended level is advice, written in each rule's explanation" becomes "a fact that proctor holds for each rule; a pack uses it as that rule's level".
   - In "Turning the rules on", "proctor never turns a rule on by itself" becomes "proctor never runs a rule above `report-only` by itself; in a pack that's switched on, a rule that joins later runs `report-only` until the repository has reviewed it (packs)".
   - The line about proctor's own repository gains the same exception as the check engine's.
-- **[Pattern rules](pattern-rules.md).** In "A rule that does not run", "a rule that is `off`, or that the repository does not name" becomes "a rule that doesn't run: off by `[rules]`, or in no pack that is on". In the same paragraph, "when no rule is on, no comment is read at all" becomes "when no rule runs", with this design's meaning of "runs".
+- **[Pattern rules](pattern-rules.md).** In "A rule that does not run", "a rule that is `off`, or that the repository does not name" becomes "a rule that doesn't run: off by `[rules]`, or in no pack that is on". In the same paragraph, "when no rule is on, no comment is read at all" becomes "when no rule runs", and "While any rule is on" becomes "While any rule runs", with this design's meaning of "runs".
 
 ## Not in this design
 
