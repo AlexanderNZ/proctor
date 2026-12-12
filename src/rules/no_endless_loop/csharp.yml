@@ -1,0 +1,20 @@
+# R7a no-endless-loop, in C#: a loop written to run forever.
+# The words of a finding are in rule.rs. The examples are the tests.
+rule:
+  any:
+    # `while (true) { }`. A `break` inside it is not a limit.
+    - kind: while_statement
+      has:
+        field: condition
+        kind: boolean_literal
+        regex: '^true$'
+    # `do { } while (true);`.
+    - kind: do_statement
+      has:
+        field: condition
+        kind: boolean_literal
+        regex: '^true$'
+    # `for (;;) { }`: no initializer, no condition and no update. The text of
+    # the loop starts with the three empty parts, in any spacing.
+    - kind: for_statement
+      regex: '^for\s*\(\s*;\s*;\s*\)'

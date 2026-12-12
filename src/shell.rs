@@ -25,6 +25,7 @@ pub fn segments(command: &str) -> Result<Vec<Vec<String>>, UnclosedQuote> {
         match ch {
             '\'' => {
                 lexer.in_word = true;
+                // proctor: allow no-endless-loop: each pass takes one character from the finite command, and the loop returns at the closing quote or at the end
                 loop {
                     match chars.next() {
                         Some('\'') => break,
@@ -35,6 +36,7 @@ pub fn segments(command: &str) -> Result<Vec<Vec<String>>, UnclosedQuote> {
             }
             '"' => {
                 lexer.in_word = true;
+                // proctor: allow no-endless-loop: each pass takes one character from the finite command, and the loop returns at the closing quote or at the end
                 loop {
                     match chars.next() {
                         Some('"') => break,

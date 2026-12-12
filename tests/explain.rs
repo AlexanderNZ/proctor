@@ -51,6 +51,24 @@ fn explain_prints_the_explanation_of_f7_with_its_level_and_what_it_misses() {
 }
 
 #[test]
+fn explain_prints_the_explanation_of_r7a_with_its_level_its_false_alarms_and_what_it_misses() {
+    let output = explain("no-endless-loop");
+
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(String::from_utf8_lossy(&output.stderr), "");
+    let saved = fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("src/rules/no_endless_loop/explain.md"),
+    )
+    .unwrap();
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert_eq!(text, saved);
+    assert!(text.starts_with("# no-endless-loop (R7a)\n"), "{text}");
+    assert!(text.contains("Recommended level: `flagged`"), "{text}");
+    assert!(text.contains("## False alarms and what to do"), "{text}");
+    assert!(text.contains("## What it misses, by design"), "{text}");
+}
+
+#[test]
 fn explain_knows_the_rules_about_allow_comments_that_a_finding_points_to() {
     for slug in [
         "allow-needs-reason",
@@ -76,6 +94,7 @@ fn an_unknown_slug_exits_2_and_lists_the_known_slugs_on_stderr() {
     for known in [
         "no-swallowed-error",
         "no-sleep-to-wait",
+        "no-endless-loop",
         "allow-needs-reason",
         "allow-names-unknown-rule",
         "allow-suppresses-nothing",
@@ -111,6 +130,14 @@ fn the_explanation_of_f7_repeats_its_summary_and_its_fix_word_for_word() {
     assert_explanation_repeats_summary_and_fix(
         "no-sleep-to-wait",
         "fn f() {\n    std::thread::sleep(d);\n}\n",
+    );
+}
+
+#[test]
+fn the_explanation_of_r7a_repeats_its_summary_and_its_fix_word_for_word() {
+    assert_explanation_repeats_summary_and_fix(
+        "no-endless-loop",
+        "fn f() {\n    loop {\n        poll();\n    }\n}\n",
     );
 }
 

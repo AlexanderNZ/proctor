@@ -517,43 +517,51 @@ fn rule_slugs() -> Vec<String> {
 fn the_agent_format_never_says_how_to_switch_off_or_allow_a_rule_for_any_rule() {
     let slugs = rule_slugs();
     assert_ne!(slugs.len(), 0);
-    let rules = slugs
+    // The agent text holds at most 4,000 characters, so the findings of one rule can push those of
+    // the next out. Each rule therefore gets its own repository, with its own `bad` example.
+    let mut texts: Vec<(String, String)> = Vec::new();
+    for slug in &slugs {
+        let folder = slug.replace('-', "_");
+        let bad = format!("src/rules/{folder}/examples/rust/bad.rs");
+        let repo = Repo::with_rules(&format!("{slug} = \"required\""));
+        repo.track(&format!("src/{folder}.rs"), &example(&bad));
+        let output = repo.check(&["--format", "agent"]);
+        assert_eq!(output.status.code(), Some(1), "{slug}");
+        texts.push((slug.clone(), stdout(&output)));
+    }
+    // The three rules about `allow` comments: a comment with no reason, one that names no
+    // rule, and one that covers nothing.
+    let every_rule = slugs
         .iter()
         .map(|slug| format!("{slug} = \"required\""))
         .collect::<Vec<_>>()
         .join("\n");
-    let repo = Repo::with_rules(&rules);
-    // Every rule: its own `bad` example.
-    for slug in &slugs {
-        let folder = slug.replace('-', "_");
-        let bad = format!("src/rules/{folder}/examples/rust/bad.rs");
-        repo.track(&format!("src/{folder}.rs"), &example(&bad));
-    }
-    // The three rules about `allow` comments: a comment with no reason, one that names no
-    // rule, and one that covers nothing.
+    let repo = Repo::with_rules(&every_rule);
     repo.track(
         "src/comments.rs",
         "fn a() {\n    // proctor: allow no-swallowed-error\n    f();\n}\n\
          fn b() {\n    // proctor: allow no-such-rule: because\n    f();\n}\n\
          fn c() {\n    // proctor: allow no-swallowed-error: because\n    f();\n}\n",
     );
-
     let output = repo.check(&["--format", "agent"]);
-    let text = stdout(&output);
-
     assert_eq!(output.status.code(), Some(1));
-    for slug in slugs.iter().map(String::as_str).chain(ALLOW_SLUGS) {
+    let comments = stdout(&output);
+    for slug in ALLOW_SLUGS {
+        texts.push((slug.to_owned(), comments.clone()));
+    }
+
+    for (slug, text) in &texts {
         assert!(
             text.contains(&format!(" {slug} (required) at ")),
             "no finding of {slug} to read: {text}"
         );
-    }
-    let rule_text = rule_text_only(&text).to_lowercase();
-    for word in WAYS_OUT {
-        assert!(
-            !rule_text.contains(word),
-            "the agent text holds `{word}`: {rule_text}"
-        );
+        let rule_text = rule_text_only(text).to_lowercase();
+        for word in WAYS_OUT {
+            assert!(
+                !rule_text.contains(word),
+                "the agent text of {slug} holds `{word}`: {rule_text}"
+            );
+        }
     }
 }
 
@@ -638,6 +646,16 @@ const ONE_FINDING_SARIF: &str = r#"{
               "id": "no-sleep-to-wait",
               "shortDescription": {
                 "text": "a call pauses for a fixed time instead of waiting for the thing it needs"
+              }
+            },
+            {
+              "help": {
+                "markdown": "@explain:no-endless-loop@",
+                "text": "@explain:no-endless-loop@"
+              },
+              "id": "no-endless-loop",
+              "shortDescription": {
+                "text": "a loop is written to run forever"
               }
             },
             {

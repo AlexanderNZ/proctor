@@ -1,0 +1,12 @@
+# R7a no-endless-loop, in Rust: a loop written to run forever.
+# The words of a finding are in rule.rs. The examples are the tests.
+rule:
+  any:
+    # `loop { }`, with or without a label. A `break` inside it is not a limit.
+    - kind: loop_expression
+    # `while true { }`.
+    - kind: while_expression
+      has:
+        field: condition
+        kind: boolean_literal
+        regex: '^true$'

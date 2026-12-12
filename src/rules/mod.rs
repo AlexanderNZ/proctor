@@ -18,6 +18,11 @@ pub mod no_sleep_to_wait {
     pub mod rule;
 }
 
+pub mod no_endless_loop {
+    //! R7a `no-endless-loop`.
+    pub mod rule;
+}
+
 /// One rule: its permanent slug, its display code, its words and its check.
 #[derive(Debug)]
 pub struct RuleSpec {
@@ -63,7 +68,11 @@ pub enum RuleKind {
 }
 
 /// Every rule, in the order of its code.
-pub static REGISTRY: &[RuleSpec] = &[no_swallowed_error::rule::RULE, no_sleep_to_wait::rule::RULE];
+pub static REGISTRY: &[RuleSpec] = &[
+    no_swallowed_error::rule::RULE,
+    no_sleep_to_wait::rule::RULE,
+    no_endless_loop::rule::RULE,
+];
 
 /// Every rule that a finding can name: the rules a repository can turn on, then
 /// the rules about `allow` comments. `proctor explain` and the `sarif` format
