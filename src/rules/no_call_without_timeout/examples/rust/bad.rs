@@ -61,13 +61,3 @@ fn a_timeout_on_another_call() -> Pool {
     Pool::register(Client::builder().build()) // proctor: expect
         .timeout(Duration::from_secs(5))
 }
-
-// The paths written from the crate root, with a leading `::`.
-async fn paths_from_the_crate_root(url: Url) -> reqwest::Result<()> {
-    ::reqwest::get(url).await?; // proctor: expect
-    let _ = ::reqwest::Client::new(); // proctor: expect
-    let _ = ::reqwest::Client::default(); // proctor: expect
-    let _ = ::reqwest::Client::builder().build()?; // proctor: expect
-    let _ = ::reqwest::ClientBuilder::new().build()?; // proctor: expect
-    Ok(())
-}

@@ -2125,9 +2125,8 @@ fn r7b_concise(path: &str, places: &[(usize, usize)]) -> String {
 
 /// The line and column of each finding that a copy of R7b's `bad.rs` gives. Each pair was worked
 /// out by hand from the marked lines of the example: the line of the marker, and the column where
-/// the call starts (5 in a function body, 19 after `let builder = `, 20 after `Pool::register(`,
-/// 13 after `let _ = `).
-const R7B_BAD_RS_PLACES: [(usize, usize); 16] = [
+/// the call starts (5 in a function body, 19 after `let builder = `, 20 after `Pool::register(`).
+const R7B_BAD_RS_PLACES: [(usize, usize); 11] = [
     (11, 5),
     (15, 5),
     (19, 5),
@@ -2139,11 +2138,6 @@ const R7B_BAD_RS_PLACES: [(usize, usize); 16] = [
     (51, 5),
     (55, 5),
     (61, 20),
-    (67, 5),
-    (68, 13),
-    (69, 13),
-    (70, 13),
-    (71, 13),
 ];
 
 #[test]
@@ -2186,6 +2180,29 @@ fn r7b_flags_a_client_without_the_reqwest_prefix_when_a_use_line_imports_it_alon
 }
 
 #[test]
+fn r7b_flags_each_async_reqwest_path_written_from_the_crate_root() {
+    let repo = Repo::with_rules(R7B_REQUIRED);
+    repo.track(
+        "src/lib.rs",
+        "async fn fetch(url: &str) -> reqwest::Result<()> {\n    \
+         ::reqwest::get(url).await?;\n    \
+         let _ = ::reqwest::Client::new();\n    \
+         let _ = ::reqwest::Client::default();\n    \
+         let _ = ::reqwest::Client::builder().build()?;\n    \
+         let _ = ::reqwest::ClientBuilder::new().build()?;\n    \
+         Ok(())\n}\n",
+    );
+
+    let output = repo.check(&[]);
+
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(
+        stdout(&output),
+        r7b_concise("src/lib.rs", &[(2, 5), (3, 13), (4, 13), (5, 13), (6, 13)])
+    );
+}
+
+#[test]
 fn r7b_leaves_the_blocking_client_alone_when_a_use_line_imports_it() {
     let repo = Repo::with_rules(R7B_REQUIRED);
     repo.track(
@@ -2219,8 +2236,7 @@ const R7B_JAVA_GOOD: &str = "src/rules/no_call_without_timeout/examples/java/goo
 /// The same for a copy of R7b's `bad.java`: the column of `HttpRequest`, or of `java` in
 /// `java.net.http.HttpRequest` (16 after `return `, 13 in an argument list on its own line, 25
 /// after `return calls.of(`).
-const R7B_BAD_JAVA_PLACES: [(usize, usize); 5] =
-    [(13, 16), (17, 16), (31, 13), (39, 25), (45, 16)];
+const R7B_BAD_JAVA_PLACES: [(usize, usize); 5] = [(13, 16), (17, 16), (31, 13), (39, 25), (45, 16)];
 
 #[test]
 fn a_copy_of_the_r7b_java_bad_example_reports_every_marked_case_and_exits_1() {
