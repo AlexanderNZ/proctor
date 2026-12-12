@@ -5,6 +5,7 @@
 no-swallowed-error = "required"
 no-sleep-to-wait = "flagged"
 no-endless-loop = "flagged"
+no-flag-argument = "flagged"
 
 [check]
 # The example files of each rule are the rule's tests: `bad` files break the

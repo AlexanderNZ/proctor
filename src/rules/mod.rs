@@ -23,6 +23,11 @@ pub mod no_endless_loop {
     pub mod rule;
 }
 
+pub mod no_flag_argument {
+    //! F2 `no-flag-argument`.
+    pub mod rule;
+}
+
 /// One rule: its permanent slug, its display code, its words and its check.
 #[derive(Debug)]
 pub struct RuleSpec {
@@ -72,6 +77,7 @@ pub static REGISTRY: &[RuleSpec] = &[
     no_swallowed_error::rule::RULE,
     no_sleep_to_wait::rule::RULE,
     no_endless_loop::rule::RULE,
+    no_flag_argument::rule::RULE,
 ];
 
 /// Every rule that a finding can name: the rules a repository can turn on, then

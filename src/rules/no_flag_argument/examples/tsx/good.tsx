@@ -1,0 +1,43 @@
+// Code that F2 no-flag-argument must leave alone, in a TSX file. No line ends with the expect
+// marker. This file is test data: it is not compiled.
+
+function label(on: boolean) {
+  if (on) {
+    return <span>on</span>;
+  } else {
+    return <span>off</span>;
+  }
+}
+
+export function badge(on: boolean) {
+  if (on) {
+    return <span>on</span>;
+  }
+  return <span>off</span>;
+}
+
+export class Panel extends Base {
+  override render(compact: boolean) {
+    if (compact) {
+      return <small>panel</small>;
+    } else {
+      return <p>panel</p>;
+    }
+  }
+
+  private body(compact: boolean) {
+    if (compact) {
+      return <small>panel</small>;
+    } else {
+      return <p>panel</p>;
+    }
+  }
+}
+
+export const title = (count: number) => {
+  if (count > 1) {
+    return <h2>many</h2>;
+  } else {
+    return <h1>one</h1>;
+  }
+};

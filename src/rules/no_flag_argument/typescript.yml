@@ -1,0 +1,124 @@
+# F2 no-flag-argument, in TypeScript and TSX: an exported function, or a
+# method of an exported class, whose whole body is one `if (flag) { A } else { B }`
+# (or `if (!flag)`) on one of its boolean parameters.
+# The words of a finding are in rule.rs. The examples are the tests.
+#
+# The condition comes first and binds `$FLAG`, and the parameter rule then has
+# to find a boolean parameter of the same name. With the parameter first,
+# ast-grep binds the first parameter and does not try the others.
+rule:
+  all:
+    # Exported, in the forms of the design. A rule with `any` and `inside`
+    # side by side has no positive matcher, so each form has its own `kind`.
+    - any:
+        # `export function f(..)` and `export default function f(..)`.
+        - kind: function_declaration
+          inside:
+            kind: export_statement
+        # `export const f = (..) => ..` and `export const f = function (..) ..`.
+        - kind: arrow_function
+          inside:
+            kind: variable_declarator
+            inside:
+              kind: lexical_declaration
+              inside:
+                kind: export_statement
+        - kind: function_expression
+          inside:
+            kind: variable_declarator
+            inside:
+              kind: lexical_declaration
+              inside:
+                kind: export_statement
+        # A method of an exported class, that is not private, protected,
+        # `#name`, `override` or the constructor.
+        - kind: method_definition
+          inside:
+            kind: class_body
+            inside:
+              any:
+                - kind: class_declaration
+                  inside:
+                    kind: export_statement
+                - kind: abstract_class_declaration
+                  inside:
+                    kind: export_statement
+          not:
+            any:
+              - has:
+                  kind: accessibility_modifier
+                  regex: '^(private|protected)$'
+              - has:
+                  kind: override_modifier
+              - has:
+                  field: name
+                  kind: private_property_identifier
+              - has:
+                  field: name
+                  regex: '^constructor$'
+    # The whole body is one `if` with an `else`. `nthChild` counts the
+    # statements of the block without its comments: the `if` is the first and
+    # the last, so it is the only one.
+    - has:
+        field: body
+        kind: statement_block
+        has:
+          kind: if_statement
+          all:
+            - nthChild:
+                position: 1
+                ofRule:
+                  not:
+                    kind: comment
+            - nthChild:
+                position: 1
+                reverse: true
+                ofRule:
+                  not:
+                    kind: comment
+            # `if (flag)` or `if (!flag)`.
+            - has:
+                field: condition
+                kind: parenthesized_expression
+                has:
+                  any:
+                    - kind: identifier
+                      pattern: $FLAG
+                    - kind: unary_expression
+                      regex: '^!'
+                      has:
+                        kind: identifier
+                        pattern: $FLAG
+            - has:
+                kind: else_clause
+    # A boolean parameter with the name of the condition: typed `boolean`
+    # (also `flag?: boolean`), or with no type and a default of `true` or `false`.
+    - has:
+        field: parameters
+        kind: formal_parameters
+        has:
+          all:
+            - any:
+                - kind: required_parameter
+                - kind: optional_parameter
+            - has:
+                field: pattern
+                kind: identifier
+                pattern: $FLAG
+            - any:
+                - has:
+                    field: type
+                    kind: type_annotation
+                    has:
+                      kind: predefined_type
+                      regex: '^boolean$'
+                - all:
+                    - not:
+                        has:
+                          field: type
+                          kind: type_annotation
+                    - has:
+                        field: value
+                        any:
+                          - kind: 'true'
+                          - kind: 'false'

@@ -69,6 +69,24 @@ fn explain_prints_the_explanation_of_r7a_with_its_level_its_false_alarms_and_wha
 }
 
 #[test]
+fn explain_prints_the_explanation_of_f2_with_its_level_its_false_alarms_and_what_it_misses() {
+    let output = explain("no-flag-argument");
+
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(String::from_utf8_lossy(&output.stderr), "");
+    let saved = fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("src/rules/no_flag_argument/explain.md"),
+    )
+    .unwrap();
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert_eq!(text, saved);
+    assert!(text.starts_with("# no-flag-argument (F2)\n"), "{text}");
+    assert!(text.contains("Recommended level: `flagged`"), "{text}");
+    assert!(text.contains("## False alarms and what to do"), "{text}");
+    assert!(text.contains("## What it misses, by design"), "{text}");
+}
+
+#[test]
 fn explain_knows_the_rules_about_allow_comments_that_a_finding_points_to() {
     for slug in [
         "allow-needs-reason",
@@ -95,6 +113,7 @@ fn an_unknown_slug_exits_2_and_lists_the_known_slugs_on_stderr() {
         "no-swallowed-error",
         "no-sleep-to-wait",
         "no-endless-loop",
+        "no-flag-argument",
         "allow-needs-reason",
         "allow-names-unknown-rule",
         "allow-suppresses-nothing",
@@ -138,6 +157,14 @@ fn the_explanation_of_r7a_repeats_its_summary_and_its_fix_word_for_word() {
     assert_explanation_repeats_summary_and_fix(
         "no-endless-loop",
         "fn f() {\n    loop {\n        poll();\n    }\n}\n",
+    );
+}
+
+#[test]
+fn the_explanation_of_f2_repeats_its_summary_and_its_fix_word_for_word() {
+    assert_explanation_repeats_summary_and_fix(
+        "no-flag-argument",
+        "pub fn f(flag: bool) {\n    if flag {\n        a();\n    } else {\n        b();\n    }\n}\n",
     );
 }
 

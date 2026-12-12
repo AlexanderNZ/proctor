@@ -660,6 +660,16 @@ const ONE_FINDING_SARIF: &str = r#"{
             },
             {
               "help": {
+                "markdown": "@explain:no-flag-argument@",
+                "text": "@explain:no-flag-argument@"
+              },
+              "id": "no-flag-argument",
+              "shortDescription": {
+                "text": "a public function is two functions picked by a boolean argument"
+              }
+            },
+            {
+              "help": {
                 "markdown": "@explain:allow-needs-reason@",
                 "text": "@explain:allow-needs-reason@"
               },

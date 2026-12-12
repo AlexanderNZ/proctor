@@ -1,0 +1,80 @@
+# F2 no-flag-argument, in C#: a public method whose whole body is one
+# `if (flag) { A } else { B }` (or `if (!flag)`) on one of its `bool` parameters.
+# A constructor is not a `method_declaration`, so it is not matched.
+# The words of a finding are in rule.rs. The examples are the tests.
+#
+# The condition comes first and binds `$FLAG`, and the parameter rule then has
+# to find a boolean parameter of the same name. With the parameter first,
+# ast-grep binds the first parameter and does not try the others.
+rule:
+  kind: method_declaration
+  all:
+    # The whole body is one `if` with an `else`. `nthChild` counts the
+    # statements of the block without its comments: the `if` is the first and
+    # the last, so it is the only one.
+    - has:
+        field: body
+        kind: block
+        has:
+          kind: if_statement
+          all:
+            - nthChild:
+                position: 1
+                ofRule:
+                  not:
+                    kind: comment
+            - nthChild:
+                position: 1
+                reverse: true
+                ofRule:
+                  not:
+                    kind: comment
+            # `if (flag)` or `if (!flag)`.
+            - has:
+                field: condition
+                any:
+                  - kind: identifier
+                    pattern: $FLAG
+                  - kind: prefix_unary_expression
+                    regex: '^!'
+                    has:
+                      kind: identifier
+                      pattern: $FLAG
+            # The `else` branch, which is the `alternative` field.
+            - has:
+                field: alternative
+                regex: '.'
+    # Public.
+    - has:
+        kind: modifier
+        regex: '^public$'
+    # An override: the method it overrides fixes the signature.
+    - not:
+        has:
+          kind: modifier
+          regex: '^override$'
+    # A boolean parameter with the name of the condition: `bool` or `bool?`.
+    - has:
+        field: parameters
+        has:
+          kind: parameter
+          all:
+            - has:
+                field: type
+                any:
+                  - kind: predefined_type
+                    regex: '^bool$'
+                  - kind: nullable_type
+                    has:
+                      kind: predefined_type
+                      regex: '^bool$'
+            - has:
+                field: name
+                kind: identifier
+                pattern: $FLAG
+    # A member declared in an interface: the interface fixes the signature.
+    - not:
+        inside:
+          kind: declaration_list
+          inside:
+            kind: interface_declaration

@@ -42,6 +42,7 @@ impl Format {
     /// The format that `check` uses when the command line names none: `full`
     /// for a person at a terminal, and `concise` for a pipe or a file.
     #[must_use]
+    // proctor: allow no-flag-argument: the caller passes the answer of a terminal check, never a literal, so the boolean is data
     pub fn default_for(stdout_is_terminal: bool) -> Self {
         if stdout_is_terminal {
             Self::Full
