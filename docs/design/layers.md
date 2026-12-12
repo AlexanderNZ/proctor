@@ -1,6 +1,6 @@
 # Design: layers, and rules that know your architecture
 
-Status: **proposed** 2026-12-12. It was first written as one document with [packs](packs.md), and split from it the same day on the maintainer's decision. The maintainer has ruled on every question in it (§ Questions for the maintainer); it stays proposed until he accepts it. It adds no dependency. A change to the design is a change to this document first.
+Status: **accepted** 2026-12-12. It was first written as one document with [packs](packs.md), and split from it the same day on the maintainer's decision. The maintainer has ruled on every question in it (§ Questions for the maintainer). It adds no dependency. A change to the design is a change to this document first.
 
 Some of the rules most worth having can't be checked from one file, because they're about where the code is. This design gives proctor a map of a repository's architecture, the **layer map**, and a new kind of rule that reads it, the **boundary rule**.
 

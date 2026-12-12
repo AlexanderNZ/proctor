@@ -1,6 +1,6 @@
 # Design: packs
 
-Status: **proposed** 2026-12-12. It was first written as one document with the layer rules, and split from them the same day on the maintainer's decision, so that each can be read, accepted and built by itself. The maintainer has ruled on every question in it (§ Questions for the maintainer); it stays proposed until he accepts it. It adds no dependency. A change to the design is a change to this document first.
+Status: **accepted** 2026-12-12. It was first written as one document with the layer rules, and split from them the same day on the maintainer's decision, so that each can be read, accepted and built by itself. The maintainer has ruled on every question in it (§ Questions for the maintainer). It adds no dependency. A change to the design is a change to this document first.
 
 proctor's rule list is about to grow from five to dozens. This design is how a repository chooses rules a group at a time: rules come in **packs**, and a repository switches a pack on with one line.
 
