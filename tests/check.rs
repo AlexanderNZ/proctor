@@ -2313,7 +2313,7 @@ const R7B_BAD_TS_PLACES: [(usize, usize); 24] = [
 ];
 
 /// The same for a copy of R7b's `bad.tsx`: 5 in the effect, 11 after `await `.
-const R7B_BAD_TSX_PLACES: [(usize, usize); 2] = [(12, 5), (16, 11)];
+const R7B_BAD_TSX_PLACES: [(usize, usize); 3] = [(12, 5), (16, 11), (18, 11)];
 
 #[test]
 fn a_copy_of_the_r7b_typescript_bad_example_reports_every_marked_case_and_exits_1() {

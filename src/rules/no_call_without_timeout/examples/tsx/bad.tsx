@@ -14,6 +14,8 @@ export function Profile({ id }: { id: string }) {
 
   async function save() {
     await axios.put(`/api/people/${id}`, { name }, { headers: {} }); // proctor: expect
+    // The second argument of post is the request body, not a config.
+    await axios.post(`/api/people/${id}/settings`, { timeout: 5 }); // proctor: expect
   }
 
   return <button onClick={save}>{name}</button>;
