@@ -2125,8 +2125,9 @@ fn r7b_concise(path: &str, places: &[(usize, usize)]) -> String {
 
 /// The line and column of each finding that a copy of R7b's `bad.rs` gives. Each pair was worked
 /// out by hand from the marked lines of the example: the line of the marker, and the column where
-/// the call starts (5 in a function body, 19 after `let builder = `, 20 after `Pool::register(`).
-const R7B_BAD_RS_PLACES: [(usize, usize); 11] = [
+/// the call starts (5 in a function body, 19 after `let builder = `, 20 after `Pool::register(`,
+/// 13 after `let _ = `).
+const R7B_BAD_RS_PLACES: [(usize, usize); 16] = [
     (11, 5),
     (15, 5),
     (19, 5),
@@ -2138,6 +2139,11 @@ const R7B_BAD_RS_PLACES: [(usize, usize); 11] = [
     (51, 5),
     (55, 5),
     (61, 20),
+    (67, 5),
+    (68, 13),
+    (69, 13),
+    (70, 13),
+    (71, 13),
 ];
 
 #[test]

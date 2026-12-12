@@ -40,6 +40,13 @@ fn a_blocking_builder() -> reqwest::Result<reqwest::blocking::Client> {
     reqwest::blocking::Client::builder().build()
 }
 
+// The same, with a leading `::`.
+fn paths_from_the_crate_root(url: Url) -> reqwest::Result<reqwest::Client> {
+    let _ = ::reqwest::blocking::get(url)?;
+    let _ = ::reqwest::blocking::Client::new();
+    ::reqwest::Client::builder().timeout(Duration::from_secs(10)).build()
+}
+
 // A request on a client sets its own timeout. The client is built elsewhere.
 async fn a_request_with_a_timeout(client: &Client, url: Url) -> reqwest::Result<String> {
     client

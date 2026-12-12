@@ -4,10 +4,14 @@
 # finding are in rule.rs. The examples are the tests.
 rule:
   any:
-    # A client or a call that can never get a timeout.
+    # A client or a call that can never get a timeout. Each path also counts
+    # from the crate root, with a leading `::`.
     - pattern: reqwest::get($$$)
+    - pattern: ::reqwest::get($$$)
     - pattern: reqwest::Client::new()
+    - pattern: ::reqwest::Client::new()
     - pattern: reqwest::Client::default()
+    - pattern: ::reqwest::Client::default()
     - all:
         - any:
             - pattern: Client::new()
@@ -17,7 +21,9 @@ rule:
     - all:
         - any:
             - pattern: reqwest::Client::builder()
+            - pattern: ::reqwest::Client::builder()
             - pattern: reqwest::ClientBuilder::new()
+            - pattern: ::reqwest::ClientBuilder::new()
             - all:
                 - any:
                     - pattern: Client::builder()
