@@ -42,9 +42,8 @@ export const title = (count: number) => {
   }
 };
 
-export class Widget extends Base {
+export class Widget {
   constructor(compact: boolean) {
-    super();
     if (compact) {
       this.size = 1;
     } else {
@@ -60,14 +59,12 @@ export function aBodyWithNoElse(on: boolean) {
 }
 
 export function anIfWithAnElseThatIsFollowedByMore(on: boolean) {
-  let view;
   if (on) {
-    view = <span>on</span>;
+    show();
   } else {
-    view = <span>off</span>;
+    hide();
   }
   finish();
-  return view;
 }
 
 export function theBooleanIsUsedLater(on: boolean) {
