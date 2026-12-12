@@ -4,11 +4,12 @@
 //! A YAML is parsed once, by [`LanguagePattern::compile`]. The [`Pattern`] it
 //! gives is then used for each file.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 
 use ast_grep_config::{DeserializeEnv, RuleCore, SerializableRule, SerializableRuleCore};
-use ast_grep_core::{Doc, Node};
+use ast_grep_core::matcher::MatcherExt;
+use ast_grep_core::{Doc, Node, NodeMatch};
 use ast_grep_language::LanguageExt;
 use serde::Deserialize;
 
@@ -46,8 +47,25 @@ pub struct LanguagePattern {
 struct Shape {
     /// The shape to find.
     rule: SerializableRule,
-    /// Named parts of the shape, which `rule` uses with `matches`.
+    /// Named parts of the shape, which `rule` and `imported` use with `matches`.
     utils: Option<HashMap<String, SerializableRule>>,
+    /// Calls of a name that the file gives, such as an import's local name.
+    imported: Option<Imported>,
+}
+
+/// A shape that depends on names that the file itself gives, such as the
+/// local name of an import. The names are read once for each file, so a rule
+/// that depends on an import costs the size of the file, not the size of the
+/// file for each call.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Imported {
+    /// Matches the nodes whose text is a name that the file gives. It is
+    /// matched once for each file.
+    names: SerializableRule,
+    /// Matches a use of a name, and captures that name as `$NAME`. A match
+    /// counts only when the text of `$NAME` is one of the names found.
+    uses: SerializableRule,
 }
 
 /// A YAML that ast-grep cannot parse. This is a defect in proctor, not in the
@@ -80,6 +98,13 @@ pub struct Pattern {
     language: Language,
     offending_code: OffendingCode,
     matcher: RuleCore,
+    imported: Option<ImportedMatchers>,
+}
+
+/// The parsed [`Imported`].
+struct ImportedMatchers {
+    names: RuleCore,
+    uses: RuleCore,
 }
 
 /// Where a match starts in a source file, and what it holds.
@@ -114,19 +139,32 @@ impl LanguagePattern {
         };
         let shape: Shape =
             ast_grep_config::from_str(self.yaml).map_err(|e| error(e.to_string()))?;
-        let core = SerializableRuleCore {
-            rule: shape.rule,
-            constraints: None,
-            utils: shape.utils,
-            transform: None,
-        };
-        let matcher = core
+        let utils = shape.utils;
+        let matcher_of = |rule: SerializableRule| -> Result<RuleCore, PatternError> {
+            SerializableRuleCore {
+                rule,
+                constraints: None,
+                utils: utils.clone(),
+                transform: None,
+            }
             .get_matcher(DeserializeEnv::new(self.language.grammar()))
-            .map_err(|e| error(error_chain(&e)))?;
+            .map_err(|e| error(error_chain(&e)))
+        };
+        let matcher = matcher_of(shape.rule)?;
+        let imported = shape
+            .imported
+            .map(|imported| -> Result<ImportedMatchers, PatternError> {
+                Ok(ImportedMatchers {
+                    names: matcher_of(imported.names)?,
+                    uses: matcher_of(imported.uses)?,
+                })
+            })
+            .transpose()?;
         Ok(Pattern {
             language: self.language,
             offending_code: self.offending_code,
             matcher,
+            imported,
         })
     }
 }
@@ -136,8 +174,18 @@ impl Pattern {
     #[must_use]
     pub fn find(&self, source: &str) -> Vec<Match> {
         let root = self.language.grammar().ast_grep(source);
-        root.root()
-            .find_all(&self.matcher)
+        let top = root.root();
+        let names = self.imported.as_ref().map(|imported| {
+            top.find_all(&imported.names)
+                .map(|found| found.text().into_owned())
+                .collect::<HashSet<String>>()
+        });
+        top.dfs()
+            .filter_map(|node| {
+                self.matcher
+                    .match_node(node.clone())
+                    .or_else(|| self.use_of_name(node, names.as_ref()))
+            })
             .map(|found| {
                 let start = found.start_pos();
                 let function = self.language.enclosing_function(found.get_node());
@@ -154,6 +202,17 @@ impl Pattern {
 }
 
 impl Pattern {
+    /// `node` as a match of `uses`, when it uses one of `names`.
+    fn use_of_name<'tree, D: Doc>(
+        &self,
+        node: Node<'tree, D>,
+        names: Option<&HashSet<String>>,
+    ) -> Option<NodeMatch<'tree, D>> {
+        let found = self.imported.as_ref()?.uses.match_node(node)?;
+        let used = found.get_env().get_match("NAME")?.text();
+        names?.contains(used.as_ref()).then_some(found)
+    }
+
     /// The offending code of a match that starts at `node`.
     fn code_of<D: Doc>(&self, node: &Node<'_, D>) -> String {
         let call = match self.offending_code {
@@ -213,6 +272,41 @@ mod tests {
 
             assert_eq!(codes, ["then"], "{language:?}");
         }
+    }
+
+    /// Calls of a name that the file imports from `lib` with `as`, and nothing else.
+    const IMPORTED_CALLS: &str = "rule:\n  kind: call_expression\n  pattern: only()\nimported:\n  names:\n    kind: identifier\n    inside:\n      field: alias\n      kind: import_specifier\n  uses:\n    kind: call_expression\n    pattern: $NAME($$$)\n";
+
+    #[test]
+    fn a_call_of_an_imported_alias_matches_and_a_call_of_another_name_does_not() {
+        let source = "import { a as nap } from \"lib\";\nnap(1);\nother(2);\nonly();\n";
+        let pattern = LanguagePattern {
+            language: Language::TypeScript,
+            yaml: IMPORTED_CALLS,
+            offending_code: OffendingCode::Matched,
+        }
+        .compile()
+        .unwrap();
+
+        let lines: Vec<usize> = pattern.find(source).into_iter().map(|m| m.line).collect();
+
+        assert_eq!(lines, [2, 4]);
+    }
+
+    #[test]
+    fn a_file_with_no_imported_name_matches_no_use() {
+        let source = "nap(1);\nonly();\n";
+        let pattern = LanguagePattern {
+            language: Language::TypeScript,
+            yaml: IMPORTED_CALLS,
+            offending_code: OffendingCode::Matched,
+        }
+        .compile()
+        .unwrap();
+
+        let lines: Vec<usize> = pattern.find(source).into_iter().map(|m| m.line).collect();
+
+        assert_eq!(lines, [2]);
     }
 
     #[test]

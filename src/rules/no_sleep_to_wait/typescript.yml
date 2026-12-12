@@ -44,41 +44,6 @@ rule:
                     - pattern: $R => setTimeout(() => $R(), $$$)
                     - pattern: ($R) => setTimeout(() => $R(), $$$)
                     - pattern: ($R, $$$) => setTimeout(() => $R(), $$$)
-        # `setTimeout` of `node:timers/promises` under another name:
-        # `import { setTimeout as sleep } from "node:timers/promises"`, then `sleep(ms)`.
-        - kind: call_expression
-          pattern: $F($$$)
-          inside:
-            kind: program
-            stopBy: end
-            has:
-              stopBy: end
-              pattern:
-                context: import { setTimeout as $F } from "x"
-                selector: import_specifier
-              inside:
-                stopBy: end
-                matches: timers-promises-import
-        # `setTimeout` of `node:timers/promises` under its own name:
-        # `import { setTimeout } from "node:timers/promises"`, then `setTimeout(ms)`.
-        - kind: call_expression
-          pattern: setTimeout($$$)
-          inside:
-            kind: program
-            stopBy: end
-            has:
-              stopBy: end
-              kind: import_specifier
-              has:
-                field: name
-                regex: '^setTimeout$'
-              not:
-                has:
-                  field: alias
-                  regex: '.'
-              inside:
-                stopBy: end
-                matches: timers-promises-import
         # Playwright: `page.waitForTimeout(ms)`.
         - pattern: $PAGE.waitForTimeout($$$)
         # Cypress: `cy.wait(500)`, with a number. `cy.wait("@alias")` is not a wait.
@@ -91,15 +56,46 @@ rule:
                   kind: number
     # A sleep passed straight to `Promise.race([..])` is a time limit, not a wait.
     - not:
+        matches: promise-race-limit
+
+# `setTimeout` of `node:timers/promises` is a wait, under the name that the
+# file's import gives it: `import { setTimeout as sleep } from
+# "node:timers/promises"`, then `sleep(ms)`, or `import { setTimeout } from
+# "node:timers/promises"`, then `setTimeout(ms)`. The names are read once for
+# each file (`names`), and each call is then compared with them (`uses`).
+imported:
+  names:
+    any:
+      # The local name of an aliased import: `sleep`.
+      - kind: identifier
         inside:
-          kind: array
+          field: alias
+          kind: import_specifier
+          has:
+            field: name
+            regex: '^setTimeout$'
           inside:
-            kind: arguments
-            inside:
-              kind: call_expression
-              has:
-                field: function
-                regex: '^Promise\.race$'
+            stopBy: end
+            matches: timers-promises-import
+      # The name of an import that has no alias: `setTimeout`.
+      - kind: identifier
+        regex: '^setTimeout$'
+        inside:
+          field: name
+          kind: import_specifier
+          not:
+            has:
+              field: alias
+              regex: '.'
+          inside:
+            stopBy: end
+            matches: timers-promises-import
+  uses:
+    all:
+      - kind: call_expression
+        pattern: $NAME($$$)
+      - not:
+          matches: promise-race-limit
 
 utils:
   # `import .. from "node:timers/promises"`, with either kind of quote.
@@ -108,3 +104,15 @@ utils:
     has:
       field: source
       regex: '^["'']node:timers/promises["'']$'
+
+  # A call that is an element of the array that `Promise.race([..])` gets.
+  promise-race-limit:
+    inside:
+      kind: array
+      inside:
+        kind: arguments
+        inside:
+          kind: call_expression
+          has:
+            field: function
+            regex: '^Promise\.race$'

@@ -12,6 +12,7 @@
     reason = "test code: a panic reports the failure; allow-*-in-tests covers #[test] functions only"
 )]
 
+use std::fmt::Write;
 use std::fs;
 use std::path::Path;
 use std::process::{Command as Process, Output};
@@ -397,9 +398,10 @@ fn large_tsx_with_the_timers_import() -> String {
         } else {
             ""
         };
-        text.push_str(&format!(
+        let _ = write!(
+            text,
             "export async function step{index}(page: Page) {{\n  const value = compute({index});\n  render(value, page);\n  log(\"step {index}\");\n{sleep}  return <p>{{value}}</p>;\n}}\n\n"
-        ));
+        );
         index += 1;
     }
     text
@@ -418,8 +420,7 @@ fn time_of_check(repo: &Repo, limit: Duration) -> Option<Duration> {
     let start = Instant::now();
     let output = repo.check_command().timeout(limit).output().ok()?;
     // A run that the limit stops has no exit code: a signal ended it.
-    output.status.code()?;
-    Some(start.elapsed())
+    output.status.code().map(|_| start.elapsed())
 }
 
 /// F7 may take this many times as long as R1 on the same file.
