@@ -1,6 +1,6 @@
 # Design: layers, and rules that know your architecture
 
-Status: **proposed** 2026-12-12. It was first written as one document with [packs](packs.md), and split from it the same day on the maintainer's decision. The maintainer has ruled on eight of its questions; three, about `proctor layers draft`, are open (§ Questions for the maintainer). It adds no dependency. A change to the design is a change to this document first.
+Status: **proposed** 2026-12-12. It was first written as one document with [packs](packs.md), and split from it the same day on the maintainer's decision. The maintainer has ruled on every question in it (§ Questions for the maintainer); it stays proposed until he accepts it. It adds no dependency. A change to the design is a change to this document first.
 
 Some of the rules most worth having can't be checked from one file, because they're about where the code is. This design gives proctor a map of a repository's architecture, the **layer map**, and a new kind of rule that reads it, the **boundary rule**.
 
@@ -61,7 +61,8 @@ Words from [packs](packs.md) and the accepted designs, in one line each:
 
 - **Rule, slug, code.** A rule is one check. Its **slug** is its permanent name (`no-swallowed-error`), and its **code** is a short nickname (`R1`).
 - **Registry.** The one table inside proctor that lists every rule.
-- **Level.** What a finding does. `required` fails the build. `flagged` is printed for a person to judge. `report-only` is written to a log and shown to no agent. `off` means the rule doesn't run.
+- **Level.** What a finding does. `required` fails the build. `flagged` is printed for a person to judge, and fails the build only when the command is run with `--strict`. `report-only` is written to a log, shown to no agent, and printed only when the command is run with `--include-report-only`. `off` means the rule doesn't run.
+- **Recommended level.** The level a rule's design argues for. proctor holds it for each rule, and a pack uses it (packs.md).
 - **Pack, edition, reviewed, on trial.** A pack is a named group of rules that a repository switches on with one line. A pack's **edition** counts how many times it has grown. A repository says which edition it has **reviewed**, and a rule that joined after that runs **on trial**, at `report-only`. All of it is in packs.md.
 - **`allow`.** A comment in the code that names one rule and gives a reason, so that one finding is a visible, argued exception.
 - **Fingerprint.** A finding's id, which stays the same when the code around it moves.
@@ -89,10 +90,10 @@ New words:
 
 | Out | Why, and what it costs |
 |---|---|
-| **L1 and L2 for Java and C#** | A Java import names a package and a C# `using` names a namespace. Neither names a file. Following one needs an index of every file's package or namespace, and brings its own false alarms: code that's in scope with no import at all, a `using` that applies to a whole project, a namespace shared with a library. That's an argued design of its own. The cost: in a repository with only Java or C# in its layers, L1 and L2 can't run, and `proctor check` stops with an error that says so (§ When the map is wrong). Such a repository gets L3 by naming it in `[rules]`, or by switching the pack on and turning L1 and L2 `off` in `[rules]`. In a mixed repository, a note says how many files the layer rules skipped. This is a new exception to "a rule covers every supported language", and the maintainer ruled for it (question 1) |
+| **L1 and L2 for Java and C#** | A Java import names a package and a C# `using` names a namespace. Neither names a file. Following one needs an index of every file's package or namespace, and brings its own false alarms: code that's in scope with no import at all, a `using` that applies to a whole project, a namespace shared with a library. That's an argued design of its own. The cost: in a repository with only Java or C# in its layers, L1 and L2 can't run, and `proctor check` stops with an error that says so (§ When the map is wrong). Such a repository gets L3 by naming it in `[rules]`, or by switching the pack on and turning L1 and L2 `off` in `[rules]`. In a mixed repository, a note says how many files the layer rules skipped. This is a new exception to "a rule covers every supported language", and the maintainer ruled for it (question 1). The design that brings L1 and L2 to Java and C# has to say how those findings get a trial, because a pack gives a trial to a new rule and not to an old rule's new language (packs.md, "A rule that arrives later") |
 | **TypeScript path aliases, and one Rust crate importing another by name** | Both are set in a build file (`tsconfig.json`, `Cargo.toml`), and proctor doesn't read build files yet. R2 is waiting for the same capability. An earlier draft had a table where a repository copied those names out by hand. It was cut: a hand-kept copy that proctor can't check is a new way to be wrong. Two costs. A TypeScript codebase that uses aliases can't put those files in layers yet, and proctor stops and says so. And in a Rust workspace with one crate per layer, which is the most common way to layer Rust, L1 and L2 check nothing *between* the crates: they pass, and a note says why (§ What proctor can't see). Cargo's manifests are what hold the line there until proctor reads them |
 | A `ddd` pack, and `domain-layer-isolated` | A domain layer with `may-import = []` is L1 already. A second rule would be a second copy of it |
-| **An `event-sourcing` pack** | It was designed with this one, on the same layer map (no changing or deleting a stored event; only a projection writes a read model), and is deferred by the maintainer's decision. It comes back as a design of its own |
+| **An `event-sourcing` pack** | Deferred by the maintainer's decision. It needs a design of its own, and it would build on this layer map |
 | The `services`, `messaging`, `observability`, `api` and `containers` packs | Each needs facts this design doesn't hold yet, or a different kind of check |
 
 ## The `layers` pack
@@ -106,7 +107,7 @@ The editions are numbered within this pack, as packs.md says: the pack is create
 Two things this pack adds to commands that packs.md defines:
 
 - **`proctor explain layers`** also prints the list of folder names behind the draft's naming mark (§ Bootstrapping a repository).
-- **`proctor packs`** gets this pack's block, with its own `found` line: the number of files a draft covers, the draft's number of layers, and its number of arrows on a cycle. With nothing to draft, it says `nothing found`.
+- **`proctor packs`** gets this pack's block, with its own `found` line: the number of files a draft covers, the draft's number of layers, and its number of arrows on a cycle. With nothing to draft, it says `nothing found`. The line counts checked files, so from the ticket that adds this block, a bad `check.exclude` stops `proctor packs` with exit code 2, as it stops the draft.
 
   ```
   layers (edition 3): a repository that names its layers
@@ -136,7 +137,7 @@ may-import = ["shared"]
 
 A wrong map is the dangerous failure, because a check that silently matches nothing looks exactly like a clean repository. The read-first gate design set the principle: a typo must never quietly switch a check off. So every one of these stops `proctor check` with exit code 2 and a message that names the file and the key. One of them, a file in two layers, counts every file git would commit, checked or not, so that the day proctor learns a new language can't turn a map that was always wrong into a surprise. A message says what's wrong and what's missing. It never says how to switch a rule off, because an agent that runs `proctor check` reads it too.
 
-**The map itself.** Checked whenever `[layers]` exists, whether or not a rule uses it yet.:
+**The map itself.** Checked whenever `[layers]` exists, whether or not a rule uses it yet:
 
 | What's wrong | Why it's an error, not a shrug |
 |---|---|
@@ -420,7 +421,7 @@ use crate::storage::pool::size;
 
 The comment covers a finding of the named rule that starts on its line, the reason is required, a stale one is a finding, and the summary counts it. In a multi-line `use` group, the comment goes on the line before the path where the finding starts.
 
-One limit, which is the existing rule and not a new one. A comment alone on its line covers only the next line, so two findings of two rules on one line (L1 and L2 on one import) take one comment on the line before and one at the end of the line.
+One limit, which is the existing rule and not a new one. A comment alone on its line covers only the next line, so two findings of two rules on one line (L1 and L2 on one import) take one comment on the line before and one at the end of the line. A line that ends inside a multi-line string can't take the second: `crate::storage::run("` with the string running on, or `sqlx::query("`. There, only one of the two findings can be allowed, and the other has to be fixed.
 
 Two things to know:
 
@@ -596,7 +597,7 @@ may-import = []
 
 (That's its shape on 2026-12-12; the file count will move.) It's honest about what it finds: most of proctor sits flat in `src/`, so most of its structure is inside `root`, and the draft says so on its fourth line. `tests` lists nothing, because a test file imports the library by its crate name, which proctor doesn't follow. Ticket 7 starts from here.
 
-**The lines at the top.** The first three are fixed, and the first holds the number of layers. After them come the `# review:` lines whose condition holds, in this order. With a count of one, a line uses the singular: `1 file sits`, `1 Java or C# file isn't`, `the 1 TypeScript file under … isn't`.
+**The lines at the top.** The first three are fixed, and the first holds the number of layers. After them come the `# review:` lines whose condition holds, in this order. With a count of one, a line uses the singular, and these are the whole lines: `# review: 1 file sits directly in <root>/ and is one layer, <name>.`, `# review: 1 Java or C# file isn't in this draft. Its layer is written by hand.`, and `# review: <path> sets "paths", so the 1 TypeScript file under <folder>/ isn't in this draft. proctor can't follow path aliases yet.`
 
 | Line | When |
 |---|---|
@@ -649,13 +650,13 @@ Each ticket lists the behaviours above that it must prove. "Packs 1" and "packs 
 
 | # | Ticket | Depends on |
 |---|---|---|
-| 1 | **The layer map.** `[layers]`, added to the one list of permitted top-level keys so the hooks accept it, and every row of "The map itself" | none |
+| 1 | **The layer map.** `[layers]`, added to the one list of permitted top-level keys so the hooks accept it, and every row of "The map itself". Test 6 of "The pack's own behaviour" | none |
 | 2 | **Boundary rules, and L1 in Rust and TypeScript,** in one ticket, so the rule ships whole. The `layers` pack at edition 1. The boundary kind, findings whose words name their layers, the two import readers, the rows of "A rule that would see nothing" for L1, the import count line, the two stderr lines about Java and C# files and about Rust crates, the example-repository test, the benchmark repository | 1, and packs 1 |
-| 3 | **L2 `no-layer-cycle`,** in Rust and TypeScript. Edition 2, so the trial tests of "The pack's own behaviour" land here | 2 |
-| 4 | **L3 `no-banned-package-import`,** in all four languages, with `banned-packages` and its two error rows | 2 and 3. It's edition 3, and the editions test needs edition 2 to exist |
+| 3 | **L2 `no-layer-cycle`,** in Rust and TypeScript. It's the first edition 2 of any pack, so by the rule in packs.md it proves the trial through `proctor check`: tests 1, 2, 4 and 5 of "The pack's own behaviour" | 2 |
+| 4 | **L3 `no-banned-package-import`,** in all four languages, with `banned-packages` and its two error rows. It's the first rule with a configuration need, so by the rule in packs.md it builds the "waiting" line: test 3 of "The pack's own behaviour" | 2 and 3. It's edition 3, and the editions test needs edition 2 to exist |
 | 5 | **`proctor layers draft`.** The draft, its two marks, the review lines at its top, and the fixed list of names in `proctor explain layers` | 2 and 3 |
-| 6 | **The `layers` block of `proctor packs`,** with its `found` line. It uses ticket 5's code for roots and layers | 5, and packs 2 |
-| 7 | **proctor's own repository** declares its layers. The ticket starts from `proctor layers draft` on proctor itself, and a maintainer edits and accepts the map, because the map is a statement about proctor's architecture | a release that holds 1 to 6, installed |
+| 6 | **The `layers` block of `proctor packs`,** with its `found` line, and `; on trial:` shown for a real rule. It uses ticket 5's code for roots and layers. Test 7 of "The pack's own behaviour" | 4 and 5, and packs 2 |
+| 7 | **proctor's own repository** declares its layers and switches the `layers` pack on, beside `core`. The ticket starts from `proctor layers draft` on proctor itself, and a maintainer edits and accepts the map, because the map is a statement about proctor's architecture | a release that holds 1 to 6, installed, and packs 3 |
 
 No rule in this design gains a language after the ticket that adds it.
 
@@ -679,7 +680,7 @@ The coordinator (the maintainer's lead agent, which alone may change these files
 ## Not in this design
 
 - The rules, packs and languages in the "Out" table above.
-- **An `event-sourcing` pack.** Deferred by the maintainer's decision, as the "Out" table says. It would use this layer map.
+- **An `event-sourcing` pack.** Deferred by the maintainer's decision, as the "Out" table says.
 - Reading build files. Until then, TypeScript aliases and crate-to-crate imports aren't followed.
 - A rule that every source file must be in a layer. L1 already keeps layer code from importing a file outside the map; what's left is that such a file isn't checked itself.
 - Boundary rules in a per-edit hook, and a cache of the import notes.
@@ -687,7 +688,7 @@ The coordinator (the maintainer's lead agent, which alone may change these files
 
 ## Questions for the maintainer
 
-**Ruled, 2026-12-12.** The maintainer took the recommended answer to each of questions 1 to 8. They stay below as the record of what was asked. Questions 9 to 11 are open. They're about bootstrapping, and question 11 also covers `proctor packs` in packs.md.
+**Ruled, 2026-12-12.** The maintainer took the recommended answer to each of the eleven. They stay below as the record of what was asked. Nothing in this design is open.
 
 1. **Do L1 and L2 ship for Rust and TypeScript only?** It's a second exception to "a rule covers every supported language", and it leaves Java and C# repositories with L3 alone from the `layers` pack. Recommended: yes. Those two languages need a design that argues their false alarms one by one, and L3 covers all four meanwhile.
 2. **Do TypeScript aliases and Rust crate-per-layer workspaces wait?** For TypeScript, proctor stops with an error, and the way out is to keep those files out of the layers. For a Rust workspace with one crate per layer, L1 and L2 pass without checking anything between the crates, and only a stderr note says so. That's the most common way to layer Rust, so it's the larger cost of the two. An error there would leave such a workspace no way to use the pack at all, which is why it's a note. L3 can ban a sibling crate or workspace package by name, which covers part of the gap by hand. The alternative is a hand-kept table of aliases in proctor's configuration, which an earlier draft had and two reviews found holes in. Recommended: wait for the design that reads build files.
@@ -699,4 +700,4 @@ The coordinator (the maintainer's lead agent, which alone may change these files
 8. **Must a `banned-packages` entry match an import somewhere in the repository?** It's what catches a typo in the list. It has three prices: a package can't be banned before the first file uses it, the commit that removes the last import must remove the entry, and a package used only in forms L3 can't read can't be banned at all. Recommended: yes. A ban that can't be checked against anything is a ban nobody can trust.
 9. **Does the draft cover Rust and TypeScript only?** Java and C# layers would be written by hand, because proctor can't follow their imports and would have to guess which folder level is a layer. Recommended: yes, for the reason L1 and L2 stop at those two languages.
 10. **Is the list of names behind the draft's second mark right?** `domain`, `model` or `entities` importing `web`, `api`, `http`, `ui`, `cli`, `controllers`, `handlers`, `db`, `storage`, `persistence`, `infrastructure` or `infra`. It's the draft's only opinion. The storage names are the debatable part: Martin would mark them and Fowler wouldn't. Recommended: keep the list as written, since a mark only asks a question.
-11. **One wording for people and agents?** `proctor layers draft` and `proctor packs` have one output each. Its own lines say that a maintainer adopts it and that an agent shows it. The cost: those lines name `.proctor/config.toml` and `may-import` to an agent, which the `agent` format of a finding never does. Here the agent is told what not to do with a draft it can already read, and a finding's rule is about not offering a way out of a finding. Recommended: one wording. A second one is a second text to keep true.
+11. **One wording for people and agents, in `proctor layers draft`?** (packs.md asks the same of `proctor packs`, as its question 3.) The command has one output. Its own lines say that a maintainer adopts it and that an agent shows it. The cost: those lines name `.proctor/config.toml` and `may-import` to an agent, which the `agent` format of a finding never does. Here the agent is told what not to do with a draft it can already read, and a finding's rule is about not offering a way out of a finding. Recommended: one wording. A second one is a second text to keep true.
