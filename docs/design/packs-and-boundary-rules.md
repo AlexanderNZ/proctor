@@ -1,6 +1,6 @@
 # Design: packs, and rules that know your architecture (boundary rules)
 
-Status: **proposed** 2026-12-12, revised twice the same day after two blind reviews. The second revision made the design smaller (§ What's in, and what's out). It adds no dependency. A change to the design is a change to this document first.
+Status: **proposed** 2026-12-12, revised twice the same day after two blind reviews. The second revision made the design smaller (§ What's in, and what's out). A third rule, L3, joined the `layers` pack afterwards, when *Clean Architecture* was added to the research. It adds no dependency. A change to the design is a change to this document first.
 
 proctor's rule list is about to grow from five to dozens, and the next rules worth having can't be checked from one file. This design answers both: rules come in **packs** that a repository switches on as a group, and a new kind of rule, the **boundary rule**, reads a map of the repository's architecture from its configuration.
 
@@ -39,7 +39,7 @@ no-sleep-to-wait = "flagged"
 ```toml
 [packs]
 core           = { level = "required", reviewed = 1 }
-layers         = { level = "required", reviewed = 2 }
+layers         = { level = "required", reviewed = 3 }
 event-sourcing = { level = "required", reviewed = 2 }
 
 [layers.web]
@@ -53,6 +53,7 @@ may-import = ["domain", "storage"]
 [layers.domain]
 paths = ["src/domain/**"]
 may-import = []
+banned-packages = ["sqlx", "axum"]
 
 [layers.storage]
 paths = ["src/storage/**"]
@@ -73,6 +74,7 @@ read-model-writers = ["projections"]
 ```
 src/application/place_order.rs:41:9: flagged E2[read-model-written-by-projections] this SQL writes the read-model table `order_summary`, which only `projections` may write; fix: record an event, and let a projection update the table
 src/domain/order.rs:3:5: required L1[no-undeclared-layer-import] layer `domain` imports layer `web`, which isn't in its `may-import` list; fix: remove the dependency, or have `web` call `domain`
+src/domain/order.rs:5:5: required L3[no-banned-package-import] layer `domain` imports `sqlx::FromRow`, and its `banned-packages` list names `sqlx`; fix: keep `sqlx` out of this layer, and use it from a layer that may
 src/web/admin.rs:88:9: required E1[no-event-update-or-delete] this SQL deletes from the event table `events`; fix: record a new event that reverses or corrects the old one
 ```
 
@@ -119,12 +121,12 @@ New words:
 |---|---|
 | The pack mechanism, and the `core` pack with R1, R7a, R7b, F2 and F7 | It solves problem one, and it changes nothing for a repository that doesn't use it |
 | The boundary rule kind and the layer map | They solve problem two |
-| The `layers` pack, **for Rust and TypeScript**: L1 `no-undeclared-layer-import` and L2 `no-layer-cycle` | The smallest proof of "depends on". In these two languages an import names a file, so proctor can follow it from the list of files alone |
+| The `layers` pack. L1 `no-undeclared-layer-import` and L2 `no-layer-cycle`, **for Rust and TypeScript**. L3 `no-banned-package-import`, for all four languages | L1 and L2 are the smallest proof of "depends on": in Rust and TypeScript an import names a file, so proctor can follow it from the list of files alone. L3 only reads the name an import is written with, so it follows nothing, and it works the same in every language |
 | The `event-sourcing` pack, for all four languages: E1 `no-event-update-or-delete` and E2 `read-model-written-by-projections` | The smallest proof of "writes to". Same kind, same layer map, a different B. It reads strings and calls, which are the same job in every language |
 
 | Out | Why, and what it costs |
 |---|---|
-| **L1 and L2 for Java and C#** | A Java import names a package and a C# `using` names a namespace. Neither names a file. Following one needs an index of every file's package or namespace, and brings its own false alarms: code that's in scope with no import at all, a `using` that applies to a whole project, a namespace shared with a library. That's an argued design of its own. The cost: a repository with only Java or C# in its layers can't use the `layers` pack yet, and `proctor check` stops with an error that says so (§ When the map is wrong). In a mixed repository, a note says how many files the layer rules skipped. This is a new exception to "a rule covers every supported language", and it's a question for the maintainer |
+| **L1 and L2 for Java and C#** | A Java import names a package and a C# `using` names a namespace. Neither names a file. Following one needs an index of every file's package or namespace, and brings its own false alarms: code that's in scope with no import at all, a `using` that applies to a whole project, a namespace shared with a library. That's an argued design of its own. The cost: in a repository with only Java or C# in its layers, L1 and L2 can't run, and `proctor check` stops with an error that says so (§ When the map is wrong). Such a repository gets L3 by naming it in `[rules]`, or by switching the pack on and turning L1 and L2 `off` in `[rules]`. In a mixed repository, a note says how many files the layer rules skipped. This is a new exception to "a rule covers every supported language", and it's a question for the maintainer |
 | **TypeScript path aliases, and one Rust crate importing another by name** | Both are set in a build file (`tsconfig.json`, `Cargo.toml`), and proctor doesn't read build files yet. R2 is waiting for the same capability. An earlier draft had a table where a repository copied those names out by hand. It was cut: a hand-kept copy that proctor can't check is a new way to be wrong. Two costs. A TypeScript codebase that uses aliases can't put those files in layers yet, and proctor stops and says so. And in a Rust workspace with one crate per layer, which is the most common way to layer Rust, L1 and L2 check nothing *between* the crates: they pass, and a note says why (§ What proctor can't see). Cargo's manifests are what hold the line there until proctor reads them |
 | **Putting a rule's new language, or new form, on trial** | A pack gives a new *rule* a trial (below). An earlier draft did the same for a rule that learns a language. It was cut, because no rule in this design learns a language after it ships. The cost is named in "A rule that arrives later" |
 | `no-config-secret-in-code` | It's the top-ranked candidate, and it's a pattern rule. It needs its own argued design (a word list, placeholder values, test paths), as each rule in the limits design got. It depends on nothing here except a `core` pack to join, so it's the right first rule to arrive in a pack *after* the pack exists |
@@ -142,7 +144,7 @@ A pack is a list of rules that belong together, built into proctor. Every rule t
 | Pack | For | Needs from the repository | Rules in this design |
 |---|---|---|---|
 | `core` | any code in a supported language | nothing | R1, R7a, R7b, F2, F7 (all edition 1) |
-| `layers` | a Rust or TypeScript repository that names its layers | `[layers]` | L1 (edition 1), L2 (edition 2) |
+| `layers` | a repository that names its layers | `[layers]` | L1 (edition 1), L2 (edition 2), L3 (edition 3) |
 | `event-sourcing` | a repository that stores events and builds read models from them | `[event-sourcing]`, and `[layers]` for the layers it names | E1 (edition 1), E2 (edition 2) |
 
 **How an edition gets its number.** The rules a pack is created with are edition 1. A ticket that adds a rule to a pack gives it the next number. A test fails unless each pack's editions run 1, 2, 3 with no gap, and each edition after the first holds exactly one rule. So the number never depends on when a release is cut, and two tickets that add a rule to the same pack at once can't both pass.
@@ -192,7 +194,7 @@ If the new rule ran at its recommended level, an upgrade of proctor could turn a
 `reviewed` is the way through. **Switching on a pack chooses the rules it holds at the edition you reviewed. A rule that joins later gets its trial, and nothing more, until you say so.**
 
 - **Later means on trial.** A rule whose edition is later than the pack's `reviewed` runs `report-only`. That's silent to the agent, isn't printed, and can't fail a build. Its findings go to the log.
-- **A rule on trial never stops the run.** If it needs configuration that the repository hasn't written (E2 arriving where only `event-tables` is set), it doesn't run, and the note below says what it's waiting for. The errors in "A rule that would see nothing" are for rules the repository asked for.
+- **A rule on trial never stops the run.** If it needs configuration that the repository hasn't written (E2 arriving where only `event-tables` is set), it doesn't run, and a line of its own, after the note below, says which keys it's waiting for. The errors in "A rule that would see nothing" are for rules the repository asked for.
 - **proctor says so,** on stderr, once per run, while any rule is on trial:
 
   ```
@@ -241,6 +243,7 @@ may-import = ["shared"]
 - **`paths`** and **`except`** are globs, relative to the top of the repository, with the same rules as `check.exclude`: `*` matches within one folder name, `**` across folders. A file is in the layer when its path matches a `paths` glob and no `except` glob. That's true of any file git would commit, whether or not proctor reads it.
 - **`may-import`** is the list of layers that this layer's files may import, or the word `"any"`, which means any layer. A layer may always import itself. Every layer must say one or the other: a missing `may-import` is an error, because "I forgot" and "anything goes" must not look the same.
 - **A file is in one layer or in none.** Tests, scripts and the file that wires everything together often belong to no layer. A file in no layer isn't checked by L1 or L2, and layer code may not import it (§ L1).
+- **`banned-packages`** is optional: a list of outside packages that this layer's files may not import (§ L3).
 - A layer's name is ASCII letters, digits, `-` and `_`. `any` is taken.
 
 **A Rust module's first file.** In Rust, the folder `src/web/` often has its first file beside it, as `src/web.rs`, and that file is where the module's public names live. The glob `src/web/**` doesn't match it. So when a Rust file `x.rs` sits beside a folder `x/` that holds a file in a layer, and `x.rs` is in no layer, that's an error that names the file. The fix is one more glob: `paths = ["src/web.rs", "src/web/**"]`. proctor doesn't add the file to the layer by itself, because which layer it's in should be something you can read in the map.
@@ -267,6 +270,8 @@ A wrong map is the dangerous failure, because a check that silently matches noth
 | What's wrong | Why |
 |---|---|
 | L1 or L2 runs, and `[layers]` is missing or has fewer than two layers | Nothing to check |
+| L3 runs, and no layer has a `banned-packages` list | Nothing to check |
+| L3 runs, and a `banned-packages` entry matches no import in any checked file of the repository, in a layer or not | A ban on something nobody imports is a typo, or a ban with nothing to guard. The price: you can't ban a package before the first file uses it |
 | L1 or L2 runs, and across all the layers together, not one import in a Rust or TypeScript file leads to a file | The rule is blind here. This is what a Java or C# repository gets, and a TypeScript codebase whose every import is an alias. It's one count for the whole map, not one for each layer, so a layer with only library imports is fine. Two layers that are meant never to import each other don't trip it either: an import *inside* a layer counts |
 | L1 or L2 runs, and a `tsconfig*.json` with a `"paths"` key sits in the folder of a TypeScript file that's in a layer, or in a folder above it | That file's imports may use aliases that proctor can't follow, and a clean result would prove nothing. proctor looks for the key's name in the file's text and reads nothing else from it. `check.exclude` doesn't apply: a `tsconfig` isn't a source file. The way out, until proctor reads build files, is to keep every TypeScript file under that `tsconfig` out of the layers |
 | E1 runs with no `event-tables` and no `event-rewrite-calls` | Nothing to check |
@@ -288,23 +293,23 @@ Each import has at most one **target**: the file it names. An import with no tar
 | Language | What proctor reads | How it finds the target |
 |---|---|---|
 | Rust | Every path that starts with `crate::`, `super::`, `self::`, or the name of a module that the same file declares with `mod name;`. In a `use` line or anywhere else in the code. A `use` group (`use crate::{a, b::c}`) is one import for each path in it. A path inside a visibility marker, `pub(in crate::a)`, isn't an import | `crate` is the nearest `src/` folder above the file. `super` and `self` are worked out from where the path is written: the file's own module, plus any `mod name { … }` blocks around the path. So `use super::*` inside `mod tests { … }` is the file itself. `crate::a::b::Item` is the file of the longest leading part that is a module: `src/a/b.rs` or `src/a/b/mod.rs`, else `src/a.rs` or `src/a/mod.rs`, else the crate's first file: `src/lib.rs`, or `src/main.rs` when there's no `lib.rs`. A Rust file with no `src/` folder above it has no targets |
-| TypeScript | `import … from "x"`, `import "x"`, `export … from "x"`, `import x = require("x")`, and `import("x")` and `require("x")` when `x` is written out as a string | Only a relative `x` (`./`, `../`), resolved against the importing file's folder. The target is the first of these that exists: `x` as written, when it ends as a TypeScript or JavaScript file does (`./order.ts`); then `x.ts`, `x.tsx`, `x.mts`, `x.cts`, `x.d.ts`, `x/index` with one of those endings (an ending of `.js`, `.jsx`, `.mjs` or `.cjs` on `x` is read as its TypeScript twin), and then `x` with `.js`, `.jsx`, `.mjs` or `.cjs` added. A file of any other kind (a stylesheet, a JSON file) is never a target |
+| TypeScript | `import … from "x"`, `import "x"`, `export … from "x"`, `import x = require("x")`, and `import("x")` and `require("x")` when `x` is written out as a string | Only a relative `x` (`./`, `../`), resolved against the importing file's folder. The target is the first of these that exists: `x` as written, when it ends as a TypeScript or JavaScript file does (`./order.ts`, and `./order.js` is `order.js` when that file exists, even beside an `order.ts`); then `x.ts`, `x.tsx`, `x.mts`, `x.cts`, `x.d.ts`, `x/index` with one of those endings (an ending of `.js`, `.jsx`, `.mjs` or `.cjs` on `x` is read as its TypeScript twin), and then `x` with `.js`, `.jsx`, `.mjs` or `.cjs` added. A file of any other kind (a stylesheet, a JSON file) is never a target |
 
 **`check.exclude` and files proctor doesn't read.** A file that `check.exclude` skips is never the *source* of a finding, and L2 doesn't count its imports. It can still be a *target*, because a target is found by its path. The same goes for a JavaScript file. So an import of a file under `**/generated/**`, or of a `.js` file, leads to whichever layer that path is in, or to none.
 
 ### What proctor can't see
 
-Named once here, because they apply to both layer rules.
+Named once here, because they apply to both rules that follow imports, L1 and L2.
 
 **Missed, by design:**
 
-- **Java and C#.** Their imports aren't read at all (§ What's in, and what's out). When L1 or L2 runs and a Java or C# file is in a layer, proctor says so on stderr (not with `--format agent`): `proctor: 212 Java and C# files are in layers; the layer rules don't read their imports yet`.
+- **Java and C#.** L1 and L2 don't read their imports at all (§ What's in, and what's out). When L1 or L2 runs and a Java or C# file is in a layer, proctor says so on stderr (not with `--format agent`): `proctor: 212 Java and C# files are in layers; L1 and L2 don't follow their imports yet`.
 - **A file in no layer.** Nothing it imports is checked.
 - **Dependency injection.** A web class that asks for an `OrderStore` interface from `domain` imports only `domain`. That the object it gets at run time comes from `storage` is the point of the technique, and it isn't a finding. The file that wires the two together imports both: put it in a layer that may, or in no layer.
 - **Names in strings:** a framework that finds its parts by name, or a module path built at run time.
 - **Re-exports.** If `shared` re-exports something from `web`, a file that imports it from `shared` depends on `shared` as far as proctor can tell. The re-export line itself is an import, and it's checked when it's in a form the table above reads.
 - **Rust paths proctor doesn't follow:** a path that starts with anything the table doesn't list, such as a name brought in by an earlier `use`; another crate's name, as `main.rs` or another crate of a workspace writes it; and a file outside `src/` (`tests/`, `examples/`, `benches/`) or in `src/bin/`, which is its own crate.
-- **Rust crates as layers.** This is the big one for Rust. When each layer is its own crate, every import between layers is by a crate's name, and none is followed. L1 and L2 still check the imports inside each crate, so the run isn't blind and doesn't stop, but a `may-import` list that the code contradicts will pass. Cargo's manifests say which crate may use which, and proctor doesn't read them yet. When L1 or L2 runs and the Rust files in layers sit under more than one `src/` folder, proctor says so on stderr (not with `--format agent`): `proctor: the Rust files in layers are in 4 crates; imports from one crate to another aren't followed yet`.
+- **Rust crates as layers.** This is the big one for Rust. When each layer is its own crate, every import between layers is by a crate's name, and none is followed. L1 and L2 still check the imports inside each crate, so the run isn't blind and doesn't stop, but a `may-import` list that the code contradicts will pass. Cargo's manifests say which crate may use which, and proctor doesn't read them yet. When L1 or L2 runs and the Rust files in layers sit under more than one `src/` folder, proctor says so on stderr (not with `--format agent`): `proctor: the Rust files in layers sit under 4 src/ folders; an import from one crate to another isn't followed yet`. The note counts `src/` folders, because that's what proctor can see. A file in `src/bin/` is its own crate under the same `src/` folder, so it isn't counted, and its imports aren't followed either.
 - **Rust macros.** A path inside a macro call isn't read. The limits design explains why: a macro's content reaches the syntax tree as loose tokens. A path is several tokens (`crate`, `::`, `web`), and nothing joins them. A string is one token, which is why SQL inside a macro *is* read (§ What "writes to" means).
 - **TypeScript imports that aren't relative.** A path alias or a workspace package name has no target. The `tsconfig` error above catches the common cause. These slip past it: a `baseUrl` with no `paths`; a `tsconfig` that `extends` a base file kept somewhere other than a folder above; the `"imports"` map of a `package.json`; and an alias set only in a bundler's configuration.
 - **Generated code that isn't committed.** An import of a file that a build step writes has no target.
@@ -358,13 +363,47 @@ And Fowler, in *Patterns of Enterprise Application Architecture*, accepts the sh
 
 > More often, however, the presentation accesses the data store directly. While this is less pure, it tends to work better in practice.
 
-So L1 doesn't pick a side. **It enforces the repository's own list, whatever that list says.** If `web` lists `storage`, a controller may read the database. There's no "open" or "closed" switch, because the lists already say it.
+On *which way* the arrows point, Martin's *Clean Architecture* leaves no room. (It joined the research after the first review of twelve books.) From "The Dependency Rule":
+
+> Source code dependencies must point only inward, toward higher-level policies.
+
+And on why a list of allowed imports is the right tool:
+
+> Let me say that again: If component A should be protected from changes in component B, then component B should depend on component A.
+
+So the books agree that the direction must hold, and disagree on how many layers an import may skip. L1 doesn't pick a side on that. **It enforces the repository's own list, whatever that list says.** If `web` lists `storage`, a controller may read the database. There's no "open" or "closed" switch, because the lists already say it.
 
 The same goes for the domain layer. Evans writes, in *Domain-Driven Design*:
 
 > Isolating the domain implementation is a prerequisite for domain-driven design.
 
-That's `may-import = []` on the domain layer, or `["shared"]`. But the research found no line in the twelve books that says "the domain must not depend on storage", and Fowler's own layering puts the data source below the domain. Whether your domain may import your storage layer is your list's call.
+That's `may-import = []` on the domain layer, or `["shared"]`. Whether your domain may import your storage layer is where the books part. Martin says no (his line on entities is under L3), and Fowler's own layering puts the data source below the domain. It's your list's call.
+
+**Two things the list already does,** with no rule of their own.
+
+*Database rows stay behind the boundary.* Martin, in "Relational Databases":
+
+> Many data access frameworks allow database rows and tables to be passed around the system as objects. Allowing this is an architectural error.
+
+That's a line in the map. If `web` may not import `storage`, a row type can't reach a controller:
+
+```toml
+[layers.web]
+paths = ["src/web/**"]
+may-import = ["application"]   # not "storage"
+```
+
+*The file that wires everything together is the layer whose list is `"any"`.* Something has to know every concrete part. Martin, in "Concrete Components":
+
+> DIP violations cannot be entirely removed, but they can be gathered into a small number of concrete components and kept separate from the rest of the system.
+
+```toml
+[layers.main]
+paths = ["src/main.rs", "src/wiring/**"]
+may-import = "any"
+```
+
+Keep that layer small, and let no other layer list it.
 
 **False alarms and misses:** those of "What proctor can't see", above. One more false alarm: a shared helper folder that every layer uses. The answer is a layer for it, named in each list that needs it.
 
@@ -374,7 +413,11 @@ That's `may-import = []` on the domain layer, or `["shared"]`. But the research 
 
 **The rule in one line:** layers don't import each other in a circle. Recommended level: `required`. Languages: Rust and TypeScript.
 
-This is the rule for a repository that isn't ready to write its lists. Name your folders as layers, give each `may-import = "any"`, and L2 still finds the circles. *Fundamentals of Software Architecture* ("Fitness Functions: Cyclic dependencies") on why it can't wait for review:
+Martin states the rule flat, in *Clean Architecture* ("Eliminating Dependency Cycles"):
+
+> There can be no cycles. If there are cycles in the dependency structure, then the “morning after syndrome” cannot be avoided.
+
+It's also the rule for a repository that isn't ready to write its lists. Name your folders as layers, give each `may-import = "any"`, and L2 still finds the circles. *Fundamentals of Software Architecture* ("Fitness Functions: Cyclic dependencies") on why it can't wait for review:
 
 > If an architect allows a development team to rampantly import across the code base for a week until the code review, serious damage has already occurred in the code base.
 
@@ -391,6 +434,10 @@ src/storage/orders.rs:2:5: required L2[no-layer-cycle] layer `storage` imports l
 
 **TypeScript `import type`.** L1 counts it: a type is a dependency. L2 doesn't: an `import type …` or `export type … from` line makes no arrow, because a circle of types alone doesn't break anything at run time, and the research names type-only imports as the cycle rule's false alarm in TypeScript. A line that mixes the two (`import { type A, b }`) makes an arrow.
 
+**It can always be fixed.** Martin again ("Breaking the Cycle"):
+
+> It is always possible to break a cycle of components and reinstate the dependency graph as a DAG.
+
 **It needs the whole repository.** Every other rule here can judge one file at a time. L2 can't: whether an import closes a circle depends on every other file. § Speed says what follows from that.
 
 **False alarm, named:** two layers that really are one. If `orders` and `pricing` can't be pulled apart, they aren't two layers. The answer is one layer with both folders in its `paths`.
@@ -398,6 +445,59 @@ src/storage/orders.rs:2:5: required L2[no-layer-cycle] layer `storage` imports l
 **Missed, by design:** a cycle between folders inside one layer; a cycle that passes through a file in no layer (L1 flags the import of that file); and everything in "What proctor can't see".
 
 **Agent words.** Message: "this import completes a cycle between layers: storage → domain → storage". Fix: "make one of these layers depend on the other, never both ways; if you can't, say so in your report".
+
+## L3 `no-banned-package-import`
+
+**The rule in one line:** a layer doesn't import an outside package that its `banned-packages` list names. Recommended level: `required`. Languages: all four.
+
+This is the rule that keeps the web framework and the database library out of the domain. Java and C# are where it bites hardest: a Spring annotation here, a JPA or Entity Framework attribute there, and the business objects can't be built or tested without the framework. Martin, in *Clean Architecture* ("Testable Architectures"):
+
+> Your Entity objects should be plain old objects that have no dependencies on frameworks or databases or other complications. Your use case objects should coordinate your Entity objects.
+
+And on how it happens ("The Risks"; the slip in the wording is the book's):
+
+> Frameworks tend to violate he Dependency Rule. They ask you to inherit their code into your business objects—your Entities!
+
+```toml
+[layers.domain]
+paths = ["src/main/java/com/example/orders/domain/**"]
+may-import = []
+banned-packages = ["org.springframework", "jakarta.persistence"]
+```
+
+**An entry is a name, written the way the language writes it.** It bans that name and everything under it. There are no wildcards.
+
+| Language | What proctor reads | `"x"` bans |
+|---|---|---|
+| Java | the name in `import` and `import static`, with or without `.*` | `x`, and any name that starts with `x.` |
+| C# | the name in `using N;`, `using static N.Type;`, `using Alias = N.Type;`, and each with `global` | `x`, and any name that starts with `x.` |
+| TypeScript | the string of every import form L1 reads, when it isn't relative. `import type` counts | `x`, and any string that starts with `x/` |
+| Rust | every path, in a `use` line or anywhere else in the code, that doesn't start with `crate`, `super` or `self` | `x`, and any path that starts with `x::` |
+
+One list serves every language in the layer. `"react"` can only ever match TypeScript, and that's fine.
+
+**Flagged:** an import in a checked file of the layer whose name an entry bans. The finding starts at the name. It needs nothing but the file and the map, so it's the same check in all four languages, and it's untouched by everything L1 and L2 can't follow.
+
+**Why a rule of its own, and not part of L1.** L1 asks which *file* an import leads to, and it can only answer in Rust and TypeScript. L3 asks what the import *says*, and never follows it. They read different things, cover different languages, and a repository should be able to `allow` one, or run one, without the other.
+
+**A typo can't hide.** Two rows in "A rule that would see nothing" cover it: L3 running with no list anywhere, and an entry that matches no import in the whole repository.
+
+**Missed, by design:**
+
+- **A name written in full with no import:** `@jakarta.persistence.Entity` on a class, `Microsoft.EntityFrameworkCore.DbContext` in a C# base list.
+- **C# usings that apply to a whole project:** a `global using` is checked in the file that holds it, and its effect on every other file isn't seen. Nor is a `<Using Include="…">` or implicit usings in a `.csproj`.
+- **A wrapper or a re-export.** If `shared` re-exports a framework type, or wraps it in a type of its own, the domain imports `shared`, and the framework's name never appears.
+- **A framework base class reached through another layer.** A domain class that extends `application.BaseEntity`, which extends a framework class, imports only `application`. In Rust and TypeScript, L1 decides whether that import is allowed. In Java and C#, nothing does yet.
+- **Rust attributes and macros.** `#[derive(sqlx::FromRow)]`, `#[tokio::main]` and anything inside a macro call reach the syntax tree as loose tokens, so the path isn't read. For crates that work mostly through derives, that's most of their use.
+- **Rust names brought in elsewhere:** a crate renamed in `Cargo.toml`, and a name that an earlier `use` shortened.
+- **Java code in the framework's own package,** which needs no import. Rare, and it would be deliberate.
+
+**False alarms, named:**
+
+- **A Rust module of your own with a banned crate's name.** `sqlx::helper()` where `sqlx` is your module matches the entry `sqlx`. The answer is another name for the module, or an `allow`.
+- **Test code inside the layer** that uses the framework's test helpers. The answer is an `except` glob for the tests, or an `allow`.
+
+**Agent words.** Message: "this file is in layer `domain`, which must not use `jakarta.persistence`". Fix: "take the framework out of this file: keep plain types here, and put the code that needs the framework in a layer that may use it; if the task can't be done without it, say so in your report".
 
 ## What "writes to" means
 
@@ -461,7 +561,7 @@ A call after `await` counts. These don't: the declaration of a method with that 
 
 **The rule in one line:** code never changes or removes a stored event. Recommended level: `required`. Languages: all four.
 
-**Flagged:** in any checked file that isn't in an `event-rewriters` layer: SQL that changes or removes rows of an `event-tables` table, or an `event-rewrite-calls` call. Adding is what an event store is for, so `INSERT INTO events` is never a finding. The finding starts at the string, or at the call's name. A string gives one finding for a rule, however many listed tables it writes, and the message names the first. For a call, the message is "this call changes or removes stored events: `deleteStream`", with the same fix.
+**Flagged:** in any checked file that isn't in an `event-rewriters` layer: SQL that changes or removes rows of an `event-tables` table, or an `event-rewrite-calls` call. Adding is what an event store is for, so `INSERT INTO events` is never a finding. The finding starts at the string, or at the call's name. A string gives one finding for a rule, however many listed tables it writes, and the message names the first. For a call, the message is "this call changes or removes stored events: `deleteStream`", with the same fix. A call has that one text, for a person and for an agent.
 
 **The book.** *Software Architect's Handbook* (Ingeno, "Event-sourcing") gives the rule:
 
@@ -473,7 +573,7 @@ The same section gives the reason, in a line the research files under the event 
 
 **The exception is real.** A law that says "erase this person's data" outranks an architecture book. `event-rewriters` names the layers where that code lives, so the exception is one folder that everyone can see, not a scatter of `allow` comments.
 
-**Agent words.** Message: "this code changes or deletes a stored event in `events`", or for a call, "this call changes or deletes stored events: `deleteStream`". Fix: "record a new event that reverses or corrects the old one; if the events must be removed, such as to erase personal data, say so in your report".
+**Agent words.** Message: "this code changes or deletes a stored event in `events`", or for a call, the one text above. Fix: "record a new event that reverses or corrects the old one; if the events must be removed, such as to erase personal data, say so in your report".
 
 ## E2 `read-model-written-by-projections`
 
@@ -483,11 +583,11 @@ If a command handler also writes the read model, the table is no longer somethin
 
 **Flagged:** in any checked file that isn't in a `read-model-writers` layer: SQL that adds to, changes or removes rows of a `read-model-tables` table, or a `read-model-write-calls` call.
 
-**The book, and how far it goes.** Be clear about this one: the support is weak. The nearest thing in the twelve books is Kleppmann, in *Designing Data-Intensive Applications* ("Replaying old messages"):
+**The book, and how far it goes.** Be clear about this one: the support is weak. The nearest thing in the research is Kleppmann, in *Designing Data-Intensive Applications* ("Replaying old messages"):
 
 > This aspect makes log-based messaging more like the batch processes of the last chapter, where derived data is clearly separated from input data through a repeatable transformation process.
 
-That describes the model. It doesn't say "a command handler must never write a read model", and the research found no book in the library that does. None of the twelve is a book on event sourcing. So E2 doesn't rest on an authority. It rests on your own configuration: a repository that lists its read-model tables and names their writers has made this rule for itself, and E2 holds it to that. That's why it's recommended at `flagged`, and why it needs a second look once an event-sourcing book is in the research.
+That describes the model. It doesn't say "a command handler must never write a read model", and the research found no book in the library that does. No book on event sourcing is in the research. So E2 doesn't rest on an authority. It rests on your own configuration: a repository that lists its read-model tables and names their writers has made this rule for itself, and E2 holds it to that. That's why it's recommended at `flagged`, and why it needs a second look once an event-sourcing book is in the research.
 
 **False alarm, named:** a system that updates a read model in the same transaction as the event, on purpose, so that a user reads their own write straight away. The answer is to name that layer in `read-model-writers`, or an `allow` with the reason.
 
@@ -550,11 +650,11 @@ Two budgets. Each ticket that adds a boundary rule measures both and adds a row 
 
 How the work stays small:
 
-- **One pass collects, one pass judges.** As proctor reads each checked file, it notes the file's imports (Rust and TypeScript), and its strings and calls. Then it judges every finding from those notes. A file is read for this once, however many boundary rules run. The work grows in step with the number of files.
+- **One pass collects, one pass judges.** As proctor reads each checked file, it notes the file's imports, and its strings and calls. Then it judges every finding from those notes. A file is read for this once, however many boundary rules run. The work grows in step with the number of files.
 - **The file list is the one `check` already has** (`git ls-files`). Finding a target is a lookup in that list. Nothing is read from the disk that `check` doesn't already read, apart from the search for `"paths"` in a `tsconfig*.json`.
 - **No cache.** A cache is a second copy of the truth that can go stale. If the budget fails on a big repository, that's a design of its own.
 
-**Each rule says how far it has to look.** L1, E1 and E2 judge one file with the map and the file list beside it. L2 needs every file. Two things follow:
+**Each rule says how far it has to look.** L1, L3, E1 and E2 judge one file with the map and the file list beside it. L2 needs every file. Two things follow:
 
 - The check engine design leaves "checking as the agent works" (a hook that checks the file just edited) to a later design with a time budget per edit. When it comes, it starts from this fact: a rule that needs every file runs in `proctor check`, at commit time and in CI, and never in a per-edit hook.
 - `proctor check` doesn't take `PATH` arguments yet. The slice that adds them must keep this: with paths given, proctor still collects its notes from every checked file and checks the whole map, and prints only the findings in the named paths.
@@ -586,6 +686,7 @@ Near misses that each example repository holds:
 | L1, Rust | a path that starts with a name from an earlier `use` (missed by design, so a change that starts following it is noticed); `use super::*` inside `mod tests { … }`; `super::` that stays inside the layer; `pub(in crate::web)` in a file of another layer; a `crate::` path inside a macro call; `crate::Error` where `src/lib.rs` is in a layer on the list |
 | L1, TypeScript | a non-relative import; `./order.js` that names `order.ts` in an allowed layer; an import of a stylesheet in no layer |
 | L2 | a one-way arrow between two layers; in TypeScript, a circle closed only by `import type` |
+| L3 | an import of a package that isn't on the list; a banned package imported from another layer, and from a file in no layer; `org.springframeworkx.Foo` against the entry `org.springframework`; a relative TypeScript import whose path holds a banned name; a Rust `crate::sqlx::helper` path; the banned name in a comment and in a string; `@jakarta.persistence.Entity` with no import (missed by design) |
 | E1 | `INSERT INTO events`; `SELECT … FROM events`; `DELETE FROM events_archive`; `DELETE FROM events.snapshots`; a delete in an `event-rewriters` layer; the SQL in a comment; a call named `deleteStreams`; a method declared with the name `deleteStream`; `store.deleteStream` passed as a value |
 | E2 | a write in a `read-model-writers` layer; `SELECT … FROM order_summary`; a write to a table that isn't listed |
 
@@ -595,13 +696,14 @@ Marked lines that the examples must hold, because they're easy to get wrong:
 - **L1, Rust:** a type imported from a module's first file (`src/web.rs`, with `use crate::web::Session`); a `use` group with one bad path among good ones; `pub use web::Session;` in a file that declares `mod web;`; `crate::Error` where `src/lib.rs` is in no layer.
 - **L1, TypeScript:** `import "./x"`; an `export … from`; an `import type`; a target that is `x/index.mts`; an import of a `.js` file in no layer.
 - **L2:** a cycle through three layers; a cycle whose every arrow is on a `may-import` list; a cycle with L1 off.
+- **L3, each of the four languages:** the entry's own name, and a name under it. And a Java `.*` import and `import static`; a C# `using static`, an alias and a `global using`; a TypeScript `import type` and a `require("x/sub")`; a Rust path in the code with no `use` (`sqlx::query(..)`), and one path in a `use` group.
 - **E1 and E2, each of the four languages:** SQL in lower case, with a schema, with quotes, and across the lines of a multi-line string (marked with `expect-next`); a call with `<T>`. And a string inside `sqlx::query!` in Rust, and `x?.deleteStream()` in TypeScript and C#.
 
 **Packs** are tested through `proctor check`, as the check engine is:
 
 1. Each row of the table in "The level of one rule" gives the level it says.
 2. A rule whose edition is later than `reviewed` runs `report-only`: it isn't printed, it's in the log, the exit code is 0, and the stderr note names the rule, both editions and `--include-report-only`. Moving `reviewed` on makes it run at its level. (L2, with `layers` reviewed at 1, is the subject.)
-3. A rule on trial that lacks its configuration doesn't run, the run isn't an error, and the note says what the rule is waiting for: `proctor: event-sourcing: read-model-written-by-projections is on trial and isn't running yet; it needs event-sourcing.read-model-writers`. (E2, with `event-sourcing` reviewed at 1 and only `event-tables` set.)
+3. A rule on trial that lacks its configuration doesn't run, and the run isn't an error. proctor prints one more stderr line for each such rule, after the trial note and apart from it, and not with `--format agent`. It names every key the rule lacks: `proctor: event-sourcing: read-model-written-by-projections is on trial and isn't running yet; it needs event-sourcing.read-model-writers, and event-sourcing.read-model-tables or event-sourcing.read-model-write-calls`. (E2, with `event-sourcing` reviewed at 1 and only `event-tables` set.)
 4. A `[rules]` line beats the pack for that rule, also for a rule on trial, also with `off`. A pack that's on with every one of its rules `off` needs no table.
 5. An unknown pack, an unknown level, `level = "off"`, a missing `reviewed` and a `reviewed` that isn't a whole number of 1 or more each exit 2 and name the key.
 6. A `reviewed` later than the pack's edition is accepted, with its note.
@@ -618,17 +720,18 @@ Marked lines that the examples must hold, because they're easy to get wrong:
 
 ## The work
 
-Each ticket lists the behaviours above that it must prove. Tickets 1 and 2 don't depend on each other. A ticket that adds a table to the configuration (1, 2 and 5) adds it to the one list of permitted top-level keys, so the hooks accept it from the same change.
+Each ticket lists the behaviours above that it must prove. Tickets 1 and 2 don't depend on each other. A ticket that adds a table to the configuration (1, 2 and 6) adds it to the one list of permitted top-level keys, so the hooks accept it from the same change.
 
 | # | Ticket | Depends on |
 |---|---|---|
 | 1 | **Packs.** Each rule gets its pack, its recommended level and its edition. The `[packs]` table, the level of one rule, the two notes, `proctor explain <pack>` | The four rules of the limits design (#28 to #31), so each rule is touched once |
-| 2 | **The layer map.** `[layers]`, and every row of "The map itself" that needs no other table. The entries about `[event-sourcing]` belong to ticket 5 | none |
+| 2 | **The layer map.** `[layers]`, and every row of "The map itself" that needs no other table. The entries about `[event-sourcing]` belong to ticket 6 | none |
 | 3 | **Boundary rules, and L1 in Rust and TypeScript,** in one ticket, so the rule ships whole. The boundary kind, findings whose words name their layers, the two import readers, the rows of "A rule that would see nothing" for L1, the import count line, the two stderr lines about Java and C# files and about Rust crates, the example-repository test with both marker forms, the benchmark repository | 1, 2 |
 | 4 | **L2 `no-layer-cycle`,** in Rust and TypeScript | 3 |
-| 5 | **E1 `no-event-update-or-delete`,** in all four languages. The whole `[event-sourcing]` table is read and checked here, E2's keys included, so the file in "Before and after" is valid from this ticket on. SQL text and named calls | 3 |
-| 6 | **E2 `read-model-written-by-projections`,** in all four languages | 5 |
-| 7 | **proctor's own repository** moves to `[packs]` and declares its layers. The ticket proposes a map from the imports as they are today, and a maintainer accepts it, because the map is a statement about proctor's architecture | a release that holds 1 to 6, installed |
+| 5 | **L3 `no-banned-package-import`,** in all four languages, with `banned-packages` and its two error rows | 3 |
+| 6 | **E1 `no-event-update-or-delete`,** in all four languages. The whole `[event-sourcing]` table is read and checked here, E2's keys included, so the file in "Before and after" is valid from this ticket on. SQL text and named calls | 3 |
+| 7 | **E2 `read-model-written-by-projections`,** in all four languages | 6 |
+| 8 | **proctor's own repository** moves to `[packs]` and declares its layers. The ticket proposes a map from the imports as they are today, and a maintainer accepts it, because the map is a statement about proctor's architecture | a release that holds 1 to 7, installed |
 
 No rule in this design gains a language after the ticket that adds it.
 
@@ -637,7 +740,7 @@ No ticket needs a new dependency, and none touches the release flow. SQL is foun
 The coordinator (the maintainer's lead agent, which alone may change these files) makes these edits when the design is accepted:
 
 - **`docs/foundations.md`, the entry-point table.** `explain <rule>` becomes `explain <rule or pack>`.
-- **`docs/foundations.md`, Scope rule 4.** The list of what a repository configures gains "which packs are on, at which ceiling, and reviewed at which edition", and "layers" becomes "the layer map: each layer's files and what it may import; and the tables and calls of the event store and the read models".
+- **`docs/foundations.md`, Scope rule 4.** The list of what a repository configures gains "which packs are on, at which ceiling, and reviewed at which edition", and "layers" becomes "the layer map: each layer's files, what it may import and which outside packages it bans; and the tables and calls of the event store and the read models".
 - **`docs/foundations.md`, Rule and language decisions.** Three lines. "A rule is in one pack, and never changes pack, edition, name or recommended level. A rule that joins a pack after the edition a repository reviewed runs `report-only` there until the repository moves `reviewed` on." And a second dated exception to "a rule ticket covers every supported language": "L1 and L2 cover Rust and TypeScript, where an import names a file. Java and C# wait for a design of their own (packs and boundary rules)." And: "proctor's own configuration can use a new configuration table only after a release that knows the table is installed."
 - **`docs/foundations.md`, Docs site: no edit.** "Each rule carries a `since` field" stays as it is. `since` is the release a rule first shipped in, for the documentation. An edition is a different fact, and the two don't replace each other.
 - **[The check engine](check-engine.md).**
@@ -676,6 +779,7 @@ The coordinator (the maintainer's lead agent, which alone may change these files
 5. **Is a glob that matches no source file an error (exit 2), or a warning?** An error stops CI on the commit that deletes a layer's last file. Recommended: an error. A warning in a CI log is a typo nobody reads.
 6. **Does layer code importing a file in no layer count as an L1 finding?** It closes the bridge-file door. It also means a repository can't map only part of its code without a catch-all layer, and a Rust crate's first file has to be on the map. Recommended: yes.
 7. **Does E2 ship with weak support from the books?** Recommended: yes, at `flagged`, because it enforces a choice the repository wrote down itself, and it costs almost nothing on top of E1. The alternative is to hold it until an event-sourcing book is in the research.
-8. **The slugs.** The research called these rules `closed-layers` and `no-module-cycles`. This design names them `no-undeclared-layer-import` and `no-layer-cycle`, because "closed" means something narrower in the books, and the unit here is the layer. Slugs are permanent. Recommended: the new names.
+8. **The slugs.** The research called these rules `closed-layers`, `no-module-cycles` and `domain-imports-no-framework`. This design names them `no-undeclared-layer-import`, `no-layer-cycle` and `no-banned-package-import`. "Closed" means something narrower in the books, the unit here is the layer, and the third rule works for any layer and any package, so a name that says "domain" and "framework" would promise less than it does. Slugs are permanent. Recommended: the new names.
 9. **The codes.** L1, L2, E1 and E2 take their letter from the pack. The R and F codes took theirs from the level a rule was meant for, which is now a fact of its own. Recommended: the pack letter for new rules, and leave R and F as they are. Codes are nicknames and can change.
 10. **The `check` budget of "at most double" on the benchmark repository.** It's a first number, picked before anything was measured. Recommended: accept it, and let ticket 3's measurement overrule it.
+11. **Must a `banned-packages` entry match an import somewhere in the repository?** It's what catches a typo in the list. It also means a package can't be banned before the first file uses it. Recommended: yes. A ban that can't be checked against anything is a ban nobody can trust.
