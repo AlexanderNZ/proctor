@@ -3,12 +3,13 @@
 # reply timeout, so it is not flagged. The words of a finding are in rule.rs.
 # The examples are the tests.
 rule:
-  # The start of the chain, `HttpRequest.newBuilder(..)`.
+  # The start of the chain, `HttpRequest.newBuilder(..)`, also with the
+  # package name `java.net.http.HttpRequest`.
   kind: method_invocation
   all:
     - has:
         field: object
-        regex: '^HttpRequest$'
+        regex: '^(java\s*\.\s*net\s*\.\s*http\s*\.\s*)?HttpRequest$'
     - has:
         field: name
         regex: '^newBuilder$'

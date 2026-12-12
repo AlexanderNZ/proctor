@@ -39,4 +39,9 @@ class Bad {
         return calls.of(HttpRequest.newBuilder(uri).build()) // proctor: expect
             .timeout(Duration.ofSeconds(5));
     }
+
+    // The class written with its package name.
+    HttpRequest withThePackageName(URI uri) {
+        return java.net.http.HttpRequest.newBuilder(uri).build(); // proctor: expect
+    }
 }

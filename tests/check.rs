@@ -2210,9 +2210,11 @@ fn r7b_leaves_a_client_type_of_the_file_alone_when_no_use_line_imports_reqwest()
 const R7B_JAVA_BAD: &str = "src/rules/no_call_without_timeout/examples/java/bad.java";
 const R7B_JAVA_GOOD: &str = "src/rules/no_call_without_timeout/examples/java/good.java";
 
-/// The same for a copy of R7b's `bad.java`: the column of `HttpRequest` (16 after `return `, 13
-/// in an argument list on its own line, 25 after `return calls.of(`).
-const R7B_BAD_JAVA_PLACES: [(usize, usize); 4] = [(13, 16), (17, 16), (31, 13), (39, 25)];
+/// The same for a copy of R7b's `bad.java`: the column of `HttpRequest`, or of `java` in
+/// `java.net.http.HttpRequest` (16 after `return `, 13 in an argument list on its own line, 25
+/// after `return calls.of(`).
+const R7B_BAD_JAVA_PLACES: [(usize, usize); 5] =
+    [(13, 16), (17, 16), (31, 13), (39, 25), (45, 16)];
 
 #[test]
 fn a_copy_of_the_r7b_java_bad_example_reports_every_marked_case_and_exits_1() {

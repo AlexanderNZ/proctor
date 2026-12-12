@@ -39,4 +39,9 @@ class Good {
     Request anotherBuilder(URI uri) {
         return Request.newBuilder(uri).build();
     }
+
+    // A class of another package with the same name.
+    Object anotherClassWithTheSameName(URI uri) {
+        return com.example.http.HttpRequest.newBuilder(uri).build();
+    }
 }
