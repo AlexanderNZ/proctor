@@ -15,6 +15,7 @@
 use std::fs;
 use std::path::Path;
 use std::process::{Command as Process, Output};
+use std::time::{Duration, Instant};
 
 use assert_cmd::Command;
 use assert_fs::TempDir;
@@ -124,16 +125,20 @@ impl Repo {
     }
 
     fn check(&self) -> Output {
-        Command::cargo_bin("proctor")
-            .unwrap()
+        self.check_command().output().unwrap()
+    }
+
+    /// The `proctor check` command for this repository, not yet run.
+    fn check_command(&self) -> Command {
+        let mut command = Command::cargo_bin("proctor").unwrap();
+        let _ = command
             .arg("check")
             .env_remove("NO_COLOR")
             .env_remove("CLICOLOR")
             .env_remove("CLICOLOR_FORCE")
             .env("XDG_STATE_HOME", self.state.path())
-            .current_dir(self.dir.path())
-            .output()
-            .unwrap()
+            .current_dir(self.dir.path());
+        command
     }
 
     /// Check one file with the rule `required`: the output of `proctor check`.
@@ -370,4 +375,89 @@ fn a_reasoned_allow_comment_covers_a_deliberate_pause() {
     assert_eq!(output.status.code(), Some(0));
     assert_eq!(stdout(&output), "");
     assert!(stderr(&output).contains("1 allowed"), "{}", stderr(&output));
+}
+
+// The cost of the forms that depend on an import.
+
+const R1_REQUIRED: &str = "no-swallowed-error = \"required\"";
+
+/// Each this many functions of the large file, one makes a call of the renamed `setTimeout`.
+const FUNCTIONS_PER_SLEEP: usize = 40;
+
+/// A TSX file of at least 250 KB: the `node:timers/promises` import, then many functions that each
+/// make three ordinary calls. One function in each `FUNCTIONS_PER_SLEEP` also calls the renamed
+/// `setTimeout`. Few calls are findings, as in real code: the cost of a finding is not the subject.
+fn large_tsx_with_the_timers_import() -> String {
+    let mut text =
+        String::from("import { setTimeout as sleep } from \"node:timers/promises\";\n\n");
+    let mut index = 0;
+    while text.len() < 260_000 {
+        let sleep = if index % FUNCTIONS_PER_SLEEP == 0 {
+            "  await sleep(10);\n"
+        } else {
+            ""
+        };
+        text.push_str(&format!(
+            "export async function step{index}(page: Page) {{\n  const value = compute({index});\n  render(value, page);\n  log(\"step {index}\");\n{sleep}  return <p>{{value}}</p>;\n}}\n\n"
+        ));
+        index += 1;
+    }
+    text
+}
+
+/// A repository that holds `text` at `file`, with `rules` on.
+fn repo_of(rules: &str, file: &str, text: &str) -> Repo {
+    let repo = Repo::with_rules(rules);
+    repo.track(file, text);
+    repo
+}
+
+/// The wall time of `proctor check` in `repo`, or `None` when it runs longer than `limit` and is
+/// stopped.
+fn time_of_check(repo: &Repo, limit: Duration) -> Option<Duration> {
+    let start = Instant::now();
+    let output = repo.check_command().timeout(limit).output().ok()?;
+    // A run that the limit stops has no exit code: a signal ended it.
+    output.status.code()?;
+    Some(start.elapsed())
+}
+
+/// F7 may take this many times as long as R1 on the same file.
+const F7_TIME_LIMIT_IN_R1_TIMES: u32 = 4;
+
+#[test]
+fn a_large_tsx_file_with_the_timers_import_takes_at_most_a_small_multiple_of_the_time_of_r1_on_it()
+{
+    let text = large_tsx_with_the_timers_import();
+    assert!(text.len() >= 250_000, "the file holds {} bytes", text.len());
+
+    // A busy machine only makes a run longer, so the shortest run of R1 is the fair base, and the
+    // first run of F7 within the limit is enough.
+    let r1_repo = repo_of(R1_REQUIRED, "src/Large.tsx", &text);
+    let r1 = (0..3)
+        .filter_map(|_| time_of_check(&r1_repo, Duration::from_secs(60)))
+        .min()
+        .expect("R1 finishes within a minute");
+    let limit = r1 * F7_TIME_LIMIT_IN_R1_TIMES;
+    let f7_repo = repo_of(F7_REQUIRED, "src/Large.tsx", &text);
+
+    let f7 = (0..2).find_map(|_| time_of_check(&f7_repo, limit));
+
+    assert!(
+        f7.is_some(),
+        "F7 took more than {limit:?}, which is {F7_TIME_LIMIT_IN_R1_TIMES} times the {r1:?} of R1, on the same {} byte file",
+        text.len()
+    );
+}
+
+#[test]
+fn a_large_tsx_file_with_the_timers_import_still_reports_each_renamed_call() {
+    let text = large_tsx_with_the_timers_import();
+    let calls = text.matches("await sleep(10);").count();
+    assert!(calls > 1, "the file holds {calls} calls of `sleep`");
+
+    let output = Repo::check_file("src/Large.tsx", &text);
+
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(stdout(&output).lines().count(), calls);
 }
