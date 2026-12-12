@@ -1,0 +1,8 @@
+# F7 no-sleep-to-wait, in Java: a call that pauses for a fixed time.
+# The words of a finding are in rule.rs. The examples are the tests.
+rule:
+  any:
+    # `Thread.sleep(..)`.
+    - pattern: Thread.sleep($$$)
+    # `TimeUnit.SECONDS.sleep(..)`, with any unit.
+    - pattern: TimeUnit.$UNIT.sleep($$$)

@@ -3,6 +3,7 @@
 
 [rules]
 no-swallowed-error = "required"
+no-sleep-to-wait = "flagged"
 
 [check]
 # The example files of each rule are the rule's tests: `bad` files break the

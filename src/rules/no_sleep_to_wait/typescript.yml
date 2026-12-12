@@ -1,0 +1,110 @@
+# F7 no-sleep-to-wait, in TypeScript and TSX. TypeScript and TSX read this one
+# file: the grammars give the same node kinds for everything that it matches.
+# The words of a finding are in rule.rs. The examples are the tests.
+rule:
+  all:
+    - any:
+        # `new Promise(r => setTimeout(r, ms))`: the callback passes its
+        # `resolve` to `setTimeout`.
+        - kind: new_expression
+          all:
+            - has:
+                field: constructor
+                regex: '^Promise$'
+            - has:
+                field: arguments
+                has:
+                  any:
+                    - pattern: $R => setTimeout($R, $$$)
+                    - pattern: ($R) => setTimeout($R, $$$)
+                    - pattern: ($R, $$$) => setTimeout($R, $$$)
+        # `new Promise(r => { setTimeout(r, ms); })`.
+        - kind: new_expression
+          all:
+            - has:
+                field: constructor
+                regex: '^Promise$'
+            - has:
+                field: arguments
+                has:
+                  any:
+                    - pattern: $R => { setTimeout($R, $$$); }
+                    - pattern: ($R) => { setTimeout($R, $$$); }
+                    - pattern: ($R, $$$) => { setTimeout($R, $$$); }
+        # `new Promise(r => setTimeout(() => r(), ms))`.
+        - kind: new_expression
+          all:
+            - has:
+                field: constructor
+                regex: '^Promise$'
+            - has:
+                field: arguments
+                has:
+                  any:
+                    - pattern: $R => setTimeout(() => $R(), $$$)
+                    - pattern: ($R) => setTimeout(() => $R(), $$$)
+                    - pattern: ($R, $$$) => setTimeout(() => $R(), $$$)
+        # `setTimeout` of `node:timers/promises` under another name:
+        # `import { setTimeout as sleep } from "node:timers/promises"`, then `sleep(ms)`.
+        - kind: call_expression
+          pattern: $F($$$)
+          inside:
+            kind: program
+            stopBy: end
+            has:
+              stopBy: end
+              pattern:
+                context: import { setTimeout as $F } from "x"
+                selector: import_specifier
+              inside:
+                stopBy: end
+                matches: timers-promises-import
+        # `setTimeout` of `node:timers/promises` under its own name:
+        # `import { setTimeout } from "node:timers/promises"`, then `setTimeout(ms)`.
+        - kind: call_expression
+          pattern: setTimeout($$$)
+          inside:
+            kind: program
+            stopBy: end
+            has:
+              stopBy: end
+              kind: import_specifier
+              has:
+                field: name
+                regex: '^setTimeout$'
+              not:
+                has:
+                  field: alias
+                  regex: '.'
+              inside:
+                stopBy: end
+                matches: timers-promises-import
+        # Playwright: `page.waitForTimeout(ms)`.
+        - pattern: $PAGE.waitForTimeout($$$)
+        # Cypress: `cy.wait(500)`, with a number. `cy.wait("@alias")` is not a wait.
+        - kind: call_expression
+          all:
+            - pattern: cy.wait($TIME)
+            - has:
+                field: arguments
+                has:
+                  kind: number
+    # A sleep passed straight to `Promise.race([..])` is a time limit, not a wait.
+    - not:
+        inside:
+          kind: array
+          inside:
+            kind: arguments
+            inside:
+              kind: call_expression
+              has:
+                field: function
+                regex: '^Promise\.race$'
+
+utils:
+  # `import .. from "node:timers/promises"`, with either kind of quote.
+  timers-promises-import:
+    kind: import_statement
+    has:
+      field: source
+      regex: '^["'']node:timers/promises["'']$'

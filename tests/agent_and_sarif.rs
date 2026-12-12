@@ -632,6 +632,16 @@ const ONE_FINDING_SARIF: &str = r#"{
             },
             {
               "help": {
+                "markdown": "@explain:no-sleep-to-wait@",
+                "text": "@explain:no-sleep-to-wait@"
+              },
+              "id": "no-sleep-to-wait",
+              "shortDescription": {
+                "text": "a call pauses for a fixed time instead of waiting for the thing it needs"
+              }
+            },
+            {
+              "help": {
                 "markdown": "@explain:allow-needs-reason@",
                 "text": "@explain:allow-needs-reason@"
               },

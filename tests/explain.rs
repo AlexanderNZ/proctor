@@ -33,6 +33,24 @@ fn explain_prints_the_explanation_of_r1_on_stdout_and_exits_0() {
 }
 
 #[test]
+fn explain_prints_the_explanation_of_f7_with_its_level_and_what_it_misses() {
+    let output = explain("no-sleep-to-wait");
+
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(String::from_utf8_lossy(&output.stderr), "");
+    let saved = fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("src/rules/no_sleep_to_wait/explain.md"),
+    )
+    .unwrap();
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert_eq!(text, saved);
+    assert!(text.starts_with("# no-sleep-to-wait (F7)\n"), "{text}");
+    assert!(text.contains("Recommended level: `flagged`"), "{text}");
+    assert!(text.contains("## False alarms and what to do"), "{text}");
+    assert!(text.contains("## What it misses, by design"), "{text}");
+}
+
+#[test]
 fn explain_knows_the_rules_about_allow_comments_that_a_finding_points_to() {
     for slug in [
         "allow-needs-reason",
@@ -57,6 +75,7 @@ fn an_unknown_slug_exits_2_and_lists_the_known_slugs_on_stderr() {
     assert!(message.contains("no-such-rule"), "{message}");
     for known in [
         "no-swallowed-error",
+        "no-sleep-to-wait",
         "allow-needs-reason",
         "allow-names-unknown-rule",
         "allow-suppresses-nothing",
@@ -81,6 +100,23 @@ fn explain_without_a_slug_is_a_usage_error_with_exit_2() {
 /// explanation. They must say the same.
 #[test]
 fn the_explanation_of_r1_repeats_its_summary_and_its_fix_word_for_word() {
+    assert_explanation_repeats_summary_and_fix(
+        "no-swallowed-error",
+        "fn f(r: Result<(), E>) {\n    if let Err(_) = r {}\n}\n",
+    );
+}
+
+#[test]
+fn the_explanation_of_f7_repeats_its_summary_and_its_fix_word_for_word() {
+    assert_explanation_repeats_summary_and_fix(
+        "no-sleep-to-wait",
+        "fn f() {\n    std::thread::sleep(d);\n}\n",
+    );
+}
+
+/// Turn `slug` on in a throwaway repository with one Rust file, `source`, that the rule flags
+/// once. Then compare the SARIF summary and fix of the rule with its explanation.
+fn assert_explanation_repeats_summary_and_fix(slug: &str, source: &str) {
     let repo = assert_fs::TempDir::new().unwrap();
     let git = |args: &[&str]| {
         let output = std::process::Command::new("git")
@@ -94,14 +130,10 @@ fn the_explanation_of_r1_repeats_its_summary_and_its_fix_word_for_word() {
     fs::create_dir_all(repo.path().join(".proctor")).unwrap();
     fs::write(
         repo.path().join(".proctor/config.toml"),
-        "[rules]\nno-swallowed-error = \"required\"\n",
+        format!("[rules]\n{slug} = \"required\"\n"),
     )
     .unwrap();
-    fs::write(
-        repo.path().join("lib.rs"),
-        "fn f(r: Result<(), E>) {\n    if let Err(_) = r {}\n}\n",
-    )
-    .unwrap();
+    fs::write(repo.path().join("lib.rs"), source).unwrap();
     git(&["add", "."]);
     let sarif = Command::cargo_bin("proctor")
         .unwrap()
@@ -116,13 +148,13 @@ fn the_explanation_of_r1_repeats_its_summary_and_its_fix_word_for_word() {
         .as_array()
         .unwrap()
         .iter()
-        .find(|rule| rule["id"] == "no-swallowed-error")
+        .find(|rule| rule["id"] == slug)
         .unwrap();
     let summary = rule["shortDescription"]["text"].as_str().unwrap();
     let message = run["results"][0]["message"]["text"].as_str().unwrap();
     let fix = message.split_once("; fix: ").unwrap().1;
 
-    let text = String::from_utf8(explain("no-swallowed-error").stdout).unwrap();
+    let text = String::from_utf8(explain(slug).stdout).unwrap();
 
     // The summary is the line after the title.
     let summary_line = text.lines().nth(2).unwrap();

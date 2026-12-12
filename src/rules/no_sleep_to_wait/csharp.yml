@@ -1,0 +1,20 @@
+# F7 no-sleep-to-wait, in C#: a call that pauses for a fixed time.
+# The words of a finding are in rule.rs. The examples are the tests.
+rule:
+  all:
+    - any:
+        # `Thread.Sleep(..)`.
+        - pattern: Thread.Sleep($$$)
+        # `Task.Delay(..)`.
+        - pattern: Task.Delay($$$)
+    # A delay passed straight to `Task.WhenAny(..)` is a time limit, not a wait.
+    - not:
+        inside:
+          kind: argument
+          inside:
+            kind: argument_list
+            inside:
+              kind: invocation_expression
+              has:
+                field: function
+                regex: '^Task\.WhenAny$'

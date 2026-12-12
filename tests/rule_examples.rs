@@ -46,6 +46,15 @@ fn folder(rule: &RuleSpec) -> String {
 /// every rule passes.
 fn example_problems(registry: &[RuleSpec], rules_dir: &Path) -> Vec<String> {
     let mut problems = registry_problems(registry, rules_dir);
+    problems.extend(rule_problems(registry, rules_dir));
+    problems
+}
+
+/// The problems of the rules in `registry`, each on its examples. Unlike
+/// [`example_problems`], it does not compare the registry with the folders, so a
+/// test of one rule's examples does not depend on the other rules.
+fn rule_problems(registry: &[RuleSpec], rules_dir: &Path) -> Vec<String> {
+    let mut problems = Vec::new();
     for rule in registry {
         let RuleKind::Pattern(patterns) = rule.kind else {
             problems.push(format!(
@@ -303,9 +312,15 @@ fn a_registry_entry_with_no_rule_folder_fails() {
         kind: RuleKind::Pattern(&[]),
         ..REGISTRY[0]
     }];
+    // A rules folder that holds the folder of R1 only, so a later rule does not change the answer.
+    let only_r1 = TempDir::new().unwrap();
+    only_r1
+        .child("no_swallowed_error")
+        .copy_from(rules_dir().join("no_swallowed_error"), &["**"])
+        .unwrap();
 
     assert_eq!(
-        registry_problems(&registry, &rules_dir()),
+        registry_problems(&registry, only_r1.path()),
         [
             "the folder src/rules/no_swallowed_error has no registry entry",
             "ghost-rule: the folder src/rules/ghost_rule is missing",
@@ -321,7 +336,7 @@ fn a_registry_entry_that_is_not_a_pattern_rule_fails() {
     }];
 
     assert_eq!(
-        example_problems(&registry, &rules_dir()),
+        rule_problems(&registry, &rules_dir()),
         ["no-swallowed-error: the registry holds pattern rules only"]
     );
 }
@@ -342,7 +357,7 @@ fn problems_with_yaml(language: Language, yaml: &'static str) -> Vec<String> {
         kind: RuleKind::Pattern(patterns),
         ..REGISTRY[0]
     }];
-    example_problems(&registry, &rules_dir())
+    rule_problems(&registry, &rules_dir())
 }
 
 #[test]

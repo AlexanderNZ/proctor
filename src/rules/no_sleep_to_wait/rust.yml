@@ -1,0 +1,27 @@
+# F7 no-sleep-to-wait, in Rust: a call that pauses for a fixed time.
+# The words of a finding are in rule.rs. The examples are the tests.
+rule:
+  any:
+    # `std::thread::sleep(..)`.
+    - pattern: std::thread::sleep($$$)
+    # `thread::sleep(..)`.
+    - pattern: thread::sleep($$$)
+    # `tokio::time::sleep(..)`.
+    - pattern: tokio::time::sleep($$$)
+    # `async_std::task::sleep(..)`.
+    - pattern: async_std::task::sleep($$$)
+    # A bare `sleep(..)` in a file that imports a `sleep` function.
+    - pattern: sleep($$$)
+      inside:
+        kind: source_file
+        stopBy: end
+        has:
+          matches: sleep-import
+          stopBy: end
+
+utils:
+  # A `use` line that imports `sleep` from `std::thread`, `tokio::time` or
+  # `async_std::task`, alone or in a group: `use tokio::time::{sleep, Duration};`.
+  sleep-import:
+    kind: use_declaration
+    regex: '^(pub(\([^)]*\))?\s+)?use\s+(::)?(std::thread|tokio::time|async_std::task)::(sleep\s*;|\{([^}]*[,\s])?sleep\s*[,}])'
