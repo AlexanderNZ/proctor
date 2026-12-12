@@ -13,7 +13,7 @@ In the codes, an R rule is meant to fail a build when it's broken, and an F rule
 | F2 | `no-flag-argument` | A public function isn't two functions picked by a boolean | flagged |
 | F7 | `no-sleep-to-wait` | Code doesn't pause for a fixed time to wait for something | flagged |
 
-The **level** decides what a finding does: `required` fails the build, `flagged` is printed for a person to judge, and `report-only` writes it to a log and nothing else ([the check engine design](check-engine.md)). A repository picks each rule's level. The recommended level is advice, written in each rule's explanation (`proctor explain <slug>`).
+The **level** decides what a finding does: `required` fails the build, `flagged` is printed for a person to judge, and `report-only` writes it to a log and nothing else ([the check engine design](check-engine.md)). A repository picks each rule's level. The recommended level is a fact that proctor holds for each rule; a pack uses it as that rule's level ([packs](packs.md)).
 
 The last section explains why R2, "use every result", isn't in this list.
 
@@ -181,8 +181,8 @@ A case that needs different imports from the good file can't share it, so it's t
 
 ## Turning the rules on
 
-- **In other repositories:** proctor never turns a rule on by itself. The advice for each new rule is to run it as `report-only` for about a week, read the log, and move it to its recommended level only if false alarms are rare: fewer than one false alarm in ten findings (the maintainer's bar, 2026-12-12).
-- **In proctor's own repository:** each rule is turned on at its recommended level in the ticket that adds it, as R1 is in proctor's own configuration. The check engine design's "proctor checks proctor" makes this a deliberate exception to "no rule goes straight to failing builds". Any case already in proctor's code is fixed, or given an `allow` with a reason, in the same ticket.
+- **In other repositories:** proctor never runs a rule above `report-only` by itself; in a pack that's switched on, a rule that joins later runs `report-only` until the repository has reviewed it ([packs](packs.md)). The advice for each new rule is to run it as `report-only` for about a week, read the log, and move it to its recommended level only if false alarms are rare: fewer than one false alarm in ten findings (the maintainer's bar, 2026-12-12).
+- **In proctor's own repository:** each rule is turned on at its recommended level in the ticket that adds it, as R1 is in proctor's own configuration. The check engine design's "proctor checks proctor" makes this a deliberate exception to "no rule goes straight to failing builds". The same exception as the check engine's applies: proctor's own configuration uses `[packs]` only after a release that knows it is installed. Any case already in proctor's code is fixed, or given an `allow` with a reason, in the same ticket.
 
 ## The work
 

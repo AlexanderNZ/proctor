@@ -12,7 +12,7 @@ The same binary runs in every place code gets written:
 |---|---|---|
 | `proctor hook pre-tool \| post-edit \| stop` | a coding agent, through Claude Code, Codex or OpenCode | harness JSON on stdin, at most one JSON object on stdout, exit 0 |
 | `proctor check` | a person, git pre-commit, CI, an orchestrator gate such as `delegate` | findings on stdout, everything else on stderr; exit 0 clean, 1 blocking findings, 2 usage or internal error |
-| `proctor init`, `explain <rule>`, `review`, `waive` | the maintainers of the repository that uses proctor | human text; `review` and `waive` also work without a terminal |
+| `proctor init`, `explain <rule or pack>`, `packs`, `review`, `waive` | the maintainers of the repository that uses proctor | human text; `review` and `waive` also work without a terminal |
 | `proctor docs [--check]` | proctor's own docs site and its drift test | generated Markdown |
 
 The harness hooks are fast feedback. The authority is pre-commit and CI, which do not care which harness or which person wrote the code.
@@ -34,8 +34,10 @@ These rules hold for every part of proctor:
    - Codex: a documented `hooks.json` entry.
    - git: a `.pre-commit-hooks.yaml` for the pre-commit framework, and a documented lefthook entry.
    - `proctor init` writes a repository's `.proctor/` configuration; it is a dry run unless given `--write`.
+   - `proctor packs` shows what a repository could switch on. It never writes.
 4. **Configuration lives in the consuming repository**, in `.proctor/`:
    - which rules are on, and at which level (off, report-only, flagged, required);
+   - which packs are on, at which ceiling, and reviewed at which edition (`docs/design/packs.md`);
    - thresholds;
    - layers;
    - the files a gate requires;
@@ -93,6 +95,8 @@ These follow the research recommendations and need no new ruling. Any line can b
 ## Rule and language decisions (2026-12-10)
 
 - **A rule ticket covers every supported language.** The rule is the unit of work and a language is a translation of it, so one ticket holds one rule's whole context. A ticket that adds a language adds the patterns of every existing rule for it. The one exception (2026-12-12) is a language where the problem a rule checks for doesn't exist, as for R7b `no-call-without-timeout` in C#. The rule then has no pattern for that language, and its explanation says why (`docs/design/limits-flags-and-sleeps.md`).
+- **A rule is in one pack, and never changes pack, edition, name or recommended level** (2026-12-12). A rule that joins a pack after the edition a repository reviewed runs `report-only` there until the repository moves `reviewed` on (`docs/design/packs.md`).
+- **proctor's own configuration can use a new configuration table only after a release that knows the table is installed** (2026-12-12), because the hooks that gate agents working on proctor are the released proctor.
 - **Rust is the first language of the check engine,** so proctor checks its own code from the first rule. Java and TypeScript follow, then C#.
 - **proctor builds proctor from its last release.** Agents working on proctor are gated by the released binary (installed by a consumer configuration), never by the binary they are changing. proctor's CI also runs the freshly built `proctor check` on proctor itself.
 - **The plan is the accepted design document.** Work starts from a design in `docs/design/` that a maintainer accepted. Tickets are slices of an accepted design, and a delegate run implements a batch of them.

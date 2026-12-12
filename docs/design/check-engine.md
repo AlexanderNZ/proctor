@@ -53,9 +53,9 @@ name-promises-more = "flagged"
 complexity-ratchet = "report-only"
 ```
 
-Every rule is `off` until a repository names it. Adopting proctor should never turn your build red on day one with rules you didn't choose.
+Every rule is `off` until a repository names it or switches on its pack; a rule that joins a pack later runs `report-only` until the repository has reviewed it ([packs](packs.md)). Adopting proctor should never turn your build red on day one with rules you didn't choose.
 
-A rule name or level that proctor doesn't recognise is an error, and the command stops and says which file and key are wrong. A typo must never quietly switch a rule off. For the same reason, any other top-level key in the file, besides `[[gate]]`, `[rules]` and `[check]`, is an error. A repository with no `.proctor/` folder at all gets one line saying it hasn't opted in, and a pass.
+A rule name or level that proctor doesn't recognise is an error, and the command stops and says which file and key are wrong. A typo must never quietly switch a rule off. For the same reason, any other top-level key in the file, besides `[[gate]]`, `[rules]`, `[check]` and `[packs]`, is an error. A repository with no `.proctor/` folder at all gets one line saying it hasn't opted in, and a pass.
 
 The levels are `required`, `flagged`, `report-only` and `off`.
 
@@ -105,9 +105,11 @@ The log lives on the machine that ran the check, and in CI that machine is throw
 
 It knows every rule that a finding can name: the rules a repository can turn on, and the three rules about `allow` comments, so that each `see:` line leads to a page. A slug that no rule has is an error: the command exits 2 and lists the known slugs on stderr.
 
+`proctor explain <pack>` prints a pack: what it's for, what it needs, its edition, and each rule with its code, slug, recommended level and edition. Above a rule's explanation, `explain` prints its pack, edition and recommended level in one line, from the registry ([packs](packs.md) § What a pack is). An unknown name lists the rules and the packs.
+
 ## Proctor checks proctor
 
-proctor's own repository turns each rule on the moment that rule supports Rust, and CI runs the freshly built `proctor check` on proctor itself. If proctor can't pass its own rules, it shouldn't ask anyone else to.
+proctor's own repository turns each rule on the moment that rule supports Rust, and CI runs the freshly built `proctor check` on proctor itself. If proctor can't pass its own rules, it shouldn't ask anyone else to. One exception: proctor's own configuration uses a new configuration table, such as `[packs]`, only after a release that knows the table is installed, because the hooks that gate agents working on proctor are the released proctor ([packs](packs.md) § Turning it on).
 
 ## For the implementer
 
@@ -142,6 +144,7 @@ The first slice differs from the first sketch of this design in these places:
 
 - **A `Finding` borrows its `RuleSpec`.** The rule's message and fix are in one place, and a finding holds only where it is. There is no `Location` type: the path, line and column are fields of the finding.
 - **No `RuleId`.** The rule's slug is its `RuleSpec::id`.
+- **Three more facts of a rule** ([packs](packs.md)): its pack, its recommended level and its edition, held in the registry. The three `allow` rules are in no pack.
 - **Only `--strict`, `--format`, `--include-report-only` and `--no-color` exist.** `PATH` comes with the slice that needs it. `--format` knows `full`, `concise`, `jsonl`, `agent` and `sarif`. With no `--format`, `check` uses `full` when stdout is a terminal and `concise` when it is not (`Format::default_for`).
 - **A `Finding` holds what `full` shows.** `width` is how many characters of its first line the finding covers, so the format knows how much to underline. `line_text` is that line, borrowed from the source, so the format needs no lookup of the file. A finding that spans lines is underlined on its first line only.
 - **One output folder, `output/`.** `mod.rs` holds `Format`, `full`, `concise`, `jsonl` and the summary line. `agent` and `sarif` each have a file, because each is long enough to read apart. The split changes no behaviour. The summary counts every level, and counts report-only findings that were not printed. It counts the findings that an `allow` comment covers apart from the others, as `allowed`: `1 finding (1 required, 0 flagged, 0 report-only) in 2 files, 1 allowed, 0.21s`. `concise` and `full` print nothing for an allowed finding.
