@@ -26,3 +26,20 @@ export class Panel {
     }
   }
 }
+
+export function theFlagIsTheSecondBoolean(compact: boolean, on: boolean) { // proctor: expect
+  if (on) {
+    return <span>on</span>;
+  } else {
+    return <span>off</span>;
+  }
+}
+
+export function aCommentComesBeforeTheIf(on: boolean) { // proctor: expect
+  // Two looks, picked by the flag.
+  if (on) {
+    return <span>on</span>;
+  } else {
+    return <span>off</span>;
+  }
+}

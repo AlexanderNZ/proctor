@@ -111,7 +111,7 @@ const BAD_TS_PLACES: [(usize, usize); 28] = [
     (218, 3),
     (228, 3),
 ];
-const BAD_TSX_PLACES: [(usize, usize); 3] = [(4, 8), (12, 21), (21, 3)];
+const BAD_TSX_PLACES: [(usize, usize); 5] = [(4, 8), (12, 21), (21, 3), (30, 8), (38, 8)];
 const BAD_CS_PLACES: [(usize, usize); 19] = [
     (7, 5),
     (19, 5),

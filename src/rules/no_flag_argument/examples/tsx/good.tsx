@@ -41,3 +41,48 @@ export const title = (count: number) => {
     return <h1>one</h1>;
   }
 };
+
+export class Widget extends Base {
+  constructor(compact: boolean) {
+    super();
+    if (compact) {
+      this.size = 1;
+    } else {
+      this.size = 2;
+    }
+  }
+}
+
+export function aBodyWithNoElse(on: boolean) {
+  if (on) {
+    return <span>on</span>;
+  }
+}
+
+export function anIfWithAnElseThatIsFollowedByMore(on: boolean) {
+  let view;
+  if (on) {
+    view = <span>on</span>;
+  } else {
+    view = <span>off</span>;
+  }
+  finish();
+  return view;
+}
+
+export function theBooleanIsUsedLater(on: boolean) {
+  if (on) {
+    show();
+  } else {
+    hide();
+  }
+  record(on);
+}
+
+export function theConditionIsAProperty(on: boolean) {
+  if (this.on) {
+    return <span>on</span>;
+  } else {
+    return <span>off</span>;
+  }
+}
