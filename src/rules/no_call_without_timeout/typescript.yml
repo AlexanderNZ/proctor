@@ -10,6 +10,12 @@ rule:
   kind: call_expression
   all:
     - matches: in-a-file-that-imports-axios
+    # A spread argument may hold a config, so the rule cannot read the call.
+    - not:
+        has:
+          field: arguments
+          has:
+            kind: spread_element
     - any:
         # Calls with no config.
         # `axios.create()`.

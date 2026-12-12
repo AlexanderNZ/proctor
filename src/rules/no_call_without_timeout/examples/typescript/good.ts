@@ -32,6 +32,15 @@ export async function configTheRuleCannotRead(url: string, options: object): Pro
   await axios(url, options);
 }
 
+// A spread argument may hold a config, so it cannot be read either.
+export async function spreadArguments(url: string, args: [string], rest: [object]): Promise<void> {
+  await axios(...args);
+  await axios.get(...args);
+  await axios.post(...args);
+  await axios.post(url, ...rest);
+  axios.create(...rest);
+}
+
 // Calls on an instance from `axios.create` are not flagged: the `create` call
 // is checked instead.
 export async function onAnInstance(url: string): Promise<void> {
