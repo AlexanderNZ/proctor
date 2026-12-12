@@ -103,9 +103,7 @@ The log lives on the machine that ran the check, and in CI that machine is throw
 
 `proctor explain no-swallowed-error` prints the rule's full story: what it catches, why it matters, a bad and a good example, and where the idea comes from. The help text inside the SARIF output is the same text, so there's one explanation per rule, not two that drift.
 
-It knows every rule that a finding can name: the rules a repository can turn on, and the three rules about `allow` comments, so that each `see:` line leads to a page. A slug that no rule has is an error: the command exits 2 and lists the known slugs on stderr.
-
-`proctor explain <pack>` prints a pack: what it's for, what it needs, its edition, and each rule with its code, slug, recommended level and edition. Above a rule's explanation, `explain` prints its pack, edition and recommended level in one line, from the registry ([packs](packs.md) § What a pack is). An unknown name lists the rules and the packs.
+It knows every rule that a finding can name: the rules a repository can turn on, and the three rules about `allow` comments, so that each `see:` line leads to a page. It also knows every pack: `proctor explain <pack>` prints what the pack is for, what it needs, its edition, and each rule with its code, slug, recommended level and edition. Above a rule's explanation, `explain` prints one line from the registry: the rule's pack, edition and recommended level, or `always on, in no pack` for the three `allow` rules ([packs](packs.md) § What a pack is). A name that is neither a rule's slug nor a pack's name is an error: the command exits 2 and lists the known rules and packs on stderr.
 
 ## Proctor checks proctor
 
@@ -140,11 +138,12 @@ pub struct AgentWords { pub message: &'static str, pub fix: &'static str }
 pub enum RuleKind { Pattern(&'static [LanguagePattern]), Allow }   // docs/design/pattern-rules.md; more kinds later; `Allow` marks the three rules about `allow` comments, which are not in the registry
 ```
 
+The first ticket of [packs](packs.md) adds three facts to each rule in `REGISTRY`: its pack, its recommended level and its edition. The three `allow` rules are in no pack.
+
 The first slice differs from the first sketch of this design in these places:
 
 - **A `Finding` borrows its `RuleSpec`.** The rule's message and fix are in one place, and a finding holds only where it is. There is no `Location` type: the path, line and column are fields of the finding.
 - **No `RuleId`.** The rule's slug is its `RuleSpec::id`.
-- **Three more facts of a rule** ([packs](packs.md)): its pack, its recommended level and its edition, held in the registry. The three `allow` rules are in no pack.
 - **Only `--strict`, `--format`, `--include-report-only` and `--no-color` exist.** `PATH` comes with the slice that needs it. `--format` knows `full`, `concise`, `jsonl`, `agent` and `sarif`. With no `--format`, `check` uses `full` when stdout is a terminal and `concise` when it is not (`Format::default_for`).
 - **A `Finding` holds what `full` shows.** `width` is how many characters of its first line the finding covers, so the format knows how much to underline. `line_text` is that line, borrowed from the source, so the format needs no lookup of the file. A finding that spans lines is underlined on its first line only.
 - **One output folder, `output/`.** `mod.rs` holds `Format`, `full`, `concise`, `jsonl` and the summary line. `agent` and `sarif` each have a file, because each is long enough to read apart. The split changes no behaviour. The summary counts every level, and counts report-only findings that were not printed. It counts the findings that an `allow` comment covers apart from the others, as `allowed`: `1 finding (1 required, 0 flagged, 0 report-only) in 2 files, 1 allowed, 0.21s`. `concise` and `full` print nothing for an allowed finding.
