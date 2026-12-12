@@ -20,8 +20,12 @@ rule:
           stopBy: end
 
 utils:
-  # A `use` line that imports `sleep` from `std::thread`, `tokio::time` or
-  # `async_std::task`, alone or in a group: `use tokio::time::{sleep, Duration};`.
+  # A `use` line that imports `sleep`, or a glob of its module, from
+  # `std::thread`, `tokio::time` or `async_std::task`. It reads the plain path
+  # (`use std::thread::sleep;`), a group at the end of the path
+  # (`use tokio::time::{sleep, Duration};`), and the module as an item of an
+  # outer group (`use std::{thread::sleep, time::Duration};`). An import under
+  # another name (`sleep as nap`) does not match.
   sleep-import:
     kind: use_declaration
-    regex: '^(pub(\([^)]*\))?\s+)?use\s+(::)?(std::thread|tokio::time|async_std::task)::(sleep\s*;|\{([^}]*[,\s])?sleep\s*[,}])'
+    regex: '^(pub(\([^)]*\))?\s+)?use\s+(::)?((std::thread|tokio::time|async_std::task)::((sleep|\*)\s*;|\{([^}]*[,\s])?(sleep|\*)\s*[,}])|(std::\{\s*(([^{},]|\{[^{}]*\})*,\s*)*thread|tokio::\{\s*(([^{},]|\{[^{}]*\})*,\s*)*time|async_std::\{\s*(([^{},]|\{[^{}]*\})*,\s*)*task)::((sleep|\*)\s*[,}]|\{([^}]*[,\s])?(sleep|\*)\s*[,}]))'

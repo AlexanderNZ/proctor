@@ -53,8 +53,9 @@ A sleep that waits for something is wrong in two ways. `thread::sleep(Duration::
 ## What it misses, by design
 
 - A project's own `sleep` or `delay` helper. The list above is a start, not a complete catalogue.
+- An import from `timers/promises`, without the `node:` prefix: only `node:timers/promises` is read.
 - A `setTimeout` of `node:timers/promises` under a name that the file did not import: only the names in the file's own `import` line are known. An import of the whole module, as in `import * as timers`, is not read.
-- In Rust, a `use` of `sleep` under another name (`use std::thread::sleep as nap;`), or through a glob (`use tokio::time::*;`), is not read, so the bare call is not a finding.
+- In Rust, a `use` of `sleep` under another name (`use std::thread::sleep as nap;`) is not read, so the bare call is not a finding. A plain path, a group, a group nested in another group, and a glob of the module (`use tokio::time::*;`) are read.
 - In Rust, code inside a macro call, such as `tokio::select! { .. }`, reaches the syntax tree as plain tokens, so a `sleep` in a macro is not seen. This holds for every rule.
 
 ## Bad

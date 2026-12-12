@@ -233,7 +233,7 @@ fn a_flagged_finding_prints_and_exits_0_which_is_the_recommended_level() {
 // The cases that need their own imports.
 
 #[test]
-fn setimeout_imported_as_sleep_from_node_timers_promises_is_flagged() {
+fn settimeout_imported_as_sleep_from_node_timers_promises_is_flagged() {
     let output = Repo::check_file(
         "src/wait.ts",
         "import { setTimeout as sleep } from 'node:timers/promises';\nexport async function wait() {\n  await sleep(1000);\n}\n",
@@ -244,7 +244,7 @@ fn setimeout_imported_as_sleep_from_node_timers_promises_is_flagged() {
 }
 
 #[test]
-fn setimeout_imported_under_its_own_name_from_node_timers_promises_is_flagged() {
+fn settimeout_imported_under_its_own_name_from_node_timers_promises_is_flagged() {
     let output = Repo::check_file(
         "src/wait.ts",
         "import { setTimeout } from \"node:timers/promises\";\nexport async function wait() {\n  await setTimeout(1000);\n}\n",
@@ -252,6 +252,17 @@ fn setimeout_imported_under_its_own_name_from_node_timers_promises_is_flagged() 
 
     assert_eq!(output.status.code(), Some(1));
     assert_eq!(stdout(&output), concise("src/wait.ts", &[(3, 9)]));
+}
+
+#[test]
+fn the_promise_and_cypress_shapes_are_flagged_in_a_tsx_file() {
+    let output = Repo::check_file(
+        "src/Wait.tsx",
+        "export async function wait() {\n  await new Promise((r) => setTimeout(r, 1000));\n  cy.wait(500);\n  return <p>done</p>;\n}\n",
+    );
+
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(stdout(&output), concise("src/Wait.tsx", &[(2, 9), (3, 3)]));
 }
 
 #[test]
@@ -299,6 +310,15 @@ fn a_bare_rust_sleep_is_flagged_when_a_use_line_imports_sleep() {
         "use tokio::time::{sleep, Duration};",
         "use tokio::time::{\n    Duration,\n    sleep,\n};",
         "pub use std::thread::sleep;",
+        "use std::{thread::sleep, time::Duration};",
+        "use std::{time::Duration, thread::sleep};",
+        "use std::{thread::{self, sleep}, time::Duration};",
+        "use tokio::{time::sleep, sync::mpsc};",
+        "use tokio::{sync::{mpsc, oneshot}, time::{sleep, Duration}};",
+        "use async_std::{task::sleep, io};",
+        "use std::thread::*;",
+        "use tokio::time::*;",
+        "use tokio::{time::*, sync::mpsc};",
     ] {
         let source = format!("{import}\n\nfn wait() {{\n    sleep(Duration::from_secs(1));\n}}\n");
         let output = Repo::check_file("src/lib.rs", &source);
@@ -323,6 +343,11 @@ fn a_bare_rust_sleep_is_not_flagged_when_the_use_line_imports_something_else() {
         "use std::thread::sleep as nap;",
         "use other::sleep;",
         "use other::time::{sleep, Duration};",
+        "use std::{thread::spawn, other::sleep};",
+        "use std::{thread::sleep as nap, time::Duration};",
+        "use tokio::{sync::mpsc, other::time::sleep};",
+        "use std::*;",
+        "use tokio::sync::*;",
     ] {
         let source = format!("{import}\n\nfn wait() {{\n    sleep(Duration::from_secs(1));\n}}\n");
         let output = Repo::check_file("src/lib.rs", &source);
