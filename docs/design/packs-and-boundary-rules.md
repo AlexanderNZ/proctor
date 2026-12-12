@@ -150,7 +150,7 @@ A pack is a list of rules that belong together, built into proctor. Every rule t
 
 **How an edition gets its number.** The rules a pack is created with are edition 1. A ticket that adds a rule to a pack gives it the next number. A test fails unless each pack's editions run 1, 2, 3 with no gap, and each edition after the first holds exactly one rule. So the number never depends on when a release is cut, and two tickets that add a rule to the same pack at once can't both pass.
 
-`proctor explain core` prints the pack: what it's for, what it needs, its edition, and each rule with its code, slug, recommended level and edition. `proctor explain <rule>` prints the rule's pack, recommended level and edition above its explanation; for one of the three `allow` rules, that line says "always on, in no pack". Those facts come from the registry, so the explanation text stops stating the level in prose: one fact, one place. The SARIF help is the same text as `explain`, so it gains the same lines. Pack names and rule slugs never clash; a test checks it.
+`proctor explain core` prints the pack: what it's for, what it needs, its edition, and each rule with its code, slug, recommended level and edition. For `layers` it also prints the list of folder names behind the draft's naming mark (§ Bootstrapping a repository). `proctor explain <rule>` prints the rule's pack, recommended level and edition above its explanation; for one of the three `allow` rules, that line says "always on, in no pack". Those facts come from the registry, so the explanation text stops stating the level in prose: one fact, one place. The SARIF help is the same text as `explain`, so it gains the same lines. Pack names and rule slugs never clash; a test checks it.
 
 ### Switching a pack on
 
@@ -726,16 +726,17 @@ Marked lines that the examples must hold, because they're easy to get wrong:
 
 Everything above assumes the repository already has its map. Where does `paths = ["src/projections/**"]` come from? If a person writes the map from memory, it'll be wrong the way memory is wrong. If an agent guesses it, the map is the agent's opinion of the architecture, and every finding after that is an argument with a guess.
 
-So proctor writes the first draft from the one thing nobody has to guess: the code as it is today. Two commands do it. Both read, and neither writes a file. Both work before a repository has a `.proctor/` folder, and both give the same output, byte for byte, for the same repository.
+So proctor writes the first draft from the one thing nobody has to guess: the code as it is today. Two commands do it. Both read, and neither writes a file. Both work before a repository has a `.proctor/` folder, and both give the same output, byte for byte, for the same repository. Outside a git repository, or with a `.proctor/config.toml` that can't be read, each stops with exit code 2 and the error `proctor check` gives. (All they take from the configuration is `check.exclude`, and for `proctor packs` the `[packs]` and `[rules]` tables.)
 
 ### `proctor layers draft`
 
 It prints a `[layers]` table on stdout: one layer for each folder of source, and in each `may-import` exactly the imports that exist today.
 
 ```toml
-# proctor layers draft: 5 layers under src/, with the imports as they are today.
+# proctor layers draft: 5 layers, with the imports as they are today.
 # A draft for a maintainer to review. An agent shows it to the maintainer and doesn't add it to .proctor/config.toml.
 # To forbid an import, delete its line from a may-import list. Each use of it is then an L1 finding to fix.
+# review: 2 files sit directly in src/ and are one layer, root.
 
 [layers.application]
 paths = ["src/application/**"]
@@ -747,8 +748,8 @@ may-import = [
 [layers.domain]
 paths = ["src/domain/**"]
 may-import = [
-  "storage",   # review: on a cycle: domain → storage → domain
-  "web",       # review: a layer named `domain` doesn't usually import one named `web`
+  "storage",  # review: on a cycle: domain → storage → domain; a layer named `domain` doesn't usually import one named `storage`
+  "web",  # review: a layer named `domain` doesn't usually import one named `web`
 ]
 
 [layers.root]
@@ -762,7 +763,7 @@ may-import = [
 [layers.storage]
 paths = ["src/storage/**"]
 may-import = [
-  "domain",    # review: on a cycle: storage → domain → storage
+  "domain",  # review: on a cycle: storage → domain → storage
 ]
 
 [layers.web]
@@ -772,33 +773,86 @@ may-import = [
 ]
 ```
 
-**The draft describes; a person decides.** It holds no intent at all. Saved as the repository's map, it gives no configuration error and no L1 finding, because every import that exists is on a list. The intent arrives when a person deletes a line: "`domain` may not import `web`" is an edit a human makes, and proctor then shows every place that breaks it. That's also the answer to who adopts the draft. Putting it in `.proctor/config.toml` is a person's call, as an `allow` is. The second line of the output says so to whoever runs the command, person or agent, and the command has no other wording.
+**The draft describes; a person decides.** It holds no intent at all. The intent arrives when a person deletes a line: "`domain` may not import `web`" is an edit a human makes, and proctor then shows every place that breaks it. That's also the answer to who adopts the draft. Putting it in `.proctor/config.toml` is a person's call, as an `allow` is. The second line of the output says so to whoever runs the command, person or agent, and the command has no other wording.
+
+**The promise, exactly.** Saved as the repository's `[layers]` table, a draft of two or more layers gives no error from "The map itself", and no L1 finding, because every import that exists is on a list. L2 still reports today's cycles, and they're exactly the arrows the draft marks. Two cases stop `proctor check` anyway, and both are in "A rule that would see nothing", doing their job: a draft with one layer, and a repository where proctor can follow no import at all.
 
 **What becomes a layer.** The draft covers Rust and TypeScript files, because those are the imports proctor can follow.
 
-- A **source root** is the nearest folder named `src` above a file. A file with no `src` above it has the top of the repository as its root.
-- Each folder directly under a source root that holds a checked Rust or TypeScript file, at any depth, is one layer, named after the folder. So is a folder that holds only a file one of them imports (a JavaScript file, or one that `check.exclude` skips), so that no import in the draft leads outside the map. In Rust, the module's first file beside the folder (`src/web.rs`) goes in its `paths`.
-- Files directly in a source root are one layer, `root`, with `paths = ["src/*"]` and the first files of the other layers under `except`.
-- With more than one source root, each name gets the root's parent folder in front: `orders-domain`, `billing-domain`. A character that a layer name can't hold becomes `-`. Two names that still clash get `-2`, `-3`, in path order.
-- Layers are printed in name order, and each list in name order, one entry to a line.
+- Each file has one **source root**: the nearest folder named `src` above it, or the top of the repository when there's none. A file counts only for its own root. So with `src/` and `tests/`, the files under `src/` belong to the root `src`, the files under `tests/` belong to the top, and `src` itself is never a layer of the top.
+- **A folder layer.** For each root, each folder directly under it that holds a file of that root, at any depth, is one layer, named after the folder. Its `paths` is `<folder>/**`, plus, in Rust, the module's first file beside the folder (`src/web.rs`). The files that count are checked Rust and TypeScript files, and any file one of them imports (a JavaScript file, or one that `check.exclude` skips), so that no import in the draft leads outside the map.
+- **A `root` layer.** For each root, the files directly in it are one layer, named `root`. Its `paths` is `<root>/*` (`*` for the top of the repository), with the first files of that root's folder layers under `except`.
+- **One root inside another.** When a layer's folder holds another source root (`src/web/src/`, or `packages/` over `packages/orders/src/`), that root's folder goes under the layer's `except`, so no file is in two layers.
+- **Names.** A character that a layer name can't hold becomes `-`. A folder named `any` gives the layer `any-folder`. When two layers would share a name, each takes its root's label in front (`orders-domain`, `billing-domain`). A root's label is the name of the folder that holds its `src`; it's `src` for a `src` at the top of the repository, and `top` for the top itself. Two names that still clash get `-2`, `-3`, in the byte order of their first glob. Marks and lists use these final names.
+- **Order and bytes.** Layers are printed in the byte order of their names. A `may-import` list is in the same order, one entry to a line, indented two spaces. A mark follows its entry's comma after two spaces. An empty list is `may-import = []`.
 
-**The edges of that.** A repository whose source is all in one folder, or in none, gets a draft with one layer, and a first comment line that says a map needs two: proctor won't invent folders. Java and C# files aren't drafted. Their folder that means something is several levels down a package path (`src/main/java/com/example/orders/domain`), and picking the level would be a guess; a comment line says how many such files there are, and that their layers are written by hand. A repository with no Rust or TypeScript gets the comment lines and no table. The exit code is 0 in every one of these.
+**proctor's own repository, worked.** It has `src/` with a flat set of files and two folders, `src/output/` and `src/rules/`, and it has `tests/`. That's two roots, `src` and the top. No name clashes, so none gets a label:
 
-**Three marks, and only three.** A mark is a comment that starts `# review:`. It changes nothing in the table.
+```toml
+# proctor layers draft: 4 layers, with the imports as they are today.
+# A draft for a maintainer to review. An agent shows it to the maintainer and doesn't add it to .proctor/config.toml.
+# To forbid an import, delete its line from a may-import list. Each use of it is then an L1 finding to fix.
+# review: 20 files sit directly in src/ and are one layer, root.
+
+[layers.output]
+paths = ["src/output/**"]
+may-import = [
+  "root",  # review: on a cycle: output → root → output
+  "rules",  # review: on a cycle: output → rules → root → output
+]
+
+[layers.root]
+paths = ["src/*"]
+may-import = [
+  "output",  # review: on a cycle: root → output → root
+  "rules",  # review: on a cycle: root → rules → root
+]
+
+[layers.rules]
+paths = ["src/rules/**"]
+may-import = [
+  "root",  # review: on a cycle: rules → root → rules
+]
+
+[layers.tests]
+paths = ["tests/**"]
+may-import = []
+```
+
+(That's its shape on 2026-12-12; the file count will move.) It's honest about what it finds: most of proctor sits flat in `src/`, so most of its structure is inside `root`, and the draft says so on its fourth line. `tests` lists nothing, because a test file imports the library by its crate name, which proctor doesn't follow. Ticket 10 starts from here.
+
+**The lines at the top.** The first three are fixed, and the first holds the number of layers. After them come the `# review:` lines whose condition holds, in this order:
+
+| Line | When |
+|---|---|
+| `# review: no Rust or TypeScript files, so there is nothing to draft.` | There are none. No table follows |
+| `# review: one layer only. A map needs two, and proctor doesn't invent folders.` | The draft has exactly one layer |
+| `# review: N files sit directly in <root>/ and are one layer, <name>.` | Once for each `root` layer, in name order. For the top of the repository, `<root>/` reads `the top of the repository` |
+| `# review: N Java and C# files aren't in this draft. Their layers are written by hand.` | The repository has checked Java or C# files |
+| `# review: <path> sets "paths", so the N TypeScript files under <folder>/ aren't in this draft. proctor can't follow path aliases yet.` | Once for each such `tsconfig*.json`, in path order |
+
+**Java and C#** aren't drafted because their folder that means something is several levels down a package path (`src/main/java/com/example/orders/domain`), and picking the level would be a guess.
+
+**TypeScript under a `tsconfig` with `"paths"`** is left out for the reason "A rule that would see nothing" gives: with those files in a layer, `proctor check` stops. So such a file makes no folder a layer. Where a drafted folder holds some of them beside files that do count, the layer gets `except` globs for the TypeScript endings in that folder. A TypeScript repository whose one `tsconfig.json` sets `"paths"` therefore gets the first three lines, that review line, and no table.
+
+**Two marks on an entry, and only two.** A mark is a `# review:` comment after an entry. It changes nothing in the table. An entry with both gets both, in this order, joined by `; `.
 
 | Mark | When |
 |---|---|
-| `on a cycle: a → b → a` | The arrow is on a cycle, by L2's definition, with L2's way of spelling the way back. These are exactly the findings L2 would give with this map |
-| `a layer named X doesn't usually import one named Y` | X is `domain`, `model` or `entities`, and Y is `web`, `api`, `http`, `ui`, `cli`, `controllers`, `handlers`, `db`, `storage`, `persistence`, `infrastructure` or `infra`. The whole name, in any letter case, after any root prefix |
-| On the first comment line: how many files went into `root` | A flat `src/` is the common reason a draft says little |
+| `on a cycle: a → b → a` | The arrow is on a cycle, by L2's definition, with L2's way of spelling the way back |
+| `` a layer named `X` doesn't usually import one named `Y` `` | The folder of the importing layer is named `domain`, `model` or `entities`, and the folder of the imported one is named `web`, `api`, `http`, `ui`, `cli`, `controllers`, `handlers`, `db`, `storage`, `persistence`, `infrastructure` or `infra`. The whole folder name, in any letter case. `X` and `Y` are printed as the final layer names |
 
 The second mark is the only place the draft has an opinion, so it's kept where you can see it: one fixed list, written here and printed by `proctor explain layers`, and each mark says the convention in words. It's the direction Martin's Dependency Rule gives (§ L1). The storage names are on it though Fowler would let that import stand, because a mark is a question, not a verdict. The arrow stays in the list either way.
 
-**What the draft doesn't do.** It doesn't read an existing `[layers]` table or merge with one. It doesn't draft `banned-packages`: a ban is pure intent, and there's nothing in the code to read it from. And everything in "What proctor can't see" applies: an import that proctor can't follow isn't in the draft, so the draft of a Rust workspace with one crate per layer has the folders right and the lists empty.
+**What the draft doesn't do.**
+
+- It doesn't read an existing `[layers]` table or merge with one.
+- It doesn't draft `banned-packages`: a ban is pure intent, and there's nothing in the code to read it from.
+- It doesn't see what proctor can't follow ("What proctor can't see"). In a Rust workspace with one crate per layer, each crate's `src/` is a root of its own. So the draft isn't one layer for each crate: it's the folders inside each crate, with labels where names clash, and lists that hold only the imports inside a crate. A person who wants a crate to be a layer joins its layers into one by hand.
 
 ### `proctor packs`
 
-It lists every pack, in the registry's order, with what the pack needs, whether it's on here, and what proctor can see in this repository that bears on it:
+It lists every pack, in the order of the table in "What a pack is", with what the pack needs, whether it's on here, and what proctor can see in this repository that bears on it:
 
 ```
 core (edition 1): any code in a supported language
@@ -808,8 +862,8 @@ core (edition 1): any code in a supported language
 
 layers (edition 3): a repository that names its layers
   needs: [layers]
-  here: off
-  found: 143 Rust and TypeScript files in 5 folders under src/; 2 arrows on a cycle today. See `proctor layers draft`
+  here: on, level required, reviewed 2; on trial: no-banned-package-import
+  found: 143 Rust and TypeScript files; a draft has 5 layers; 2 arrows on a cycle today. See `proctor layers draft`
 
 event-sourcing (edition 2): a repository that stores events and builds read models from them
   needs: [event-sourcing], and [layers] for the layers it names
@@ -819,22 +873,26 @@ event-sourcing (edition 2): a repository that stores events and builds read mode
 A maintainer switches a pack on in .proctor/config.toml. proctor never does. An agent shows this list to the maintainer.
 ```
 
-- **`here`** is `off`, or the level and `reviewed` from `[packs]`, with the rules on trial named.
-- **`found`** is a fixed line for each pack. For `layers`: the counts the draft would be built from. For `event-sourcing`: each table that SQL in the checked files writes, found with the verb table of "What \"writes to\" means", in name order, with how often it's added to, changed and removed. At most twenty, then "and N more". A pack with nothing to see says "nothing found".
-- **It sorts nothing for you.** A table that's only ever added to looks like an event table, and proctor doesn't say so. Which tables are events and which are read models is the person's call. This list is also the draft for `[event-sourcing]`: there's no third command.
+- **`here`** is `off`, or the level and `reviewed` from `[packs]`, then `; on trial:` and the slugs of its rules on trial, when there are any. When `[rules]` names rules of a pack, they follow as `; named in [rules]: no-swallowed-error (required)`, so a pack that's `off` with one of its rules running doesn't read as nothing.
+- **`found`** is a fixed line for each pack. A pack that needs nothing says `nothing to set up`. A pack that needs something, where proctor sees nothing that bears on it, says `nothing found`. For `layers`: the number of files the draft covers, its number of layers and its number of marked arrows.
+- **For `event-sourcing`:** each table that SQL in the checked files writes, in the byte order of its name, with the number of strings that add to it, change it and remove from it. At most twenty, then `and N more`. With no list of tables to look for, proctor takes the name from the SQL: the longest verb of the table in "What \"writes to\" means" that fits, then the next word, read as that section reads a table (quotes off, the last part of a dotted name). A word that isn't letters, digits and `_` isn't a name, so `INSERT INTO ${table}` and a verb at the end of a string count for nothing. Names are compared and printed in lower case. A string counts once for each table and kind of write, as E1 counts a string once.
+- **It sorts nothing for you.** A table that's only ever added to looks like an event table, and proctor doesn't say so. Which tables are events and which are read models is the person's call. The list gives the candidates for the two table keys of `[event-sourcing]`, and no more: the call lists, and the layers that may write, are written by hand. It doesn't say where each write sits, because the only folders proctor could name are the draft's, and those exist for Rust and TypeScript alone.
 - **Its false alarms are the SQL reader's.** A sentence that reads like SQL shows up as a table called `the`.
 
 ### How we'll know it works
 
-1. Each command, run twice on one repository, prints the same bytes, and neither creates or changes a file. A repository with no `.proctor/` folder still has none.
-2. The draft is valid TOML. Saved as a repository's `[layers]`, with the `layers` pack on, it gives no configuration error and no L1 finding, and its L2 findings are exactly the arrows it marked as on a cycle.
+1. Each command, run twice on one repository, prints the same bytes, and neither creates or changes a file. A repository with no `.proctor/` folder still has none. Outside a git repository, each exits 2.
+2. The draft is valid TOML. Saved as a repository's `[layers]`, with the `layers` pack on, a draft of two or more layers gives no configuration error and no L1 finding, and its L2 findings are exactly the arrows it marked as on a cycle.
 3. Deleting one line from a `may-import` list in the draft makes each import behind that line an L1 finding.
-4. The draft of the example tree matches its snapshot: name order, one entry to a line, the three comment lines at the top.
+4. The draft of the example tree matches its snapshot: the three fixed lines, then its review lines in the table's order, then the layers in byte order, one entry to a line.
 5. A Rust module's first file is in its layer's `paths`. Files directly in `src/` are in `root`, with those first files under `except`.
-6. Two source roots give prefixed names, and a clash gives `-2`.
-7. One folder, and no folder, each give one layer and the comment that a map needs two. No Rust or TypeScript gives the comment lines only. Java and C# files are counted in a comment and are in no drafted layer. Each exits 0.
-8. The naming mark appears for each pair on the fixed list, in any letter case, and for no other pair. A marked arrow is still in its list.
-9. `proctor packs` prints the packs in the registry's order, with `here` right for a pack that's off, on, and on with a rule on trial, and with the `found` line of each pack. It prints the same with and without a `.proctor/` folder, apart from `here`.
+6. A tree laid out as proctor is (`src/` with files and two folders, and `tests/`) gives the four layers of the worked case, none named `src`, and saved as the map it passes test 2.
+7. Two roots with a folder of the same name give labelled names. A folder named `root` beside a `root` layer gives `root-2`. A folder named `any` gives `any-folder`. A source root inside a layer's folder is under that layer's `except`. A top-level TypeScript file beside `packages/orders/src/` gives a `root` layer with `paths = ["*"]` and no layer named `packages`.
+8. Each line of "The lines at the top" appears when its condition holds, with its exact words, and not otherwise. One folder, and no folder, each give one layer. Each of these exits 0.
+9. A TypeScript file under a `tsconfig*.json` with `"paths"` is in no drafted layer, also where its folder is one, and the draft saved as the map passes test 2.
+10. The naming mark appears for each pair on the fixed list, in any letter case, and for no other pair. An arrow with both marks has both, joined by `; `. A marked arrow is still in its list.
+11. `proctor packs` prints the packs in order, with `here` right for a pack that's off, on, on with a rule on trial, and off with a rule named in `[rules]`, and with the `found` line of each pack. Its snapshot follows the registry as it is when the ticket lands. It prints the same with and without a `.proctor/` folder, apart from `here`.
+12. The `found` line for `event-sourcing` reads `TRUNCATE TABLE events` as `events`, and `DROP TABLE IF EXISTS x` as `x`; counts `Events` and `events` as one table; counts nothing for `INSERT INTO ${t}`; and counts a string with two `UPDATE events` once.
 
 ## Turning it on
 
@@ -855,7 +913,7 @@ Each ticket lists the behaviours above that it must prove. Tickets 1 and 2 don't
 | 6 | **E1 `no-event-update-or-delete`,** in all four languages. The whole `[event-sourcing]` table is read and checked here, E2's keys included, so the file in "Before and after" is valid from this ticket on. SQL text and named calls | 3 |
 | 7 | **E2 `read-model-written-by-projections`,** in all four languages | 6 |
 | 8 | **`proctor layers draft`.** The draft, its three marks, and the fixed list of names in `proctor explain layers` | 3 and 4 |
-| 9 | **`proctor packs`.** The list, `here`, and the `found` line of each pack | 1, 4 and 6 |
+| 9 | **`proctor packs`.** The list, `here`, and the `found` line of each pack. The `layers` line uses ticket 8's code for roots and layers | 1, 4, 6 and 8 |
 | 10 | **proctor's own repository** moves to `[packs]` and declares its layers. The ticket starts from `proctor layers draft` on proctor itself, and a maintainer edits and accepts the map, because the map is a statement about proctor's architecture | a release that holds 1 to 9, installed |
 
 No rule in this design gains a language after the ticket that adds it.
@@ -872,7 +930,7 @@ The coordinator (the maintainer's lead agent, which alone may change these files
 - **[The check engine](check-engine.md).**
   - "Every rule is `off` until a repository names it" becomes "until a repository names it or switches on its pack; a rule that joins a pack later runs `report-only` until the repository has reviewed it".
   - The list of permitted top-level keys gains `[packs]`, `[layers]` and `[event-sourcing]`.
-  - § Explaining a rule gains the pack form, and the facts printed above a rule's explanation.
+  - § Explaining a rule gains the pack form (for `layers`, with the draft's list of names), and the facts printed above a rule's explanation.
   - § Proctor checks proctor gains the exception from "Turning it on" above.
   - § The fingerprint gains L2's: the rule and the two layer names.
   - "For the implementer" gains the three new facts of a rule, the boundary kind, and a finding that fills the gaps in its rule's words.
@@ -913,4 +971,4 @@ The coordinator (the maintainer's lead agent, which alone may change these files
 11. **Must a `banned-packages` entry match an import somewhere in the repository?** It's what catches a typo in the list. It has three prices: a package can't be banned before the first file uses it, the commit that removes the last import must remove the entry, and a package used only in forms L3 can't read can't be banned at all. Recommended: yes. A ban that can't be checked against anything is a ban nobody can trust.
 12. **Does the draft cover Rust and TypeScript only?** Java and C# layers would be written by hand, because proctor can't follow their imports and would have to guess which folder level is a layer. Recommended: yes, for the reason L1 and L2 stop at those two languages.
 13. **Is the list of names behind the draft's second mark right?** `domain`, `model` or `entities` importing `web`, `api`, `http`, `ui`, `cli`, `controllers`, `handlers`, `db`, `storage`, `persistence`, `infrastructure` or `infra`. It's the draft's only opinion. The storage names are the debatable part: Martin would mark them and Fowler wouldn't. Recommended: keep the list as written, since a mark only asks a question.
-14. **One wording for people and agents?** The brief for this section had the two commands speak differently in the `agent` format. This design gives them one output, whose own lines say that a maintainer adopts it and an agent shows it. Recommended: one wording. A second one is a second text to keep true, and nothing in it would differ but that line.
+14. **One wording for people and agents?** The two commands have one output each. Its own lines say that a maintainer adopts it and that an agent shows it. The cost: those lines name `.proctor/config.toml` and `may-import` to an agent, which the `agent` format of a finding never does. Here the agent is told what not to do with a draft it can already read, and a finding's rule is about not offering a way out of a finding. Recommended: one wording. A second one is a second text to keep true.
