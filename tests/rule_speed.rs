@@ -11,6 +11,10 @@
 //!
 //! The comparison is a ratio and not a number of seconds, so a slow or a busy machine moves every
 //! rule together and the ratio stays the same.
+//!
+//! Time: the guard takes about 20 seconds in a debug build on a laptop (one run of each rule on
+//! each file, and up to `RETRIES` more runs for a rule that is over the limit). Its three tests
+//! take about 30 seconds together. They must stay under 60 seconds.
 
 #![expect(
     clippy::unwrap_used,
@@ -35,14 +39,11 @@ const FILE_BYTES: usize = 200_000;
 
 /// One rule may take this many times as long as the median rule on the same file. The parse of
 /// the file is a cost that every rule shares, so rules that read the tree once take about the same
-/// time. On the rules and files of #37 the slowest rule took 2.7 times the median (R7b on Rust),
-/// and a rule within the limit has a cost of the same kind as the others. The limit is above
-/// that, with room for a busy machine, and far below the cost of the F7 defect.
+/// time. On the rules and files of #37 the slowest rule took 1.5 to 2.7 times the median in many
+/// runs (R7b on Rust and TypeScript), and a rule within the limit has a cost of the same kind as
+/// the others. The limit is above that, with room for a busy machine, and far below the cost of
+/// the F7 defect: before #34, F7 ran into `RUN_LIMIT`, more than 10 times the median.
 const LIMIT_IN_MEDIANS: u32 = 4;
-
-/// Each rule runs this many times on a file before its time is judged: a busy machine only makes
-/// a run longer, so the shortest run is the fair one.
-const RUNS: usize = 2;
 
 /// A rule that is over the limit runs up to this many more times, until one run is inside the
 /// limit, before it fails, for the same reason.
@@ -77,7 +78,7 @@ fn header(language: Language) -> &'static str {
 /// The `index`th unit of a generated file: a function with ordinary calls, a handled error and a
 /// bounded loop. One unit in `FUNCTIONS_PER_FINDING` also holds one of each shape that a rule flags.
 fn unit(language: Language, index: usize) -> String {
-    let flagged = index % FUNCTIONS_PER_FINDING == 0;
+    let flagged = index.is_multiple_of(FUNCTIONS_PER_FINDING);
     match language {
         Language::Rust => rust_unit(index, flagged),
         Language::Java => java_unit(index, flagged),
@@ -177,10 +178,10 @@ impl Repo {
             state: TempDir::new().unwrap(),
         };
         repo.git(&["init", "--quiet"]);
-        let config: String = rules
-            .iter()
-            .map(|rule| format!("{rule} = \"required\"\n"))
-            .collect();
+        let mut config = String::new();
+        for rule in rules {
+            writeln!(config, "{rule} = \"required\"").unwrap();
+        }
         repo.dir
             .child(".proctor/config.toml")
             .write_str(&format!("[rules]\n{config}"))
@@ -281,10 +282,7 @@ fn slow_rules(registry: &[RuleSpec]) -> Vec<Slow> {
             .iter()
             .map(|rule| Repo::new(&[rule.id], &file, &text))
             .collect();
-        let times: Vec<Duration> = repos
-            .iter()
-            .map(|repo| repo.shortest_time(RUNS, Duration::ZERO))
-            .collect();
+        let times: Vec<Duration> = repos.iter().map(Repo::time_of_check).collect();
         let median = median(&times);
         for (rule, time) in rules.iter().zip(&times) {
             eprintln!(
