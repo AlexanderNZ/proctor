@@ -102,6 +102,11 @@ pub struct PackSpec {
     pub purpose: &'static str,
     /// What the pack needs from the repository, in one line.
     pub needs: &'static str,
+    /// The `found` line of `proctor packs`: what proctor sees in the repository that bears on
+    /// the pack. A pack that needs nothing says `nothing to set up`; a pack that needs
+    /// something, where proctor sees nothing, says `nothing found`
+    /// (docs/design/packs.md, "`proctor packs`").
+    pub found: &'static str,
 }
 
 impl PackSpec {
@@ -123,6 +128,7 @@ pub static PACKS: &[PackSpec] = &[PackSpec {
     name: CORE,
     purpose: "any code in a supported language",
     needs: "nothing",
+    found: "nothing to set up",
 }];
 
 /// The words of a finding for a coding agent (the `agent` format). They give the
@@ -272,6 +278,7 @@ mod tests {
             name,
             purpose: "",
             needs: "",
+            found: "",
         };
 
         assert_eq!(pack("core").edition(&rules), 2);

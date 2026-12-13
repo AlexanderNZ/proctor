@@ -74,6 +74,9 @@ fn absolute(path: Option<&Path>) -> Option<&Path> {
     path.filter(|path| path.is_absolute())
 }
 
+/// The error of a command that needs a repository when `cwd` is in none.
+pub const NOT_A_REPOSITORY: &str = "the current folder is not inside a git repository";
+
 /// The nearest directory at or above `cwd` that holds a `.git` entry: a
 /// directory for a repository, a file for a linked worktree or a submodule.
 /// No git process runs. `cwd` must be an absolute path to a directory.
@@ -332,23 +335,15 @@ impl std::error::Error for CheckConfigError {}
 /// `report-only`, or has a `reviewed` that is not a whole number of 1 or more, or
 /// when `check` holds a key or a value that proctor does not know.
 pub fn check_config(repository_file: &Path) -> Result<CheckConfig, CheckConfigError> {
-    let error =
-        |message: String| CheckConfigError(format!("{}: {message}", repository_file.display()));
-    let text = match fs::read_to_string(repository_file) {
-        Ok(text) => text,
-        Err(failure) if failure.kind() == ErrorKind::NotFound => {
-            return Ok(CheckConfig {
-                rules: Vec::new(),
-                packs: Vec::new(),
-                notes: Vec::new(),
-                exclude: ExcludedPaths::none(),
-            });
-        }
-        Err(failure) => return Err(error(format!("cannot read the file: {failure}"))),
+    let error = |message: String| config_error(repository_file, &message);
+    let Some(table) = read_table(repository_file)? else {
+        return Ok(CheckConfig {
+            rules: Vec::new(),
+            packs: Vec::new(),
+            notes: Vec::new(),
+            exclude: ExcludedPaths::none(),
+        });
     };
-    let table: toml::Table = text
-        .parse()
-        .map_err(|failure: toml::de::Error| error(failure.to_string()))?;
     if let Some(key) = unknown_top_level_key(&table, REPOSITORY_KEYS) {
         return Err(error(unknown_key_message(key, REPOSITORY_KEYS)));
     }
@@ -367,6 +362,103 @@ pub fn check_config(repository_file: &Path) -> Result<CheckConfig, CheckConfigEr
         notes,
         exclude,
     })
+}
+
+/// One pack as `proctor packs` shows it: whether the repository switched it on, which
+/// of its rules are on trial, and which of its rules a `[rules]` line names.
+#[derive(Debug, Clone)]
+pub struct PackStanding {
+    pub pack: &'static PackSpec,
+    pub edition: u32,
+    /// `Some((level, reviewed))` of the `[packs]` line, as the file has it, or `None` when
+    /// the pack is off.
+    pub switch: Option<(Level, u32)>,
+    /// The slugs of the rules of the pack that run on trial, in the order of the registry.
+    pub on_trial: Vec<&'static str>,
+    /// The `[rules]` lines that name a rule of the pack, in the order of the registry: the
+    /// slug, and the level it says, or `None` for `off`.
+    pub named: Vec<(&'static str, Option<Level>)>,
+}
+
+/// Read the `[packs]` and `[rules]` tables of the repository file for `proctor packs`, one
+/// [`PackStanding`] for each pack, in the order of [`PACKS`]. Only those two tables can stop
+/// it, because a `here` line read from a broken table would be a guess. Nothing else in the
+/// file does: not an unknown top-level key, and not the `[check]` table. A missing file
+/// switches nothing on.
+///
+/// # Errors
+///
+/// A [`CheckConfigError`], with the words that [`check_config`] gives, when the file cannot
+/// be read or is not TOML, or when its `rules` or `packs` table is one that `check_config` refuses.
+pub fn pack_standings(repository_file: &Path) -> Result<Vec<PackStanding>, CheckConfigError> {
+    let error = |message: String| config_error(repository_file, &message);
+    let table = read_table(repository_file)?.unwrap_or_default();
+    let named = named_rules(table.get(RULES_KEY)).map_err(error)?;
+    let packs = pack_switches(table.get(PACKS_KEY)).map_err(error)?;
+    Ok(standings(PACKS, REGISTRY, &named, &packs))
+}
+
+/// One [`PackStanding`] for each of `all_packs`, from the lines of the two tables and the
+/// rules of `registry`.
+fn standings(
+    all_packs: &'static [PackSpec],
+    registry: &[RuleSpec],
+    named: &[RuleLine],
+    switches: &[PackSwitch],
+) -> Vec<PackStanding> {
+    all_packs
+        .iter()
+        .map(|pack| {
+            let members = || {
+                registry.iter().filter(|rule| {
+                    rule.membership
+                        .is_some_and(|membership| membership.pack == pack.name)
+                })
+            };
+            PackStanding {
+                pack,
+                edition: pack.edition(registry),
+                switch: switches
+                    .iter()
+                    .find(|switch| switch.pack.name == pack.name)
+                    .map(|switch| (switch.level, switch.reviewed)),
+                on_trial: members()
+                    .filter(|rule| standing(rule, named, switches).on_trial)
+                    .map(|rule| rule.id)
+                    .collect(),
+                named: members()
+                    .filter_map(|rule| {
+                        named
+                            .iter()
+                            .find(|(other, _)| other.id == rule.id)
+                            .map(|(_, level)| (rule.id, *level))
+                    })
+                    .collect(),
+            }
+        })
+        .collect()
+}
+
+/// An error about the repository file: its path, then the message.
+fn config_error(repository_file: &Path, message: &str) -> CheckConfigError {
+    CheckConfigError(format!("{}: {message}", repository_file.display()))
+}
+
+/// The repository file as a TOML table, or `None` when the file does not exist.
+fn read_table(repository_file: &Path) -> Result<Option<toml::Table>, CheckConfigError> {
+    let text = match fs::read_to_string(repository_file) {
+        Ok(text) => text,
+        Err(failure) if failure.kind() == ErrorKind::NotFound => return Ok(None),
+        Err(failure) => {
+            return Err(config_error(
+                repository_file,
+                &format!("cannot read the file: {failure}"),
+            ));
+        }
+    };
+    text.parse()
+        .map(Some)
+        .map_err(|failure: toml::de::Error| config_error(repository_file, &failure.to_string()))
 }
 
 /// The files that the `[check]` table says to skip.
@@ -401,7 +493,7 @@ fn excluded_paths(table: Option<&toml::Value>) -> Result<ExcludedPaths, String> 
 
 /// The level word that turns a rule off. `off` is not a [`Level`]: a rule that
 /// is off never runs, so a finding never has it.
-const OFF: &str = "off";
+pub const OFF: &str = "off";
 
 /// The quoted words of the levels, for an error message.
 fn quoted_levels() -> Vec<String> {
@@ -635,11 +727,13 @@ mod tests {
         name: "core",
         purpose: "",
         needs: "",
+        found: "",
     };
     static OTHER_PACK: PackSpec = PackSpec {
         name: "other",
         purpose: "",
         needs: "",
+        found: "",
     };
 
     /// A rule with the slug `id`, in `pack` at `edition`, recommended at `recommended`.
@@ -856,5 +950,100 @@ mod tests {
             notes[1],
             "proctor: packs.other.reviewed is 4, and this proctor's other is at edition 1"
         );
+    }
+
+    /// Both test packs, as `PACKS` holds the real ones.
+    fn all_packs() -> &'static [PackSpec] {
+        Box::leak(Box::new([
+            PackSpec {
+                name: "core",
+                purpose: "",
+                needs: "",
+                found: "",
+            },
+            PackSpec {
+                name: "other",
+                purpose: "",
+                needs: "",
+                found: "",
+            },
+        ]))
+    }
+
+    #[test]
+    fn a_standing_has_one_entry_for_each_pack_in_order_with_its_edition_and_its_line() {
+        let packs = all_packs();
+        let switches = [PackSwitch {
+            pack: &packs[1],
+            level: Level::Flagged,
+            reviewed: 9,
+        }];
+
+        let standings = standings(packs, &registry(), &[], &switches);
+
+        let names: Vec<&str> = standings.iter().map(|s| s.pack.name).collect();
+        let editions: Vec<u32> = standings.iter().map(|s| s.edition).collect();
+        let lines: Vec<Option<(Level, u32)>> = standings.iter().map(|s| s.switch).collect();
+        assert_eq!(names, ["core", "other"]);
+        assert_eq!(editions, [3, 1]);
+        assert_eq!(lines, [None, Some((Level::Flagged, 9))]);
+    }
+
+    #[test]
+    fn a_standing_lists_the_rules_on_trial_of_its_own_pack_in_registry_order() {
+        let packs = all_packs();
+        let switches = [
+            PackSwitch {
+                pack: &packs[0],
+                level: Level::Required,
+                reviewed: 1,
+            },
+            PackSwitch {
+                pack: &packs[1],
+                level: Level::Required,
+                reviewed: 1,
+            },
+        ];
+
+        let standings = standings(packs, &registry(), &[], &switches);
+
+        assert_eq!(standings[0].on_trial, ["new", "newest"]);
+        assert_eq!(standings[1].on_trial, Vec::<&str>::new());
+    }
+
+    #[test]
+    fn a_rule_that_a_rules_line_names_is_listed_as_named_and_no_longer_on_trial() {
+        let packs = all_packs();
+        let switches = [PackSwitch {
+            pack: &packs[0],
+            level: Level::Required,
+            reviewed: 1,
+        }];
+        let named = [
+            named("newest", None),
+            named("new", Some(Level::Flagged)),
+            named("lone", Some(Level::Required)),
+        ];
+
+        let standings = standings(packs, &registry(), &named, &switches);
+
+        assert_eq!(standings[0].on_trial, Vec::<&str>::new());
+        assert_eq!(
+            standings[0].named,
+            [("new", Some(Level::Flagged)), ("newest", None)]
+        );
+        assert_eq!(standings[1].named, [("lone", Some(Level::Required))]);
+    }
+
+    #[test]
+    fn a_pack_that_is_off_still_lists_its_named_rules_and_has_none_on_trial() {
+        let packs = all_packs();
+        let named = [named("old", Some(Level::Required))];
+
+        let standings = standings(packs, &registry(), &named, &[]);
+
+        assert_eq!(standings[0].switch, None);
+        assert_eq!(standings[0].on_trial, Vec::<&str>::new());
+        assert_eq!(standings[0].named, [("old", Some(Level::Required))]);
     }
 }

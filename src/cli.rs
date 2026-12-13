@@ -14,7 +14,7 @@ use clap::{Parser, Subcommand};
 
 use crate::config::Environment;
 use crate::output::Format;
-use crate::{check, explain, hook};
+use crate::{check, explain, hook, packs};
 
 /// Programming rules as deterministic checks for code that coding agents and
 /// people write.
@@ -70,6 +70,16 @@ enum Command {
         /// The slug of a rule, for example `no-swallowed-error`, or the name of a pack, for example `core`.
         name: String,
     },
+    /// Show what this repository could switch on: each pack, what it needs, and whether it is on here.
+    ///
+    /// Reads the `[packs]` and `[rules]` tables of `.proctor/config.toml`, and never writes a
+    /// file. It works in a repository that has no `.proctor/` folder. Prints the list on stdout
+    /// and exits 0. It exits 2 outside a git repository, and when the `[packs]` or `[rules]`
+    /// table is one that `proctor check` refuses.
+    ///
+    /// The output is the same for a person and for an agent. A maintainer switches a pack on in
+    /// `.proctor/config.toml`, and proctor never does.
+    Packs,
 }
 
 #[derive(Debug, Subcommand)]
@@ -130,6 +140,9 @@ where
         Ok(Cli {
             command: Command::Explain { name },
         }) => run_explain(&name),
+        Ok(Cli {
+            command: Command::Packs,
+        }) => run_packs(),
         Err(error) => {
             // A failed write to a closed stream leaves the exit code as the only signal.
             let _ = error.print();
@@ -173,4 +186,15 @@ fn run_explain(name: &str) -> ExitCode {
             ExitCode::from(2)
         }
     }
+}
+
+fn run_packs() -> ExitCode {
+    let report = match std::env::current_dir() {
+        Ok(cwd) => packs::run(&cwd),
+        Err(error) => check::Report::failed(&format!("cannot find the current folder: {error}")),
+    };
+    // A closed stream leaves the exit code as the only signal.
+    let _ = std::io::stdout().write_all(report.stdout.as_bytes());
+    let _ = std::io::stderr().write_all(report.stderr.as_bytes());
+    ExitCode::from(report.exit_code)
 }

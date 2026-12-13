@@ -34,7 +34,8 @@ pub struct Report {
 }
 
 impl Report {
-    fn failed(message: &dyn fmt::Display) -> Self {
+    /// A report that has an error on stderr, and exit code 2.
+    pub(crate) fn failed(message: &dyn fmt::Display) -> Self {
         Self {
             stdout: String::new(),
             stderr: format!("proctor: error: {message}\n"),
@@ -99,7 +100,7 @@ impl From<PatternError> for CheckError {
 pub fn run(cwd: &Path, options: Options, environment: &Environment) -> Report {
     let started = Instant::now();
     let Some(top_level) = config::top_level(cwd) else {
-        return Report::failed(&"the current folder is not inside a git repository");
+        return Report::failed(&config::NOT_A_REPOSITORY);
     };
     if !top_level.join(".proctor").is_dir() {
         return Report {
