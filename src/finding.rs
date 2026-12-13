@@ -51,11 +51,7 @@ impl Level {
             Self::Flagged => 1,
             Self::ReportOnly => 0,
         };
-        if severity(other) < severity(self) {
-            other
-        } else {
-            self
-        }
+        std::cmp::min_by_key(self, other, |level| severity(*level))
     }
 
     /// The level that `word` names, or `None` when it names none.
