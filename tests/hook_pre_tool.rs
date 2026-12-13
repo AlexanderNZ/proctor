@@ -2039,7 +2039,7 @@ fn an_unknown_top_level_key_in_the_repository_file_names_the_tables_that_file_ma
 
     assert!(
         reason.contains(
-            "unknown top-level key `gates`; the file holds `[[gate]]` tables and the `[rules]` and `[check]` tables"
+            "unknown top-level key `gates`; the file holds `[[gate]]` tables and the `[rules]`, `[check]` and `[packs]` tables"
         ),
         "{reason}"
     );
@@ -3997,6 +3997,41 @@ fn the_rules_and_check_tables_in_the_repository_file_do_not_break_its_gates() {
         reason_of(&world.run(&grep_call(&repo))).as_deref(),
         Some("Run prepare session first.")
     );
+}
+
+#[test]
+fn the_packs_table_in_the_repository_file_does_not_break_its_gates() {
+    let world = World::bare();
+    let repo = world.repo("gated-repo");
+    fs::create_dir_all(repo.join("src")).unwrap();
+    let mut config = String::from("[packs]\ncore = { level = \"required\", reviewed = 1 }\n\n");
+    config.push_str(&gate_toml(
+        "read-glossary-first",
+        "src",
+        &["prepare", "session"],
+        "Run prepare session first.",
+        "deny",
+    ));
+    write(&repo.join(".proctor").join("config.toml"), &config);
+
+    // The gate holds, and no deny names the `packs` key.
+    assert_eq!(
+        reason_of(&world.run(&grep_call(&repo))).as_deref(),
+        Some("Run prepare session first.")
+    );
+}
+
+#[test]
+fn a_packs_table_in_the_user_file_denies_because_only_a_repository_switches_a_pack_on() {
+    let world = World::new();
+    let repo = world.indexed_repo("example-repo");
+    world.write_user_config(&format!(
+        "[packs]\ncore = {{ level = \"required\", reviewed = 1 }}\n\n{CODE_INDEX_GATE}"
+    ));
+
+    let reason = reason_of(&world.run(&grep_call(&repo))).unwrap();
+
+    assert!(reason.contains("packs"), "{reason}");
 }
 
 #[test]

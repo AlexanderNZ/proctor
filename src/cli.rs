@@ -34,7 +34,7 @@ enum Command {
     },
     /// Check the files git would commit against the rules the repository turned on.
     ///
-    /// Reads the `[rules]` and `[check]` tables of `.proctor/config.toml`. Prints each finding on stdout
+    /// Reads the `[packs]`, `[rules]` and `[check]` tables of `.proctor/config.toml`. Prints each finding on stdout
     /// and everything else on stderr. Exits 0 when no required finding exists,
     /// 1 when at least one does, and 2 when proctor could not do its job.
     ///
@@ -59,13 +59,16 @@ enum Command {
         #[arg(long)]
         no_color: bool,
     },
-    /// Print the long explanation of a rule: what it catches, why it matters, and examples.
+    /// Print the long explanation of a rule, or the facts of a pack.
+    ///
+    /// For a rule: what it catches, why it matters, and examples. For a pack: what it is for,
+    /// what it needs, and each of its rules with its recommended level.
     ///
     /// Each finding that `check` prints in the `full` format ends with the line
-    /// `see: proctor explain <slug>`. An unknown slug exits 2 and lists the known ones.
+    /// `see: proctor explain <slug>`. An unknown name exits 2 and lists the known rules and packs.
     Explain {
-        /// The slug of the rule, for example `no-swallowed-error`.
-        slug: String,
+        /// The slug of a rule, for example `no-swallowed-error`, or the name of a pack, for example `core`.
+        name: String,
     },
 }
 
@@ -125,8 +128,8 @@ where
             )
         }
         Ok(Cli {
-            command: Command::Explain { slug },
-        }) => run_explain(&slug),
+            command: Command::Explain { name },
+        }) => run_explain(&name),
         Err(error) => {
             // A failed write to a closed stream leaves the exit code as the only signal.
             let _ = error.print();
@@ -158,8 +161,8 @@ fn run_check(options: check::Options, no_color: bool) -> ExitCode {
     ExitCode::from(report.exit_code)
 }
 
-fn run_explain(slug: &str) -> ExitCode {
-    match explain::explanation(slug) {
+fn run_explain(name: &str) -> ExitCode {
+    match explain::explanation(name) {
         Ok(text) => {
             // A closed stream leaves the exit code as the only signal.
             let _ = std::io::stdout().write_all(text.as_bytes());

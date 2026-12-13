@@ -43,6 +43,21 @@ impl Level {
         }
     }
 
+    /// The less severe of two levels: `required`, then `flagged`, then `report-only`.
+    #[must_use]
+    pub fn lower(self, other: Self) -> Self {
+        let severity = |level: Self| match level {
+            Self::Required => 2,
+            Self::Flagged => 1,
+            Self::ReportOnly => 0,
+        };
+        if severity(other) < severity(self) {
+            other
+        } else {
+            self
+        }
+    }
+
     /// The level that `word` names, or `None` when it names none.
     #[must_use]
     pub fn from_word(word: &str) -> Option<Self> {

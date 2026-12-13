@@ -151,6 +151,40 @@ fn the_prose_of_r1_does_not_state_a_recommended_level_either() {
 }
 
 #[test]
+fn explain_prints_the_pack_core_with_its_purpose_its_needs_its_edition_and_each_rule() {
+    let output = explain("core");
+
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(String::from_utf8_lossy(&output.stderr), "");
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "\
+core (edition 1): any code in a supported language
+  needs: nothing
+
+rules:
+  R1 no-swallowed-error: recommended level required, edition 1
+  F7 no-sleep-to-wait: recommended level flagged, edition 1
+  R7a no-endless-loop: recommended level flagged, edition 1
+  F2 no-flag-argument: recommended level flagged, edition 1
+  R7b no-call-without-timeout: recommended level required, edition 1
+"
+    );
+}
+
+#[test]
+fn an_unknown_name_lists_the_rules_and_the_packs() {
+    let output = explain("no-such-pack");
+
+    assert_eq!(output.status.code(), Some(2));
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "");
+    let message = String::from_utf8(output.stderr).unwrap();
+    assert!(message.contains("no-such-pack"), "{message}");
+    assert!(message.contains("the known packs are: core"), "{message}");
+    assert!(message.contains("no-swallowed-error"), "{message}");
+}
+
+#[test]
 fn an_unknown_slug_exits_2_and_lists_the_known_slugs_on_stderr() {
     let output = explain("no-such-rule");
 

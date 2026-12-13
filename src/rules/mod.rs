@@ -92,6 +92,39 @@ impl Membership {
 /// repository. The first rules of it are edition 1.
 pub const CORE: &str = "core";
 
+/// One pack: a name and what it is for. The rules that are in it say so in their own
+/// [`Membership`], so no second list of them can drift.
+#[derive(Debug)]
+pub struct PackSpec {
+    /// The name that `[packs]` and `proctor explain` use, for example `core`.
+    pub name: &'static str,
+    /// What the pack is for, in one line.
+    pub purpose: &'static str,
+    /// What the pack needs from the repository, in one line.
+    pub needs: &'static str,
+}
+
+impl PackSpec {
+    /// The edition of the pack: the newest edition of a rule of `registry` that is in it.
+    #[must_use]
+    pub fn edition(&self, registry: &[RuleSpec]) -> u32 {
+        registry
+            .iter()
+            .filter_map(|rule| rule.membership)
+            .filter(|membership| membership.pack == self.name)
+            .map(|membership| membership.edition)
+            .max()
+            .unwrap_or(0)
+    }
+}
+
+/// Every pack, in the order that the packs were added to proctor.
+pub static PACKS: &[PackSpec] = &[PackSpec {
+    name: CORE,
+    purpose: "any code in a supported language",
+    needs: "nothing",
+}];
+
 /// The words of a finding for a coding agent (the `agent` format). They give the
 /// fact and the fix, and never say how to switch a rule off or allow a finding:
 /// choosing an exception is a person's call (docs/design/pattern-rules.md).
@@ -211,6 +244,39 @@ mod tests {
     #[test]
     fn every_rule_of_the_registry_has_a_pack_an_edition_and_a_recommended_level() {
         assert_eq!(broken_by(REGISTRY), Ok(()));
+    }
+
+    #[test]
+    fn every_pack_of_a_rule_is_a_pack_that_proctor_lists_and_each_listed_pack_has_a_rule() {
+        for rule in REGISTRY {
+            let pack = rule.membership.map(|membership| membership.pack);
+            assert!(
+                PACKS.iter().any(|spec| Some(spec.name) == pack),
+                "{} is in the pack {pack:?}, which PACKS does not list",
+                rule.id
+            );
+        }
+        for spec in PACKS {
+            assert!(spec.edition(REGISTRY) >= 1, "{} holds no rule", spec.name);
+        }
+    }
+
+    #[test]
+    fn the_edition_of_a_pack_is_the_newest_edition_of_its_rules() {
+        let rules = [
+            rule_in("a", "core", 1, Level::Required),
+            rule_in("b", "core", 2, Level::Required),
+            rule_in("c", "other", 5, Level::Required),
+        ];
+        let pack = |name| PackSpec {
+            name,
+            purpose: "",
+            needs: "",
+        };
+
+        assert_eq!(pack("core").edition(&rules), 2);
+        assert_eq!(pack("other").edition(&rules), 5);
+        assert_eq!(pack("none").edition(&rules), 0);
     }
 
     #[test]

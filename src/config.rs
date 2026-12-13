@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use crate::finding::Level;
 use crate::gate::{ActionClass, BrokenGate, Condition, Gate, GateId, Gates, Opener};
 use crate::paths::ExcludedPaths;
-use crate::rules::{REGISTRY, RuleSpec};
+use crate::rules::{PACKS, PackSpec, REGISTRY, RuleSpec};
 
 /// The environment variables that name a directory. Each is `None` when it is
 /// unset or empty.
@@ -130,9 +130,19 @@ const CHECK_KEY: &str = "check";
 /// The key of the `[check]` table that lists the files that `check` skips.
 const EXCLUDE_KEY: &str = "exclude";
 
+/// The top-level key of the table that switches packs on.
+const PACKS_KEY: &str = "packs";
+
+/// The key of a pack line that gives the ceiling level of the pack.
+const PACK_LEVEL_KEY: &str = "level";
+
+/// The key of a pack line that gives the edition that the repository reviewed.
+const PACK_REVIEWED_KEY: &str = "reviewed";
+
 /// The top-level keys of the repository file besides `gate`, which this reader
-/// does not own.
-const REPOSITORY_KEYS: &[&str] = &[RULES_KEY, CHECK_KEY];
+/// does not own. This is the one list of them: the check and the message of an
+/// unknown key both read it.
+const REPOSITORY_KEYS: &[&str] = &[RULES_KEY, CHECK_KEY, PACKS_KEY];
 
 /// Read the gates of one file. `other_keys` are top-level keys, besides `gate`,
 /// that the file may hold: another reader owns them.
@@ -189,13 +199,22 @@ fn unknown_key_message(key: &str, other_keys: &[&str]) -> String {
     let holds = if other_keys.is_empty() {
         "`[[gate]]` tables only".to_owned()
     } else {
-        let tables = other_keys
+        let tables: Vec<String> = other_keys
             .iter()
             .map(|name| format!("`[{name}]`"))
-            .collect::<Vec<_>>();
-        format!("`[[gate]]` tables and the {} tables", tables.join(" and "))
+            .collect();
+        format!("`[[gate]]` tables and the {} tables", word_list(&tables))
     };
     format!("unknown top-level key `{key}`; the file holds {holds}")
+}
+
+/// The words as a list for a message: `a`, `a and b`, `a, b and c`.
+fn word_list(words: &[String]) -> String {
+    match words {
+        [] => String::new(),
+        [only] => only.clone(),
+        [first @ .., last] => format!("{} and {last}", first.join(", ")),
+    }
 }
 
 fn broken_file(file: &Path, message: &str) -> Gates {
@@ -251,23 +270,37 @@ fn gate_from(entry: &toml::Value) -> Result<Gate, String> {
     }
 }
 
-/// A rule that the repository turned on, and the level it chose.
+/// A rule that runs, and the level it runs at.
 #[derive(Debug, Clone, Copy)]
 pub struct EnabledRule {
     pub rule: &'static RuleSpec,
     pub level: Level,
 }
 
+/// A pack that the repository switched on: one line of the `[packs]` table.
+#[derive(Debug, Clone, Copy)]
+pub struct PackSwitch {
+    pub pack: &'static PackSpec,
+    /// The ceiling: each rule of the pack runs at the lower of this level and its own
+    /// recommended level.
+    pub level: Level,
+    /// The edition of the pack that the repository last looked at, as the file has it.
+    pub reviewed: u32,
+}
+
 /// What the repository file says to `proctor check`.
 #[derive(Debug)]
 pub struct CheckConfig {
-    /// The rules that are on, in the order of the registry.
+    /// The rules that run, in the order of the registry: the rules that a `[rules]` line
+    /// or a pack that is on turns on, each at the level that `level_of` gives it.
     pub rules: Vec<EnabledRule>,
+    /// The packs that the repository switched on, in the order of [`PACKS`].
+    pub packs: Vec<PackSwitch>,
     /// The files that `check` skips.
     pub exclude: ExcludedPaths,
 }
 
-/// A repository file whose `[rules]` or `[check]` table proctor cannot use.
+/// A repository file whose `[packs]`, `[rules]` or `[check]` table proctor cannot use.
 /// The message names the file, and the key when one is at fault.
 #[derive(Debug, PartialEq, Eq)]
 pub struct CheckConfigError(String);
@@ -280,18 +313,21 @@ impl fmt::Display for CheckConfigError {
 
 impl std::error::Error for CheckConfigError {}
 
-/// Read the `[rules]` and `[check]` tables of the repository file. A rule that
-/// the file does not name, or names as `off`, is not in the result. A missing
-/// file turns nothing on. Every name and level is checked, so a typo never
-/// switches a rule off.
+/// Read the `[packs]`, `[rules]` and `[check]` tables of the repository file. A rule
+/// that does not run is not in the result: one that no `[rules]` line and no pack
+/// that is on turns on, or that a `[rules]` line names as `off`. A missing file turns
+/// nothing on. Every name and level is checked, so a typo never switches a rule off.
 ///
 /// # Errors
 ///
 /// A [`CheckConfigError`] when the file cannot be read or is not TOML, when it
-/// holds a top-level key besides `gate`, `rules` and `check`, when `rules` is
-/// not a table, when a key of `rules` is not a rule, when a level is not
-/// `required`, `flagged` or `off`, or when `check` holds a key or a value that
-/// proctor does not know.
+/// holds a top-level key besides `gate`, `rules`, `check` and `packs`, when `rules`
+/// or `packs` is not a table, when a key of `rules` is not a rule, when a level of
+/// `rules` is not `required`, `flagged`, `report-only` or `off`, when a key of
+/// `packs` is not a pack, when a pack line has another key than `level` and
+/// `reviewed`, lacks one of them, has a level that is not `required`, `flagged` or
+/// `report-only`, or has a `reviewed` that is not a whole number of 1 or more, or
+/// when `check` holds a key or a value that proctor does not know.
 pub fn check_config(repository_file: &Path) -> Result<CheckConfig, CheckConfigError> {
     let error =
         |message: String| CheckConfigError(format!("{}: {message}", repository_file.display()));
@@ -300,6 +336,7 @@ pub fn check_config(repository_file: &Path) -> Result<CheckConfig, CheckConfigEr
         Err(failure) if failure.kind() == ErrorKind::NotFound => {
             return Ok(CheckConfig {
                 rules: Vec::new(),
+                packs: Vec::new(),
                 exclude: ExcludedPaths::none(),
             });
         }
@@ -313,8 +350,17 @@ pub fn check_config(repository_file: &Path) -> Result<CheckConfig, CheckConfigEr
     }
 
     let exclude = excluded_paths(table.get(CHECK_KEY)).map_err(error)?;
-    let rules = enabled_rules(table.get(RULES_KEY)).map_err(error)?;
-    Ok(CheckConfig { rules, exclude })
+    let named = named_rules(table.get(RULES_KEY)).map_err(error)?;
+    let packs = pack_switches(table.get(PACKS_KEY)).map_err(error)?;
+    let rules = REGISTRY
+        .iter()
+        .filter_map(|rule| level_of(rule, &named, &packs).map(|level| EnabledRule { rule, level }))
+        .collect();
+    Ok(CheckConfig {
+        rules,
+        packs,
+        exclude,
+    })
 }
 
 /// The files that the `[check]` table says to skip.
@@ -351,16 +397,26 @@ fn excluded_paths(table: Option<&toml::Value>) -> Result<ExcludedPaths, String> 
 /// is off never runs, so a finding never has it.
 const OFF: &str = "off";
 
-/// The permitted level words for an error message: `"required", "flagged" and "off"`.
-fn level_words() -> String {
-    let levels = Level::ALL
+/// The quoted words of the levels, for an error message.
+fn quoted_levels() -> Vec<String> {
+    Level::ALL
         .map(|level| format!("\"{}\"", level.word()))
-        .join(", ");
-    format!("{levels} and \"{OFF}\"")
+        .into()
 }
 
-/// The rules that the `[rules]` table turns on.
-fn enabled_rules(table: Option<&toml::Value>) -> Result<Vec<EnabledRule>, String> {
+/// The permitted level words of a `[rules]` line, for an error message:
+/// `"required", "flagged", "report-only" and "off"`.
+fn level_words() -> String {
+    let mut words = quoted_levels();
+    words.push(format!("\"{OFF}\""));
+    word_list(&words)
+}
+
+/// What one `[rules]` line says: the rule, and the level it runs at, or `None` for `off`.
+type RuleLine = (&'static RuleSpec, Option<Level>);
+
+/// The lines of the `[rules]` table, in the order of the registry.
+fn named_rules(table: Option<&toml::Value>) -> Result<Vec<RuleLine>, String> {
     let Some(table) = table else {
         return Ok(Vec::new());
     };
@@ -377,24 +433,111 @@ fn enabled_rules(table: Option<&toml::Value>) -> Result<Vec<EnabledRule>, String
             known.join(", ")
         ));
     }
-    let mut enabled = Vec::new();
+    let mut named = Vec::new();
     for rule in REGISTRY {
         let Some(value) = table.get(rule.id) else {
             continue;
         };
         let level = match value.as_str() {
-            Some(OFF) => continue,
-            Some(word) => Level::from_word(word),
-            None => None,
+            Some(OFF) => None,
+            word => Some(word.and_then(Level::from_word).ok_or_else(|| {
+                format!(
+                    "rules.{}: unknown level {value}; the levels are {}",
+                    rule.id,
+                    level_words()
+                )
+            })?),
         };
-        let Some(level) = level else {
-            return Err(format!(
-                "rules.{}: unknown level {value}; the levels are {}",
-                rule.id,
-                level_words()
-            ));
-        };
-        enabled.push(EnabledRule { rule, level });
+        named.push((rule, level));
     }
-    Ok(enabled)
+    Ok(named)
+}
+
+/// The packs that the `[packs]` table switches on, in the order of [`PACKS`].
+fn pack_switches(table: Option<&toml::Value>) -> Result<Vec<PackSwitch>, String> {
+    let Some(table) = table else {
+        return Ok(Vec::new());
+    };
+    let Some(table) = table.as_table() else {
+        return Err("`packs` must be a table: write `[packs]`".to_owned());
+    };
+    if let Some(name) = table
+        .keys()
+        .find(|name| !PACKS.iter().any(|pack| pack.name == name.as_str()))
+    {
+        let known: Vec<&str> = PACKS.iter().map(|pack| pack.name).collect();
+        return Err(format!(
+            "packs.{name}: unknown pack; the packs are {}",
+            known.join(", ")
+        ));
+    }
+    let mut switches = Vec::new();
+    for pack in PACKS {
+        if let Some(line) = table.get(pack.name) {
+            switches.push(pack_switch(pack, line)?);
+        }
+    }
+    Ok(switches)
+}
+
+/// One line of the `[packs]` table. Both keys are required, and no other key is known.
+fn pack_switch(pack: &'static PackSpec, line: &toml::Value) -> Result<PackSwitch, String> {
+    let name = pack.name;
+    let example = format!("{name} = {{ level = \"required\", reviewed = 1 }}");
+    let Some(line) = line.as_table() else {
+        return Err(format!("packs.{name}: must be a table; write {example}"));
+    };
+    if let Some(key) = line
+        .keys()
+        .find(|key| ![PACK_LEVEL_KEY, PACK_REVIEWED_KEY].contains(&key.as_str()))
+    {
+        return Err(format!(
+            "packs.{name}.{key}: unknown key; the line holds `{PACK_LEVEL_KEY}` and `{PACK_REVIEWED_KEY}`"
+        ));
+    }
+    let missing = |key: &str| format!("packs.{name}.{key}: missing; write {example}");
+    let level = line
+        .get(PACK_LEVEL_KEY)
+        .ok_or_else(|| missing(PACK_LEVEL_KEY))?;
+    let level = level.as_str().and_then(Level::from_word).ok_or_else(|| {
+        format!(
+            "packs.{name}.{PACK_LEVEL_KEY}: unknown level {level}; the levels are {}; to switch a pack off, remove the line",
+            word_list(&quoted_levels())
+        )
+    })?;
+    let reviewed = line
+        .get(PACK_REVIEWED_KEY)
+        .ok_or_else(|| missing(PACK_REVIEWED_KEY))?;
+    let reviewed = reviewed
+        .as_integer()
+        .and_then(|number| u32::try_from(number).ok())
+        .filter(|number| *number >= 1)
+        .ok_or_else(|| {
+            format!(
+                "packs.{name}.{PACK_REVIEWED_KEY}: must be a whole number of 1 or more, the edition of the pack that you last reviewed; found {reviewed}"
+            )
+        })?;
+    Ok(PackSwitch {
+        pack,
+        level,
+        reviewed,
+    })
+}
+
+/// The level that `rule` runs at, or `None` when it does not run. The first line that
+/// applies decides (docs/design/packs.md, "The level of one rule"):
+///
+/// 1. A `[rules]` line names the rule: that level, or `off`.
+/// 2. Its pack is on: the lower of the level of the pack and the recommended level of the
+///    rule.
+/// 3. Otherwise the rule does not run.
+fn level_of(rule: &RuleSpec, named: &[RuleLine], packs: &[PackSwitch]) -> Option<Level> {
+    if let Some((_, level)) = named.iter().find(|(other, _)| other.id == rule.id) {
+        return *level;
+    }
+    let membership = rule.membership?;
+    let switch = packs
+        .iter()
+        .find(|switch| switch.pack.name == membership.pack)?;
+    Some(switch.level.lower(membership.recommended))
 }

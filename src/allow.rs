@@ -122,9 +122,11 @@ fn covered_line(comment: &LineComment) -> usize {
 /// that a comment covers as allowed, and add a finding for each comment that
 /// cannot suppress anything.
 ///
-/// No comment is read when no rule is on: a repository that turns no rule on is
-/// not affected by proctor. A comment that names a rule that is off suppresses
-/// nothing, so it is a finding like any other stale comment.
+/// No comment is read when no rule runs: a repository that runs no rule is not
+/// affected by proctor. A rule runs when its level is not `off`, whether a `[rules]`
+/// line or a pack gives the level (docs/design/packs.md, "What a pack is"). A comment
+/// that names a rule that does not run suppresses nothing, so it is a finding like any
+/// other stale comment.
 #[must_use]
 pub fn apply<'a>(
     sources: &'a [Source],

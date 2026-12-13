@@ -423,7 +423,7 @@ fn a_configuration_with_an_unknown_top_level_key_exits_2() {
     );
     assert!(
         message.contains(
-            "unknown top-level key `surprise`; the file holds `[[gate]]` tables and the `[rules]` and `[check]` tables"
+            "unknown top-level key `surprise`; the file holds `[[gate]]` tables and the `[rules]`, `[check]` and `[packs]` tables"
         ),
         "{message}"
     );
@@ -2435,4 +2435,351 @@ fn r7b_has_no_csharp_pattern_so_a_new_http_client_gives_no_finding() {
 
     assert_eq!(output.status.code(), Some(0));
     assert_eq!(stdout(&output), "");
+}
+
+// Packs (docs/design/packs.md, "Switching a pack on" and "The level of one rule").
+
+/// A source file with one finding of each of three rules of `core`: R1 on line 2 (recommended
+/// level `required`), R7a on line 5 (`flagged`) and R7b on line 10 (`required`).
+const THREE_RULES: &str = "\
+fn drop_it(r: Result<(), E>) {
+    if let Err(_) = r {}
+}
+fn spin() {
+    loop {
+        poll();
+    }
+}
+fn call() -> reqwest::Client {
+    reqwest::Client::new()
+}
+";
+
+/// A configuration with the `[packs]` line `core` at `level`, reviewed at edition 1, and
+/// `rules` as the `[rules]` table.
+fn core_at(level: &str, rules: &str) -> String {
+    format!("[packs]\ncore = {{ level = \"{level}\", reviewed = 1 }}\n\n[rules]\n{rules}\n")
+}
+
+/// The level and code of each finding that `config` gives for `THREE_RULES`, in the order that
+/// `check` prints them, with the exit code. Report-only findings are included.
+fn levels_under(config: &str) -> (Vec<String>, Option<i32>) {
+    let repo = Repo::with_config(config);
+    repo.track("src/lib.rs", THREE_RULES);
+    let output = repo.check(&["--include-report-only", "--format", "concise"]);
+    let levels = stdout(&output)
+        .lines()
+        .map(|line| {
+            let (_, words) = line.split_once(": ").unwrap();
+            let mut words = words.split_whitespace();
+            let level = words.next().unwrap();
+            let code = words.next().unwrap().split('[').next().unwrap();
+            format!("{level} {code}")
+        })
+        .collect();
+    (levels, output.status.code())
+}
+
+#[test]
+fn core_at_required_runs_each_rule_at_its_recommended_level() {
+    let (levels, code) = levels_under(&core_at("required", ""));
+
+    assert_eq!(levels, ["required R1", "flagged R7a", "required R7b"]);
+    assert_eq!(code, Some(1));
+}
+
+#[test]
+fn core_at_flagged_runs_each_rule_at_flagged_and_fails_no_build() {
+    let (levels, code) = levels_under(&core_at("flagged", ""));
+
+    assert_eq!(levels, ["flagged R1", "flagged R7a", "flagged R7b"]);
+    assert_eq!(code, Some(0));
+}
+
+#[test]
+fn core_at_report_only_runs_each_rule_at_report_only_and_fails_no_build() {
+    let (levels, code) = levels_under(&core_at("report-only", ""));
+
+    assert_eq!(
+        levels,
+        ["report-only R1", "report-only R7a", "report-only R7b"]
+    );
+    assert_eq!(code, Some(0));
+}
+
+#[test]
+fn a_rules_line_raises_a_rule_above_the_level_of_its_pack() {
+    let (levels, _) = levels_under(&core_at("required", "no-endless-loop = \"required\""));
+
+    assert_eq!(levels, ["required R1", "required R7a", "required R7b"]);
+}
+
+#[test]
+fn a_rules_line_raises_a_rule_from_a_pack_at_report_only() {
+    let (levels, code) = levels_under(&core_at(
+        "report-only",
+        "no-call-without-timeout = \"required\"",
+    ));
+
+    assert_eq!(
+        levels,
+        ["report-only R1", "report-only R7a", "required R7b"]
+    );
+    assert_eq!(code, Some(1));
+}
+
+#[test]
+fn a_rules_line_lowers_a_rule_below_the_level_of_its_pack() {
+    let (levels, code) = levels_under(&core_at("required", "no-swallowed-error = \"flagged\""));
+
+    assert_eq!(levels, ["flagged R1", "flagged R7a", "required R7b"]);
+    assert_eq!(code, Some(1));
+}
+
+#[test]
+fn a_rules_line_of_off_switches_one_rule_of_a_pack_off() {
+    let (levels, _) = levels_under(&core_at("required", "no-endless-loop = \"off\""));
+
+    assert_eq!(levels, ["required R1", "required R7b"]);
+}
+
+#[test]
+fn a_rules_line_of_off_beats_a_pack_at_each_level() {
+    for level in ["required", "flagged", "report-only"] {
+        let (levels, _) = levels_under(&core_at(level, "no-call-without-timeout = \"off\""));
+
+        assert_eq!(levels.len(), 2, "{level}: {levels:?}");
+        assert!(
+            !levels.iter().any(|found| found.ends_with("R7b")),
+            "{level}"
+        );
+    }
+}
+
+#[test]
+fn rules_lines_alone_run_the_rules_that_they_name_and_no_other() {
+    let (levels, _) = levels_under("[rules]\nno-endless-loop = \"flagged\"\n");
+
+    assert_eq!(levels, ["flagged R7a"]);
+}
+
+#[test]
+fn a_pack_that_is_on_with_no_rules_table_runs_its_rules() {
+    let (levels, _) = levels_under("[packs]\ncore = { level = \"flagged\", reviewed = 1 }\n");
+
+    assert_eq!(levels, ["flagged R1", "flagged R7a", "flagged R7b"]);
+}
+
+#[test]
+fn a_reviewed_edition_later_than_the_pack_is_accepted() {
+    let (levels, code) = levels_under("[packs]\ncore = { level = \"required\", reviewed = 3 }\n");
+
+    assert_eq!(levels, ["required R1", "flagged R7a", "required R7b"]);
+    assert_eq!(code, Some(1));
+}
+
+#[test]
+fn a_pack_at_report_only_still_gives_a_required_finding_for_an_allow_comment_with_no_reason() {
+    let repo = Repo::with_config(&core_at("report-only", ""));
+    repo.track(
+        "src/lib.rs",
+        "fn drop_it(r: Result<(), E>) {\n    // proctor: allow no-swallowed-error\n    if let Err(_) = r {}\n}\n",
+    );
+
+    let output = repo.check(&["--format", "concise"]);
+
+    assert_eq!(output.status.code(), Some(1));
+    let text = stdout(&output);
+    assert!(
+        text.starts_with("src/lib.rs:2:5: required A1[allow-needs-reason] "),
+        "{text}"
+    );
+    // The finding of R1 is report-only, so it is not printed.
+    assert_eq!(text.lines().count(), 1, "{text}");
+}
+
+#[test]
+fn allow_comments_are_read_when_a_pack_makes_a_rule_run_and_not_when_no_rule_runs() {
+    let source = "fn drop_it(r: Result<(), E>) {\n    // proctor: allow no-swallowed-error\n    if let Err(_) = r {}\n}\n";
+    let every_rule_off = "no-swallowed-error = \"off\"\nno-sleep-to-wait = \"off\"\nno-endless-loop = \"off\"\nno-flag-argument = \"off\"\nno-call-without-timeout = \"off\"";
+
+    // The pack is on, and every rule of it is off: no rule runs, so no comment is read.
+    let none = Repo::with_config(&core_at("required", every_rule_off));
+    none.track("src/lib.rs", source);
+    let output = none.check(&[]);
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(stdout(&output), "");
+
+    // One rule runs, so the comment is read.
+    let one = Repo::with_config(&core_at(
+        "required",
+        &every_rule_off.replace(
+            "no-sleep-to-wait = \"off\"",
+            "no-sleep-to-wait = \"flagged\"",
+        ),
+    ));
+    one.track("src/lib.rs", source);
+    let output = one.check(&[]);
+    assert_eq!(output.status.code(), Some(1));
+    assert!(stdout(&output).contains("allow-needs-reason"));
+}
+
+/// The error that `check` gives for a repository whose configuration is `config`: it must exit
+/// 2, print nothing on stdout and name the configuration file.
+fn error_of(config: &str) -> String {
+    let repo = Repo::with_config(config);
+    repo.track("src/lib.rs", SWALLOWS);
+    let output = repo.check(&[]);
+    assert_eq!(output.status.code(), Some(2), "{config}");
+    assert_eq!(stdout(&output), "", "{config}");
+    let message = stderr(&output);
+    assert!(message.contains("config.toml"), "{message}");
+    message
+}
+
+#[test]
+fn an_unknown_pack_exits_2_and_names_it_and_the_known_packs() {
+    let message = error_of("[packs]\nnope = { level = \"required\", reviewed = 1 }\n");
+
+    assert!(message.contains("packs.nope: unknown pack"), "{message}");
+    assert!(message.contains("the packs are core"), "{message}");
+}
+
+#[test]
+fn a_pack_with_no_level_exits_2_and_names_the_key() {
+    let message = error_of("[packs]\ncore = { reviewed = 1 }\n");
+
+    assert!(message.contains("packs.core.level: missing"), "{message}");
+}
+
+#[test]
+fn a_pack_with_no_reviewed_exits_2_and_names_the_key() {
+    let message = error_of("[packs]\ncore = { level = \"required\" }\n");
+
+    assert!(
+        message.contains("packs.core.reviewed: missing"),
+        "{message}"
+    );
+}
+
+#[test]
+fn a_pack_level_that_is_not_a_level_word_exits_2_and_names_the_key_and_the_levels() {
+    for level in ["strict", "Required", ""] {
+        let message = error_of(&format!(
+            "[packs]\ncore = {{ level = \"{level}\", reviewed = 1 }}\n"
+        ));
+
+        assert!(
+            message.contains("packs.core.level: unknown level"),
+            "{message}"
+        );
+        assert!(
+            message.contains("the levels are \"required\", \"flagged\" and \"report-only\""),
+            "{message}"
+        );
+    }
+}
+
+#[test]
+fn a_pack_level_of_off_exits_2_and_says_to_remove_the_line() {
+    let message = error_of("[packs]\ncore = { level = \"off\", reviewed = 1 }\n");
+
+    assert!(
+        message.contains("packs.core.level: unknown level"),
+        "{message}"
+    );
+    assert!(message.contains("remove the line"), "{message}");
+}
+
+#[test]
+fn a_pack_level_that_is_not_text_exits_2_and_names_the_key() {
+    let message = error_of("[packs]\ncore = { level = 1, reviewed = 1 }\n");
+
+    assert!(
+        message.contains("packs.core.level: unknown level"),
+        "{message}"
+    );
+}
+
+#[test]
+fn a_reviewed_that_is_not_a_whole_number_of_1_or_more_exits_2_and_names_the_key() {
+    for reviewed in ["0", "-1", "1.5", "\"1\"", "true", "4294967296"] {
+        let message = error_of(&format!(
+            "[packs]\ncore = {{ level = \"required\", reviewed = {reviewed} }}\n"
+        ));
+
+        assert!(
+            message.contains("packs.core.reviewed: must be a whole number of 1 or more"),
+            "{reviewed}: {message}"
+        );
+    }
+}
+
+#[test]
+fn the_largest_reviewed_that_fits_is_accepted() {
+    let repo =
+        Repo::with_config("[packs]\ncore = { level = \"required\", reviewed = 4294967295 }\n");
+    repo.track("src/lib.rs", SWALLOWS);
+
+    let output = repo.check(&[]);
+
+    assert_eq!(output.status.code(), Some(1));
+}
+
+#[test]
+fn an_unknown_key_in_a_pack_line_exits_2_and_names_it() {
+    let message = error_of("[packs]\ncore = { level = \"required\", reviewed = 1, review = 2 }\n");
+
+    assert!(
+        message.contains("packs.core.review: unknown key"),
+        "{message}"
+    );
+}
+
+#[test]
+fn a_pack_line_that_is_not_a_table_exits_2_and_names_the_pack() {
+    let message = error_of("[packs]\ncore = \"required\"\n");
+
+    assert!(message.contains("packs.core: must be a table"), "{message}");
+}
+
+#[test]
+fn a_packs_entry_that_is_not_a_table_exits_2() {
+    let message = error_of("packs = 1\n");
+
+    assert!(message.contains("`packs` must be a table"), "{message}");
+}
+
+#[test]
+fn a_broken_pack_line_stops_the_check_even_when_rules_would_run() {
+    let message = error_of(
+        "[packs]\ncore = { level = \"required\" }\n\n[rules]\nno-swallowed-error = \"required\"\n",
+    );
+
+    assert!(
+        message.contains("packs.core.reviewed: missing"),
+        "{message}"
+    );
+}
+
+#[test]
+fn a_pack_and_rules_lines_that_say_the_same_print_the_same_in_every_format() {
+    // The same repository with `[rules]` lines and with `[packs]` that gives the same levels:
+    // each format prints the same findings, so the output depends on the levels and not on
+    // how the configuration says them.
+    let rules_only = Repo::with_rules(
+        "no-swallowed-error = \"required\"\nno-endless-loop = \"flagged\"\nno-call-without-timeout = \"required\"",
+    );
+    let with_pack = Repo::with_config(&core_at("required", ""));
+    for repo in [&rules_only, &with_pack] {
+        repo.track("src/lib.rs", THREE_RULES);
+    }
+
+    for format in ["full", "concise", "agent", "jsonl"] {
+        let one = rules_only.check(&["--format", format]);
+        let other = with_pack.check(&["--format", format]);
+
+        assert_eq!(stdout(&one), stdout(&other), "{format}");
+        assert_eq!(one.status.code(), other.status.code(), "{format}");
+    }
 }

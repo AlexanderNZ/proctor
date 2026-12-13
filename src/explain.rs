@@ -1,7 +1,9 @@
-//! `proctor explain <slug>`: the long explanation of one rule
-//! (docs/design/check-engine.md, "Explaining a rule").
+//! `proctor explain <rule or pack>`: the long explanation of one rule, or the facts of one
+//! pack (docs/design/check-engine.md, "Explaining a rule"; docs/design/packs.md).
 
-use crate::rules::{Membership, RuleSpec, known};
+use std::fmt::Write;
+
+use crate::rules::{Membership, PACKS, PackSpec, REGISTRY, RuleSpec, known};
 
 /// The words of a rule that is in no pack, as the line above its explanation.
 const NO_PACK_LINE: &str = "always on, in no pack";
@@ -18,21 +20,55 @@ pub fn text(rule: &RuleSpec) -> String {
     format!("{line}\n\n{}", rule.explain)
 }
 
-/// The text of the rule with the slug `slug`.
+/// What `proctor explain` prints for a pack: what it is for, what it needs and its
+/// edition, then each of its rules with its code, slug, recommended level and
+/// edition, in the order of the registry (docs/design/packs.md, "What a pack is").
+#[must_use]
+pub fn pack_text(pack: &PackSpec) -> String {
+    let mut text = format!(
+        "{} (edition {}): {}\n  needs: {}\n\nrules:\n",
+        pack.name,
+        pack.edition(REGISTRY),
+        pack.purpose,
+        pack.needs
+    );
+    let members = REGISTRY.iter().filter_map(|rule| {
+        let membership = rule.membership?;
+        (membership.pack == pack.name).then_some((rule, membership))
+    });
+    for (rule, membership) in members {
+        // Writing to a `String` cannot fail.
+        let _ = writeln!(
+            text,
+            "  {} {}: recommended level {}, edition {}",
+            rule.code,
+            rule.id,
+            membership.recommended.word(),
+            membership.edition
+        );
+    }
+    text
+}
+
+/// The text of the rule or the pack that `name` names. Pack names and rule slugs
+/// never clash (a test of the registry checks it).
 ///
 /// # Errors
 ///
-/// The message to print when no rule has that slug: it names the slug and
-/// lists the known slugs.
-pub fn explanation(slug: &str) -> Result<String, String> {
-    known()
-        .find(|rule| rule.id == slug)
-        .map(text)
-        .ok_or_else(|| {
-            let slugs: Vec<&str> = known().map(|rule| rule.id).collect();
-            format!(
-                "no rule has the slug `{slug}`; the known rules are: {}",
-                slugs.join(", ")
-            )
-        })
+/// The message to print when `name` is neither a rule slug nor a pack name: it
+/// names it and lists the known rules and the known packs.
+pub fn explanation(name: &str) -> Result<String, String> {
+    if let Some(rule) = known().find(|rule| rule.id == name) {
+        return Ok(text(rule));
+    }
+    if let Some(pack) = PACKS.iter().find(|pack| pack.name == name) {
+        return Ok(pack_text(pack));
+    }
+    let slugs: Vec<&str> = known().map(|rule| rule.id).collect();
+    let packs: Vec<&str> = PACKS.iter().map(|pack| pack.name).collect();
+    Err(format!(
+        "no rule or pack is named `{name}`; the known rules are: {}; the known packs are: {}",
+        slugs.join(", "),
+        packs.join(", ")
+    ))
 }
