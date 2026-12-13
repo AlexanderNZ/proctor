@@ -1,0 +1,392 @@
+//! The speed guard of the pattern rules (docs/design/pattern-rules.md, "Size and speed"). A rule
+//! whose cost grows faster than the size of a file must fail here, in proctor's own tests, not in a
+//! user's repository. F7 once took 66 of 69 seconds on a large monorepo, and no test noticed.
+//!
+//! For each language, the test writes one large generated file. The file holds the shapes that the
+//! rules read: imports, calls, `try` and `catch`, loops, functions with a flag argument and calls
+//! that pause. Then it runs `proctor check` with one rule on, for each rule that has a pattern in
+//! that language, and compares the time of each rule with the median time of the rules on the same
+//! file. The rules come from the registry and the languages from the rule's own list, so a rule or
+//! a language that is added later is covered with no edit here.
+//!
+//! The comparison is a ratio and not a number of seconds, so a slow or a busy machine moves every
+//! rule together and the ratio stays the same.
+
+#![expect(
+    clippy::unwrap_used,
+    reason = "test code: a panic reports the failure; allow-*-in-tests covers #[test] functions only"
+)]
+
+use std::collections::BTreeMap;
+use std::fmt::Write;
+use std::process::Command as Process;
+use std::time::{Duration, Instant};
+
+use assert_cmd::Command;
+use assert_fs::TempDir;
+use assert_fs::prelude::*;
+use proctor::language::Language;
+use proctor::rules::{REGISTRY, RuleKind, RuleSpec};
+
+/// The generated file of each language has at least this many bytes. A file of this size is
+/// larger than most source files, and a rule whose cost grows faster than the size of a file shows
+/// it here: F7 before #34 took more than 10 seconds on it, and the other rules took 0.3 seconds.
+const FILE_BYTES: usize = 200_000;
+
+/// One rule may take this many times as long as the median rule on the same file. The parse of
+/// the file is a cost that every rule shares, so rules that read the tree once take about the same
+/// time. On the rules and files of #37 the slowest rule took 2.7 times the median (R7b on Rust),
+/// and a rule within the limit has a cost of the same kind as the others. The limit is above
+/// that, with room for a busy machine, and far below the cost of the F7 defect.
+const LIMIT_IN_MEDIANS: u32 = 4;
+
+/// Each rule runs this many times on a file before its time is judged: a busy machine only makes
+/// a run longer, so the shortest run is the fair one.
+const RUNS: usize = 2;
+
+/// A rule that is over the limit runs up to this many more times, until one run is inside the
+/// limit, before it fails, for the same reason.
+const RETRIES: usize = 2;
+
+/// A run that lasts longer than this is stopped and counts as this long. The wait for a rule with
+/// a runaway cost stays short. It is more than ten times the usual run of a rule on a file.
+const RUN_LIMIT: Duration = Duration::from_secs(5);
+
+/// Each this many functions of a generated file, one holds one of each shape that a rule flags.
+/// Few shapes are findings, as in real code: the cost of a finding is not the subject.
+const FUNCTIONS_PER_FINDING: usize = 40;
+
+/// The header of a generated file: the imports that the rules that depend on an import read.
+fn header(language: Language) -> &'static str {
+    match language {
+        Language::Rust => {
+            "use std::fs;\nuse std::thread::sleep;\nuse std::time::Duration;\nuse reqwest::{Client, Url};\n\n"
+        }
+        Language::Java => {
+            "import java.io.IOException;\nimport java.net.URI;\nimport java.net.http.HttpClient;\nimport java.net.http.HttpRequest;\nimport java.nio.file.Files;\nimport java.nio.file.Path;\nimport java.util.concurrent.TimeUnit;\n\n"
+        }
+        Language::TypeScript | Language::Tsx => {
+            "import axios from \"axios\";\nimport { setTimeout as sleep } from \"node:timers/promises\";\n\n"
+        }
+        Language::CSharp => {
+            "using System;\nusing System.IO;\nusing System.Net.Http;\nusing System.Threading;\nusing System.Threading.Tasks;\n\n"
+        }
+    }
+}
+
+/// The `index`th unit of a generated file: a function with ordinary calls, a handled error and a
+/// bounded loop. One unit in `FUNCTIONS_PER_FINDING` also holds one of each shape that a rule flags.
+fn unit(language: Language, index: usize) -> String {
+    let flagged = index % FUNCTIONS_PER_FINDING == 0;
+    match language {
+        Language::Rust => rust_unit(index, flagged),
+        Language::Java => java_unit(index, flagged),
+        Language::TypeScript => typescript_unit(index, flagged, false),
+        Language::Tsx => typescript_unit(index, flagged, true),
+        Language::CSharp => csharp_unit(index, flagged),
+    }
+}
+
+fn rust_unit(index: usize, flagged: bool) -> String {
+    let mut text = format!(
+        "fn step{index}(path: &str, url: Url) -> Result<String, Error> {{\n    let value = compute({index});\n    render(&value, path);\n    log(\"step {index}\");\n    if let Err(error) = fs::remove_file(path) {{\n        handle(error);\n    }}\n    for attempt in 0..3 {{\n        retry(attempt);\n    }}\n    let body = Client::new().get(url).timeout(Duration::from_secs(5)).send().await?;\n    Ok(value)\n}}\n\n"
+    );
+    if flagged {
+        write!(
+            text,
+            "fn flagged{index}(path: &str, url: Url) {{\n    sleep(Duration::from_secs(1));\n    std::thread::sleep(Duration::from_millis(10));\n    if let Err(_) = fs::remove_file(path) {{}}\n    loop {{\n        poll();\n    }}\n    reqwest::get(url).await;\n}}\n\npub fn save{index}(overwrite: bool) {{\n    if overwrite {{\n        write_over();\n    }} else {{\n        write_new();\n    }}\n}}\n\n"
+        )
+        .unwrap();
+    }
+    text
+}
+
+fn java_unit(index: usize, flagged: bool) -> String {
+    let mut text = format!(
+        "class Step{index} {{\n    String run(Path path) {{\n        String value = compute({index});\n        render(value, path);\n        log(\"step {index}\");\n        try {{\n            Files.delete(path);\n        }} catch (IOException e) {{\n            handle(e);\n        }}\n        for (int attempt = 0; attempt < 3; attempt++) {{\n            retry(attempt);\n        }}\n        return value;\n    }}\n}}\n\n"
+    );
+    if flagged {
+        write!(
+            text,
+            "class Flagged{index} {{\n    void run(Path path, URI uri) throws InterruptedException {{\n        Thread.sleep(10);\n        TimeUnit.SECONDS.sleep(1);\n        try {{\n            Files.delete(path);\n        }} catch (IOException e) {{}}\n        while (true) {{\n            poll();\n        }}\n        HttpRequest.newBuilder(uri).build();\n    }}\n\n    public void save(boolean overwrite) {{\n        if (overwrite) {{\n            writeOver();\n        }} else {{\n            writeNew();\n        }}\n    }}\n}}\n\n"
+        )
+        .unwrap();
+    }
+    text
+}
+
+fn typescript_unit(index: usize, flagged: bool, jsx: bool) -> String {
+    let result = if jsx { "<p>{value}</p>" } else { "value" };
+    let mut text = format!(
+        "export async function step{index}(path: string) {{\n  const value = compute({index});\n  render(value, path);\n  log(\"step {index}\");\n  try {{\n    await remove(path);\n  }} catch (error) {{\n    handle(error);\n  }}\n  for (let attempt = 0; attempt < 3; attempt++) {{\n    retry(attempt);\n  }}\n  await axios.get(path, {{ timeout: 5000 }});\n  return {result};\n}}\n\n"
+    );
+    if flagged {
+        write!(
+            text,
+            "export async function flagged{index}(path: string, page: Page) {{\n  await sleep(10);\n  await page.waitForTimeout(10);\n  try {{\n    await remove(path);\n  }} catch (error) {{}}\n  while (true) {{\n    poll();\n  }}\n  await axios.get(path);\n}}\n\nexport function save{index}(overwrite: boolean) {{\n  if (overwrite) {{\n    writeOver();\n  }} else {{\n    writeNew();\n  }}\n}}\n\n"
+        )
+        .unwrap();
+    }
+    text
+}
+
+fn csharp_unit(index: usize, flagged: bool) -> String {
+    let mut text = format!(
+        "class Step{index}\n{{\n    string Run(string path)\n    {{\n        var value = Compute({index});\n        Render(value, path);\n        Log(\"step {index}\");\n        try\n        {{\n            File.Delete(path);\n        }}\n        catch (IOException e)\n        {{\n            Handle(e);\n        }}\n        for (var attempt = 0; attempt < 3; attempt++)\n        {{\n            Retry(attempt);\n        }}\n        return value;\n    }}\n}}\n\n"
+    );
+    if flagged {
+        write!(
+            text,
+            "class Flagged{index}\n{{\n    void Run(string path)\n    {{\n        Thread.Sleep(10);\n        try\n        {{\n            File.Delete(path);\n        }}\n        catch (IOException)\n        {{\n        }}\n        while (true)\n        {{\n            Poll();\n        }}\n    }}\n\n    public void Save(bool overwrite)\n    {{\n        if (overwrite)\n        {{\n            WriteOver();\n        }}\n        else\n        {{\n            WriteNew();\n        }}\n    }}\n}}\n\n"
+        )
+        .unwrap();
+    }
+    text
+}
+
+/// The large generated file of a language, and the path where a repository holds it.
+fn large_file(language: Language) -> (String, String) {
+    let mut text = String::from(header(language));
+    let mut index = 0;
+    while text.len() < FILE_BYTES {
+        text.push_str(&unit(language, index));
+        index += 1;
+    }
+    let path = format!("src/Large.{}", language.extensions()[0]);
+    (path, text)
+}
+
+/// The languages that `rule` has a pattern in. A rule of another kind has none.
+fn languages_of(rule: &RuleSpec) -> Vec<Language> {
+    match rule.kind {
+        RuleKind::Pattern(patterns) => patterns.iter().map(|pattern| pattern.language).collect(),
+        RuleKind::Allow => Vec::new(),
+    }
+}
+
+/// A throwaway git repository that holds one file, with the given rules on.
+struct Repo {
+    dir: TempDir,
+    state: TempDir,
+}
+
+impl Repo {
+    fn new(rules: &[&str], file: &str, text: &str) -> Self {
+        let repo = Self {
+            dir: TempDir::new().unwrap(),
+            state: TempDir::new().unwrap(),
+        };
+        repo.git(&["init", "--quiet"]);
+        let config: String = rules
+            .iter()
+            .map(|rule| format!("{rule} = \"required\"\n"))
+            .collect();
+        repo.dir
+            .child(".proctor/config.toml")
+            .write_str(&format!("[rules]\n{config}"))
+            .unwrap();
+        repo.dir.child(file).write_str(text).unwrap();
+        repo.git(&["add", file]);
+        repo
+    }
+
+    fn git(&self, args: &[&str]) {
+        let output = Process::new("git")
+            .args(args)
+            .current_dir(self.dir.path())
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "git {args:?} failed: {output:?}");
+    }
+
+    /// The wall time of one `proctor check`, which `RUN_LIMIT` stops when it takes too long. A
+    /// stopped run counts as the limit. A run that ends with a usage or internal error is not a
+    /// time: the file is not read, so the test fails.
+    fn time_of_check(&self) -> Duration {
+        let start = Instant::now();
+        let result = Command::cargo_bin("proctor")
+            .unwrap()
+            .arg("check")
+            .env_remove("NO_COLOR")
+            .env_remove("CLICOLOR")
+            .env_remove("CLICOLOR_FORCE")
+            .env("XDG_STATE_HOME", self.state.path())
+            .current_dir(self.dir.path())
+            .timeout(RUN_LIMIT)
+            .output();
+        let output = result.unwrap();
+        let elapsed = start.elapsed();
+        let code = output.status.code();
+        // A run that the limit stops has no exit code: a signal ended it.
+        if code.is_none() && elapsed >= RUN_LIMIT {
+            return RUN_LIMIT;
+        }
+        assert!(
+            matches!(code, Some(0 | 1)),
+            "`proctor check` ended with {code:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        elapsed
+    }
+
+    /// The shortest of `runs` runs of `proctor check`, which ends at the first run that takes
+    /// `enough` or less.
+    fn shortest_time(&self, runs: usize, enough: Duration) -> Duration {
+        let mut shortest = Duration::MAX;
+        for _ in 0..runs {
+            shortest = shortest.min(self.time_of_check());
+            if shortest <= enough {
+                break;
+            }
+        }
+        shortest
+    }
+}
+
+/// The middle time of `times`: the upper one of the two in the middle when the number is even.
+fn median(times: &[Duration]) -> Duration {
+    let mut sorted = times.to_vec();
+    sorted.sort();
+    sorted[sorted.len() / 2]
+}
+
+/// One rule that took too long on a file of a language.
+#[derive(Debug)]
+struct Slow {
+    rule: &'static str,
+    language: Language,
+    time: Duration,
+    median: Duration,
+}
+
+/// Each rule of `registry` that takes more than `LIMIT_IN_MEDIANS` times the median rule on the
+/// large file of a language that it has patterns in. The shortest of several runs counts.
+fn slow_rules(registry: &[RuleSpec]) -> Vec<Slow> {
+    // The rules of each language, in the order of the registry.
+    let mut by_language: BTreeMap<&'static str, (Language, Vec<&RuleSpec>)> = BTreeMap::new();
+    for rule in registry {
+        for language in languages_of(rule) {
+            by_language
+                .entry(language.name())
+                .or_insert_with(|| (language, Vec::new()))
+                .1
+                .push(rule);
+        }
+    }
+
+    let mut slow = Vec::new();
+    for (language, rules) in by_language.into_values() {
+        let (file, text) = large_file(language);
+        let repos: Vec<Repo> = rules
+            .iter()
+            .map(|rule| Repo::new(&[rule.id], &file, &text))
+            .collect();
+        let times: Vec<Duration> = repos
+            .iter()
+            .map(|repo| repo.shortest_time(RUNS, Duration::ZERO))
+            .collect();
+        let median = median(&times);
+        for (rule, time) in rules.iter().zip(&times) {
+            eprintln!(
+                "{} {}: {time:?} (median {median:?})",
+                language.name(),
+                rule.id
+            );
+        }
+        for ((rule, repo), first) in rules.iter().zip(&repos).zip(times) {
+            let limit = median * LIMIT_IN_MEDIANS;
+            if first <= limit {
+                continue;
+            }
+            let time = first.min(repo.shortest_time(RETRIES, limit));
+            if time > limit {
+                slow.push(Slow {
+                    rule: rule.id,
+                    language,
+                    time,
+                    median,
+                });
+            }
+        }
+    }
+    slow
+}
+
+fn describe(slow: &[Slow]) -> String {
+    slow.iter()
+        .map(|slow| {
+            format!(
+                "{} took {:?} on a large {} file, more than {LIMIT_IN_MEDIANS} times the median of {:?}",
+                slow.rule,
+                slow.time,
+                slow.language.name(),
+                slow.median
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+#[test]
+fn no_rule_takes_more_than_a_small_multiple_of_the_median_rule_on_a_large_file_in_any_language() {
+    let slow = slow_rules(REGISTRY);
+
+    assert!(slow.is_empty(), "{}", describe(&slow));
+}
+
+#[test]
+fn the_guard_covers_each_language_that_a_rule_has_patterns_in_with_a_file_of_the_stated_size() {
+    let languages: Vec<Language> = Language::ALL
+        .iter()
+        .copied()
+        .filter(|language| {
+            REGISTRY
+                .iter()
+                .any(|rule| languages_of(rule).contains(language))
+        })
+        .collect();
+
+    assert_eq!(languages, Language::ALL, "a language has no rule at all");
+    for language in languages {
+        let (path, text) = large_file(language);
+        assert!(
+            text.len() >= FILE_BYTES,
+            "{path} holds {} bytes",
+            text.len()
+        );
+        assert_eq!(Language::of_path(&path), Some(language), "{path}");
+    }
+}
+
+#[test]
+fn the_generated_file_of_each_language_gives_findings_so_the_rules_read_its_shapes() {
+    for language in Language::ALL {
+        let (file, text) = large_file(*language);
+        let ids: Vec<&str> = REGISTRY
+            .iter()
+            .filter(|rule| languages_of(rule).contains(language))
+            .map(|rule| rule.id)
+            .collect();
+        let repo = Repo::new(&ids, &file, &text);
+
+        let output = Command::cargo_bin("proctor")
+            .unwrap()
+            .arg("check")
+            .env("XDG_STATE_HOME", repo.state.path())
+            .current_dir(repo.dir.path())
+            .output()
+            .unwrap();
+
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        assert_eq!(output.status.code(), Some(1), "{}", language.name());
+        // Every rule of the language flags its shape in a flagged function of the file.
+        for id in ids {
+            let code = REGISTRY.iter().find(|rule| rule.id == id).unwrap().code;
+            assert!(
+                stdout.contains(&format!("{code}[{id}]")),
+                "no finding of {id} in the {} file",
+                language.name()
+            );
+        }
+    }
+}
