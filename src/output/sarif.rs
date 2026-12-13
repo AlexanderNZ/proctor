@@ -48,13 +48,15 @@ pub(super) fn sarif(findings: &[Finding<'_>]) -> String {
 }
 
 /// The entry of one rule in the list of rules of the tool. Its `help` is the
-/// explanation of the rule, in both forms that SARIF has: plain text and
-/// Markdown. The explanation is Markdown, so both hold the same text.
+/// explanation of the rule, as `proctor explain` prints it, in both forms that
+/// SARIF has: plain text and Markdown. The explanation is Markdown, so both hold
+/// the same text.
 fn descriptor(rule: &RuleSpec) -> Value {
+    let help = crate::explain::text(rule);
     json!({
         "id": rule.id,
         "shortDescription": { "text": rule.summary },
-        "help": { "text": rule.explain, "markdown": rule.explain },
+        "help": { "text": help, "markdown": help },
     })
 }
 

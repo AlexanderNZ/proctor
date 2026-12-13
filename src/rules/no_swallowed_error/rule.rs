@@ -1,8 +1,9 @@
 //! The name, words and patterns of R1 `no-swallowed-error`.
 
+use crate::finding::Level;
 use crate::language::Language;
 use crate::pattern::{LanguagePattern, OffendingCode};
-use crate::rules::{AgentWords, RuleKind, RuleSpec};
+use crate::rules::{AgentWords, CORE, Membership, RuleKind, RuleSpec};
 
 pub const RULE: RuleSpec = RuleSpec {
     id: "no-swallowed-error",
@@ -15,6 +16,11 @@ pub const RULE: RuleSpec = RuleSpec {
         message: "the error is dropped, not handled",
         fix: "handle the error, or pass it to the caller so the caller sees it",
     },
+    membership: Some(Membership {
+        pack: CORE,
+        edition: 1,
+        recommended: Level::Required,
+    }),
     kind: RuleKind::Pattern(&[
         LanguagePattern {
             language: Language::Rust,

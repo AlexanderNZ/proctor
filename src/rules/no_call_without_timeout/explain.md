@@ -2,7 +2,7 @@
 
 An HTTP client or call has no timeout, and its library waits for a reply forever.
 
-Recommended level: `required`. A call that can wait forever should fail the build. proctor never turns a rule on by itself: run it as `report-only` for about a week in a new repository, read the log, and move it to `required` if fewer than one finding in ten is a false alarm.
+A call that can wait forever should fail the build. In a new repository, run it as `report-only` for about a week, read the log, and raise its level if fewer than one finding in ten is a false alarm.
 
 ## What it catches
 

@@ -2,7 +2,7 @@
 
 A public function is two functions picked by a boolean argument.
 
-Recommended level: `flagged`. The rule points a person at a function that looks like two functions, and the person judges. It is not `required`, because a pattern cannot see the callers: a boolean that callers compute from data is a fair argument, and only the callers show that. Run it as `report-only` for about a week in a new repository, read the log, and move it to `flagged` if fewer than one finding in ten is a false alarm.
+The rule points a person at a function that looks like two functions, and the person judges. A pattern cannot see the callers: a boolean that callers compute from data is a fair argument, and only the callers show that. In a new repository, run it as `report-only` for about a week, read the log, and raise its level if fewer than one finding in ten is a false alarm.
 
 ## What it catches
 
@@ -39,7 +39,7 @@ In Rust, the finding starts at `pub fn`, after any attribute such as `#[must_use
 
 ## False alarms and what to do
 
-- **A boolean that callers compute from data.** Fowler's article accepts a boolean that comes from data, for example `Format::default_for(stdout_is_terminal: bool)`, where each caller passes the result of a check and no caller writes `true` or `false`. A pattern cannot see the callers, which is why the recommended level is `flagged`. Say why in an `allow` comment, for example `// proctor: allow no-flag-argument: callers pass whether the output is a terminal, never a literal`. A coding agent says so in its report, and a person decides.
+- **A boolean that callers compute from data.** Fowler's article accepts a boolean that comes from data, for example `Format::default_for(stdout_is_terminal: bool)`, where each caller passes the result of a check and no caller writes `true` or `false`. A pattern cannot see the callers, which is why a person judges each finding. Say why in an `allow` comment, for example `// proctor: allow no-flag-argument: callers pass whether the output is a terminal, never a literal`. A coding agent says so in its report, and a person decides.
 - **A method that implements an interface or a trait without saying so.** The signature is fixed, so the method is not two functions by choice. This is a C# method that implements an interface with no keyword, a Java method that overrides with no `@Override`, and a TypeScript method that implements an interface. Say so in an `allow` comment.
 - **A `pub fn` in a private Rust module.** It is not public outside the crate, but a pattern cannot tell. Say so in an `allow` comment, or make it `pub(crate)`.
 

@@ -37,6 +37,7 @@ pub const NEEDS_REASON: RuleSpec = RuleSpec {
         message: "this comment starts with `proctor:` and gives no reason",
         fix: "delete the comment, and fix the code beside it instead",
     },
+    membership: None,
     kind: RuleKind::Allow,
 };
 
@@ -52,6 +53,7 @@ pub const NAMES_UNKNOWN_RULE: RuleSpec = RuleSpec {
         message: "this comment starts with `proctor:` and names no rule that proctor knows",
         fix: "delete the comment, and fix the code beside it instead",
     },
+    membership: None,
     kind: RuleKind::Allow,
 };
 
@@ -67,6 +69,7 @@ pub const SUPPRESSES_NOTHING: RuleSpec = RuleSpec {
         message: "this comment starts with `proctor:` and covers no finding",
         fix: "delete the comment",
     },
+    membership: None,
     kind: RuleKind::Allow,
 };
 

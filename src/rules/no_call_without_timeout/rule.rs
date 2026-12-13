@@ -3,9 +3,10 @@
 //! `HttpClient` has a default timeout of 100 seconds, so the problem that the
 //! rule checks for does not exist there.
 
+use crate::finding::Level;
 use crate::language::Language;
 use crate::pattern::{LanguagePattern, OffendingCode};
-use crate::rules::{AgentWords, RuleKind, RuleSpec};
+use crate::rules::{AgentWords, CORE, Membership, RuleKind, RuleSpec};
 
 pub const RULE: RuleSpec = RuleSpec {
     id: "no-call-without-timeout",
@@ -18,6 +19,11 @@ pub const RULE: RuleSpec = RuleSpec {
         message: "this HTTP client or call can wait forever for a reply",
         fix: "give it a timeout",
     },
+    membership: Some(Membership {
+        pack: CORE,
+        edition: 1,
+        recommended: Level::Required,
+    }),
     kind: RuleKind::Pattern(&[
         LanguagePattern {
             language: Language::Rust,

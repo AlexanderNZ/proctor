@@ -6,6 +6,7 @@
 //! language and the examples that test each YAML
 //! (docs/design/pattern-rules.md, "What a rule is made of").
 
+use crate::finding::Level;
 use crate::pattern::LanguagePattern;
 
 pub mod no_swallowed_error {
@@ -51,9 +52,45 @@ pub struct RuleSpec {
     pub explain: &'static str,
     /// What the `agent` format says instead of `message` and `fix`.
     pub agent: AgentWords,
+    /// The pack the rule is in, with its edition and recommended level. `None`
+    /// for a rule that is in no pack and is always on: the rules about `allow`
+    /// comments (docs/design/packs.md, "What a pack is").
+    pub membership: Option<Membership>,
     /// How the rule finds its findings.
     pub kind: RuleKind,
 }
+
+/// The facts that a rule holds about its pack. The three belong together: a rule
+/// that is in a pack has all of them, so none can be missing
+/// (docs/design/packs.md, "What a pack is"). They never change for a rule.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Membership {
+    /// The name of the pack, for example `core`.
+    pub pack: &'static str,
+    /// The edition of the pack at which the rule joined it. The first rules of a
+    /// pack are edition 1.
+    pub edition: u32,
+    /// The level that the rule's design argues for.
+    pub recommended: Level,
+}
+
+impl Membership {
+    /// The one line that `proctor explain` prints above the explanation of a
+    /// rule: the facts of the rule, in the words of docs/design/packs.md.
+    #[must_use]
+    pub fn line(self) -> String {
+        format!(
+            "pack: {} (edition {}); recommended level: {}",
+            self.pack,
+            self.edition,
+            self.recommended.word()
+        )
+    }
+}
+
+/// The core pack: any code in a supported language, and it needs nothing from the
+/// repository. The first rules of it are edition 1.
+pub const CORE: &str = "core";
 
 /// The words of a finding for a coding agent (the `agent` format). They give the
 /// fact and the fix, and never say how to switch a rule off or allow a finding:
@@ -91,4 +128,183 @@ pub static REGISTRY: &[RuleSpec] = &[
 /// list these.
 pub fn known() -> impl Iterator<Item = &'static RuleSpec> {
     REGISTRY.iter().chain(crate::allow::RULES.iter().copied())
+}
+
+#[cfg(test)]
+mod tests {
+    //! Unit tests of a pure function: the check takes the registry as an argument, so a
+    //! test can hand it a registry that no real rule gives (docs/design/packs.md, "How we'll
+    //! know it works", test 7).
+
+    use super::*;
+
+    /// Why a registry breaks the rules of packs, or `Ok` when it keeps them: each rule has a
+    /// pack, an edition of 1 or more and a recommended level of `required` or `flagged`; the
+    /// editions of a pack run 1, 2, 3 with no gap, and each edition after the first holds one
+    /// rule; no pack has the name of a rule.
+    fn broken_by(registry: &[RuleSpec]) -> Result<(), String> {
+        let mut packs: Vec<&str> = Vec::new();
+        for rule in registry {
+            let membership = rule
+                .membership
+                .ok_or_else(|| format!("{} is in no pack", rule.id))?;
+            if membership.pack.is_empty() {
+                return Err(format!("{} has an empty pack name", rule.id));
+            }
+            if membership.edition == 0 {
+                return Err(format!("{} has edition 0; editions start at 1", rule.id));
+            }
+            if membership.recommended == Level::ReportOnly {
+                return Err(format!(
+                    "{} recommends report-only; a rule recommends required or flagged",
+                    rule.id
+                ));
+            }
+            if !packs.contains(&membership.pack) {
+                packs.push(membership.pack);
+            }
+        }
+        for pack in packs {
+            if let Some(clash) = registry
+                .iter()
+                .chain(crate::allow::RULES.iter().copied())
+                .find(|rule| rule.id == pack)
+            {
+                return Err(format!("the pack {pack} has the slug of {}", clash.id));
+            }
+            let mut editions: Vec<u32> = registry
+                .iter()
+                .filter_map(|rule| rule.membership)
+                .filter(|membership| membership.pack == pack)
+                .map(|membership| membership.edition)
+                .collect();
+            editions.sort_unstable();
+            let newest = editions.last().copied().unwrap_or(0);
+            for edition in 2..=newest {
+                let holders = editions.iter().filter(|&&e| e == edition).count();
+                if holders != 1 {
+                    return Err(format!(
+                        "{pack} edition {edition} holds {holders} rules; each edition after the first holds one"
+                    ));
+                }
+            }
+            if !editions.contains(&1) {
+                return Err(format!("{pack} has no rule at edition 1"));
+            }
+        }
+        Ok(())
+    }
+
+    /// A rule with the slug `id`, in `pack` at `edition`, with the level `recommended`.
+    fn rule_in(id: &'static str, pack: &'static str, edition: u32, recommended: Level) -> RuleSpec {
+        RuleSpec {
+            id,
+            membership: Some(Membership {
+                pack,
+                edition,
+                recommended,
+            }),
+            ..no_swallowed_error::rule::RULE
+        }
+    }
+
+    #[test]
+    fn every_rule_of_the_registry_has_a_pack_an_edition_and_a_recommended_level() {
+        assert_eq!(broken_by(REGISTRY), Ok(()));
+    }
+
+    #[test]
+    fn the_registry_holds_the_five_rules_in_core_edition_1_at_the_levels_of_their_designs() {
+        let facts: Vec<(&str, &str, u32, &str)> = REGISTRY
+            .iter()
+            .map(|rule| {
+                let membership = rule.membership.expect("a registry rule is in a pack");
+                (
+                    rule.id,
+                    membership.pack,
+                    membership.edition,
+                    membership.recommended.word(),
+                )
+            })
+            .collect();
+
+        assert_eq!(
+            facts,
+            [
+                ("no-swallowed-error", "core", 1, "required"),
+                ("no-sleep-to-wait", "core", 1, "flagged"),
+                ("no-endless-loop", "core", 1, "flagged"),
+                ("no-flag-argument", "core", 1, "flagged"),
+                ("no-call-without-timeout", "core", 1, "required"),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_rule_in_no_pack_breaks_the_check() {
+        let rules = [RuleSpec {
+            membership: None,
+            ..no_swallowed_error::rule::RULE
+        }];
+
+        assert!(broken_by(&rules).is_err());
+    }
+
+    #[test]
+    fn edition_0_breaks_the_check() {
+        let rules = [rule_in("a", "core", 0, Level::Required)];
+
+        assert!(broken_by(&rules).is_err());
+    }
+
+    #[test]
+    fn a_recommended_level_of_report_only_breaks_the_check() {
+        let rules = [rule_in("a", "core", 1, Level::ReportOnly)];
+
+        assert!(broken_by(&rules).is_err());
+    }
+
+    #[test]
+    fn a_gap_in_the_editions_of_a_pack_breaks_the_check() {
+        let rules = [
+            rule_in("a", "core", 1, Level::Required),
+            rule_in("b", "core", 3, Level::Required),
+        ];
+
+        assert!(broken_by(&rules).is_err());
+    }
+
+    #[test]
+    fn two_rules_in_one_edition_after_the_first_break_the_check() {
+        let rules = [
+            rule_in("a", "core", 1, Level::Required),
+            rule_in("b", "core", 2, Level::Required),
+            rule_in("c", "core", 2, Level::Flagged),
+        ];
+
+        assert!(broken_by(&rules).is_err());
+    }
+
+    #[test]
+    fn editions_that_run_1_2_3_with_one_rule_each_after_the_first_keep_the_check() {
+        let rules = [
+            rule_in("a", "core", 1, Level::Required),
+            rule_in("b", "core", 1, Level::Flagged),
+            rule_in("c", "core", 2, Level::Required),
+            rule_in("d", "core", 3, Level::Flagged),
+            rule_in("e", "layers", 1, Level::Flagged),
+        ];
+
+        assert_eq!(broken_by(&rules), Ok(()));
+    }
+
+    #[test]
+    fn a_pack_named_like_a_rule_breaks_the_check() {
+        let rules = [
+            rule_in("a", "core", 1, Level::Required),
+            rule_in("b", "a", 1, Level::Required),
+        ];
+
+        assert!(broken_by(&rules).is_err());
+    }
 }

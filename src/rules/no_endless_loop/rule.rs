@@ -1,8 +1,9 @@
 //! The name, words and patterns of R7a `no-endless-loop`.
 
+use crate::finding::Level;
 use crate::language::Language;
 use crate::pattern::{LanguagePattern, OffendingCode};
-use crate::rules::{AgentWords, RuleKind, RuleSpec};
+use crate::rules::{AgentWords, CORE, Membership, RuleKind, RuleSpec};
 
 pub const RULE: RuleSpec = RuleSpec {
     id: "no-endless-loop",
@@ -15,6 +16,11 @@ pub const RULE: RuleSpec = RuleSpec {
         message: "this loop can run forever",
         fix: "end it on a counter or a deadline; if it must run until shutdown, say so in your report",
     },
+    membership: Some(Membership {
+        pack: CORE,
+        edition: 1,
+        recommended: Level::Flagged,
+    }),
     kind: RuleKind::Pattern(&[
         LanguagePattern {
             language: Language::Rust,

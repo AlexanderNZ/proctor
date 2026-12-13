@@ -18,6 +18,19 @@ fn explain(slug: &str) -> std::process::Output {
         .unwrap()
 }
 
+/// The facts line that `explain` prints above the explanation of a rule in the pack `core`
+/// (docs/design/packs.md, "What a pack is"). The words are the spec, not read from the registry.
+fn core_line(level: &str) -> String {
+    format!("pack: core (edition 1); recommended level: {level}\n\n")
+}
+
+/// The registry is the one place for the recommended level (docs/design/packs.md): the facts
+/// line states it, and the prose of the explanation does not.
+fn assert_level_is_stated_only_in_the_facts_line(text: &str) {
+    let mentions = text.to_lowercase().matches("recommended level").count();
+    assert_eq!(mentions, 1, "{text}");
+}
+
 #[test]
 fn explain_prints_the_explanation_of_r1_on_stdout_and_exits_0() {
     let output = explain("no-swallowed-error");
@@ -29,7 +42,10 @@ fn explain_prints_the_explanation_of_r1_on_stdout_and_exits_0() {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("src/rules/no_swallowed_error/explain.md"),
     )
     .unwrap();
-    assert_eq!(String::from_utf8(output.stdout).unwrap(), saved);
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        format!("{}{saved}", core_line("required"))
+    );
 }
 
 #[test]
@@ -43,9 +59,9 @@ fn explain_prints_the_explanation_of_f7_with_its_level_and_what_it_misses() {
     )
     .unwrap();
     let text = String::from_utf8(output.stdout).unwrap();
-    assert_eq!(text, saved);
-    assert!(text.starts_with("# no-sleep-to-wait (F7)\n"), "{text}");
-    assert!(text.contains("Recommended level: `flagged`"), "{text}");
+    assert_eq!(text, format!("{}{saved}", core_line("flagged")));
+    assert!(text.contains("\n# no-sleep-to-wait (F7)\n"), "{text}");
+    assert_level_is_stated_only_in_the_facts_line(&text);
     assert!(text.contains("## False alarms and what to do"), "{text}");
     assert!(text.contains("## What it misses, by design"), "{text}");
 }
@@ -61,9 +77,9 @@ fn explain_prints_the_explanation_of_r7a_with_its_level_its_false_alarms_and_wha
     )
     .unwrap();
     let text = String::from_utf8(output.stdout).unwrap();
-    assert_eq!(text, saved);
-    assert!(text.starts_with("# no-endless-loop (R7a)\n"), "{text}");
-    assert!(text.contains("Recommended level: `flagged`"), "{text}");
+    assert_eq!(text, format!("{}{saved}", core_line("flagged")));
+    assert!(text.contains("\n# no-endless-loop (R7a)\n"), "{text}");
+    assert_level_is_stated_only_in_the_facts_line(&text);
     assert!(text.contains("## False alarms and what to do"), "{text}");
     assert!(text.contains("## What it misses, by design"), "{text}");
 }
@@ -79,12 +95,12 @@ fn explain_prints_the_explanation_of_r7b_with_its_level_its_false_alarms_and_wha
     )
     .unwrap();
     let text = String::from_utf8(output.stdout).unwrap();
-    assert_eq!(text, saved);
+    assert_eq!(text, format!("{}{saved}", core_line("required")));
     assert!(
-        text.starts_with("# no-call-without-timeout (R7b)\n"),
+        text.contains("\n# no-call-without-timeout (R7b)\n"),
         "{text}"
     );
-    assert!(text.contains("Recommended level: `required`"), "{text}");
+    assert_level_is_stated_only_in_the_facts_line(&text);
     assert!(text.contains("## False alarms and what to do"), "{text}");
     assert!(text.contains("## What it misses, by design"), "{text}");
 }
@@ -100,9 +116,9 @@ fn explain_prints_the_explanation_of_f2_with_its_level_its_false_alarms_and_what
     )
     .unwrap();
     let text = String::from_utf8(output.stdout).unwrap();
-    assert_eq!(text, saved);
-    assert!(text.starts_with("# no-flag-argument (F2)\n"), "{text}");
-    assert!(text.contains("Recommended level: `flagged`"), "{text}");
+    assert_eq!(text, format!("{}{saved}", core_line("flagged")));
+    assert!(text.contains("\n# no-flag-argument (F2)\n"), "{text}");
+    assert_level_is_stated_only_in_the_facts_line(&text);
     assert!(text.contains("## False alarms and what to do"), "{text}");
     assert!(text.contains("## What it misses, by design"), "{text}");
 }
@@ -118,8 +134,20 @@ fn explain_knows_the_rules_about_allow_comments_that_a_finding_points_to() {
 
         assert_eq!(output.status.code(), Some(0), "{slug}");
         let text = String::from_utf8(output.stdout).unwrap();
+        assert!(
+            text.starts_with("always on, in no pack\n\n"),
+            "{slug}: {text}"
+        );
         assert!(text.contains("proctor: allow"), "{slug}: {text}");
+        assert!(!text.contains("recommended level"), "{slug}: {text}");
     }
+}
+
+#[test]
+fn the_prose_of_r1_does_not_state_a_recommended_level_either() {
+    assert_level_is_stated_only_in_the_facts_line(
+        &String::from_utf8(explain("no-swallowed-error").stdout).unwrap(),
+    );
 }
 
 #[test]
@@ -239,6 +267,8 @@ fn assert_explanation_repeats_summary_and_fix(slug: &str, source: &str) {
     let fix = message.split_once("; fix: ").unwrap().1;
 
     let text = String::from_utf8(explain(slug).stdout).unwrap();
+    // The facts line and a blank line come first (docs/design/packs.md).
+    let text = text.split_once("\n\n").unwrap().1;
 
     // The summary is the line after the title.
     let summary_line = text.lines().nth(2).unwrap();

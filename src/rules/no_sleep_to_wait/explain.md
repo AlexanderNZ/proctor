@@ -2,7 +2,7 @@
 
 A call pauses for a fixed time instead of waiting for the thing it needs.
 
-Recommended level: `flagged`. The rule points a person at code that waits for a fixed time, and the person judges whether the wait is right. Run it as `report-only` for about a week in a new repository, read the log, and move it to `flagged` if fewer than one finding in ten is a false alarm.
+The rule points a person at code that waits for a fixed time, and the person judges whether the wait is right. In a new repository, run it as `report-only` for about a week, read the log, and raise its level if fewer than one finding in ten is a false alarm.
 
 ## What it catches
 

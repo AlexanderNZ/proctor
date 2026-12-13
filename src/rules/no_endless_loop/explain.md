@@ -2,7 +2,7 @@
 
 A loop is written to run forever.
 
-Recommended level: `flagged`. The rule points a person at loops that look endless, and the person judges. It is not `required`, because a pattern cannot tell a loop that must run until shutdown from a loop that hangs, and because rewriting `loop { … break }` as `while !done { … }` removes the finding without adding a limit. Run it as `report-only` for about a week in a new repository, read the log, and move it to `flagged` if fewer than one finding in ten is a false alarm.
+The rule points a person at loops that look endless, and the person judges. A pattern cannot tell a loop that must run until shutdown from a loop that hangs, and rewriting `loop { … break }` as `while !done { … }` removes the finding without adding a limit. In a new repository, run it as `report-only` for about a week, read the log, and raise its level if fewer than one finding in ten is a false alarm.
 
 ## What it catches
 
@@ -39,7 +39,7 @@ A loop with no limit works in a demo. When the condition that ends it never come
 
 ## What it misses, by design
 
-- `while !done`, `while let Some(job) = queue.recv()` and `while (it.hasNext())` can also run forever, and a pattern cannot tell. So rewriting `loop { … break }` as `while !done { … }` removes the finding without adding a limit. That is why the recommended level is `flagged`.
+- `while !done`, `while let Some(job) = queue.recv()` and `while (it.hasNext())` can also run forever, and a pattern cannot tell. So rewriting `loop { … break }` as `while !done { … }` removes the finding without adding a limit. That is why a person judges each finding.
 - Recursion with no base case.
 - In Rust, code inside a macro call, such as `tokio::select! { .. }`, reaches the syntax tree as plain tokens, so a loop in a macro is not seen. This holds for every rule.
 

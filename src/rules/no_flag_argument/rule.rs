@@ -1,8 +1,9 @@
 //! The name, words and patterns of F2 `no-flag-argument`.
 
+use crate::finding::Level;
 use crate::language::Language;
 use crate::pattern::{LanguagePattern, OffendingCode};
-use crate::rules::{AgentWords, RuleKind, RuleSpec};
+use crate::rules::{AgentWords, CORE, Membership, RuleKind, RuleSpec};
 
 pub const RULE: RuleSpec = RuleSpec {
     id: "no-flag-argument",
@@ -15,6 +16,11 @@ pub const RULE: RuleSpec = RuleSpec {
         message: "this function does two different things chosen by a boolean argument",
         fix: "split it into two functions whose names say what each does; if callers pass a computed value, not `true` or `false`, say so in your report",
     },
+    membership: Some(Membership {
+        pack: CORE,
+        edition: 1,
+        recommended: Level::Flagged,
+    }),
     kind: RuleKind::Pattern(&[
         LanguagePattern {
             language: Language::Rust,

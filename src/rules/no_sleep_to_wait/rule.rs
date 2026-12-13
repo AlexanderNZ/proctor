@@ -1,8 +1,9 @@
 //! The name, words and patterns of F7 `no-sleep-to-wait`.
 
+use crate::finding::Level;
 use crate::language::Language;
 use crate::pattern::{LanguagePattern, OffendingCode};
-use crate::rules::{AgentWords, RuleKind, RuleSpec};
+use crate::rules::{AgentWords, CORE, Membership, RuleKind, RuleSpec};
 
 pub const RULE: RuleSpec = RuleSpec {
     id: "no-sleep-to-wait",
@@ -15,6 +16,11 @@ pub const RULE: RuleSpec = RuleSpec {
         message: "this call pauses for a fixed time",
         fix: "wait for the thing itself, such as a channel, a signal or a condition; if the pause is deliberate, such as a backoff between retries or a rate limit, say so in your report",
     },
+    membership: Some(Membership {
+        pack: CORE,
+        edition: 1,
+        recommended: Level::Flagged,
+    }),
     kind: RuleKind::Pattern(&[
         LanguagePattern {
             language: Language::Rust,
