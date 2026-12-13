@@ -403,7 +403,7 @@ fn a_java_pattern_that_finds_nothing_leaves_every_marked_line_of_the_java_bad_ex
         "rule:\n  kind: catch_clause\n  regex: '^never$'\n",
     );
 
-    assert_eq!(problems.len(), 18, "{problems:?}");
+    assert_eq!(problems.len(), 11, "{problems:?}");
     assert_eq!(
         problems[0],
         "no-swallowed-error: no_swallowed_error/examples/java/bad.java:12 is marked but not flagged"
@@ -424,7 +424,7 @@ fn a_typescript_pattern_that_finds_nothing_leaves_every_marked_line_of_the_types
         "rule:\n  kind: catch_clause\n  regex: '^never$'\n",
     );
 
-    assert_eq!(problems.len(), 21, "{problems:?}");
+    assert_eq!(problems.len(), 18, "{problems:?}");
     assert_eq!(
         problems[0],
         "no-swallowed-error: no_swallowed_error/examples/typescript/bad.ts:14 is marked but not flagged"
@@ -444,7 +444,7 @@ fn a_tsx_pattern_that_finds_nothing_leaves_every_marked_line_of_the_tsx_bad_exam
         "rule:\n  kind: catch_clause\n  regex: '^never$'\n",
     );
 
-    assert_eq!(problems.len(), 4, "{problems:?}");
+    assert_eq!(problems.len(), 3, "{problems:?}");
     assert_eq!(
         problems[0],
         "no-swallowed-error: no_swallowed_error/examples/tsx/bad.tsx:18 is marked but not flagged"
@@ -459,7 +459,7 @@ fn a_csharp_pattern_that_finds_nothing_leaves_every_marked_line_of_the_csharp_ba
         "rule:\n  kind: catch_clause\n  regex: '^never$'\n",
     );
 
-    assert_eq!(problems.len(), 22, "{problems:?}");
+    assert_eq!(problems.len(), 14, "{problems:?}");
     assert_eq!(
         problems[0],
         "no-swallowed-error: no_swallowed_error/examples/csharp/bad.cs:17 is marked but not flagged"

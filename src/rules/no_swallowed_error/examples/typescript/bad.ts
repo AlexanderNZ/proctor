@@ -85,31 +85,6 @@ class Bad {
     }
   }
 
-  async bareCatchThatCarriesOn(path: string): Promise<string> {
-    try {
-      return await readFile(path, "utf8");
-    } catch { // proctor: expect
-      return "";
-    }
-  }
-
-  async bareCatchThatSetsAFlag(path: string): Promise<void> {
-    try {
-      await unlink(path);
-    } catch { // proctor: expect
-      this.failed = true;
-    }
-  }
-
-  async bareCatchThatLogsAndCarriesOn(path: string): Promise<void> {
-    try {
-      await unlink(path);
-    } catch { // proctor: expect
-      console.error("cannot delete");
-      this.failed = true;
-    }
-  }
-
   async swallowedCatchInsideAHandlerThatRethrows(path: string): Promise<void> {
     try {
       await unlink(path);

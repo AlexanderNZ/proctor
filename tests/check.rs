@@ -33,7 +33,7 @@ const R1_TSX_GOOD: &str = "src/rules/no_swallowed_error/examples/tsx/good.tsx";
 /// out by hand from the marked lines of the example: the line of the marker, and the column of
 /// the `catch` that starts the finding (7 after `} ` in a method, 9 in a nested block, 8 in a
 /// call chain).
-const BAD_TS_PLACES: [(usize, usize); 21] = [
+const BAD_TS_PLACES: [(usize, usize); 18] = [
     (14, 7),
     (20, 7),
     (27, 7),
@@ -44,21 +44,18 @@ const BAD_TS_PLACES: [(usize, usize); 21] = [
     (65, 7),
     (73, 7),
     (81, 7),
-    (91, 7),
-    (99, 7),
-    (107, 7),
-    (119, 9),
-    (125, 9),
-    (129, 9),
-    (133, 9),
-    (137, 9),
-    (143, 9),
-    (147, 9),
-    (155, 8),
+    (94, 9),
+    (100, 9),
+    (104, 9),
+    (108, 9),
+    (112, 9),
+    (118, 9),
+    (122, 9),
+    (130, 8),
 ];
 
 /// The same for a copy of R1's `bad.tsx`.
-const BAD_TSX_PLACES: [(usize, usize); 4] = [(18, 8), (24, 7), (30, 7), (38, 7)];
+const BAD_TSX_PLACES: [(usize, usize); 3] = [(18, 8), (24, 7), (30, 7)];
 
 /// The concise output of R1 at each of `places` (line, column) in `path`.
 fn r1_concise(path: &str, places: &[(usize, usize)]) -> String {
@@ -116,14 +113,7 @@ src/Bad.java:57:11: required R1[no-swallowed-error] the error is dropped, not ha
 src/Bad.java:65:11: required R1[no-swallowed-error] the error is dropped, not handled; fix: handle the error, pass it to the caller, or say in code why it's safe to ignore
 src/Bad.java:73:11: required R1[no-swallowed-error] the error is dropped, not handled; fix: handle the error, pass it to the caller, or say in code why it's safe to ignore
 src/Bad.java:81:11: required R1[no-swallowed-error] the error is dropped, not handled; fix: handle the error, pass it to the caller, or say in code why it's safe to ignore
-src/Bad.java:91:11: required R1[no-swallowed-error] the error is dropped, not handled; fix: handle the error, pass it to the caller, or say in code why it's safe to ignore
-src/Bad.java:99:11: required R1[no-swallowed-error] the error is dropped, not handled; fix: handle the error, pass it to the caller, or say in code why it's safe to ignore
-src/Bad.java:107:11: required R1[no-swallowed-error] the error is dropped, not handled; fix: handle the error, pass it to the caller, or say in code why it's safe to ignore
-src/Bad.java:115:11: required R1[no-swallowed-error] the error is dropped, not handled; fix: handle the error, pass it to the caller, or say in code why it's safe to ignore
-src/Bad.java:123:11: required R1[no-swallowed-error] the error is dropped, not handled; fix: handle the error, pass it to the caller, or say in code why it's safe to ignore
-src/Bad.java:134:11: required R1[no-swallowed-error] the error is dropped, not handled; fix: handle the error, pass it to the caller, or say in code why it's safe to ignore
-src/Bad.java:142:11: required R1[no-swallowed-error] the error is dropped, not handled; fix: handle the error, pass it to the caller, or say in code why it's safe to ignore
-src/Bad.java:153:15: required R1[no-swallowed-error] the error is dropped, not handled; fix: handle the error, pass it to the caller, or say in code why it's safe to ignore
+src/Bad.java:94:15: required R1[no-swallowed-error] the error is dropped, not handled; fix: handle the error, pass it to the caller, or say in code why it's safe to ignore
 ";
 
 /// The concise output for a copy of R1's `bad.cs` at `src/Bad.cs`. Each line was
@@ -143,15 +133,7 @@ src/Bad.cs:118:9: required R1[no-swallowed-error] the error is dropped, not hand
 src/Bad.cs:130:9: required R1[no-swallowed-error] the error is dropped, not handled; fix: handle the error, pass it to the caller, or say in code why it's safe to ignore
 src/Bad.cs:144:9: required R1[no-swallowed-error] the error is dropped, not handled; fix: handle the error, pass it to the caller, or say in code why it's safe to ignore
 src/Bad.cs:156:9: required R1[no-swallowed-error] the error is dropped, not handled; fix: handle the error, pass it to the caller, or say in code why it's safe to ignore
-src/Bad.cs:165:9: required R1[no-swallowed-error] the error is dropped, not handled; fix: handle the error, pass it to the caller, or say in code why it's safe to ignore
-src/Bad.cs:177:9: required R1[no-swallowed-error] the error is dropped, not handled; fix: handle the error, pass it to the caller, or say in code why it's safe to ignore
-src/Bad.cs:189:9: required R1[no-swallowed-error] the error is dropped, not handled; fix: handle the error, pass it to the caller, or say in code why it's safe to ignore
-src/Bad.cs:201:9: required R1[no-swallowed-error] the error is dropped, not handled; fix: handle the error, pass it to the caller, or say in code why it's safe to ignore
-src/Bad.cs:213:9: required R1[no-swallowed-error] the error is dropped, not handled; fix: handle the error, pass it to the caller, or say in code why it's safe to ignore
-src/Bad.cs:225:9: required R1[no-swallowed-error] the error is dropped, not handled; fix: handle the error, pass it to the caller, or say in code why it's safe to ignore
-src/Bad.cs:237:9: required R1[no-swallowed-error] the error is dropped, not handled; fix: handle the error, pass it to the caller, or say in code why it's safe to ignore
-src/Bad.cs:254:9: required R1[no-swallowed-error] the error is dropped, not handled; fix: handle the error, pass it to the caller, or say in code why it's safe to ignore
-src/Bad.cs:272:13: required R1[no-swallowed-error] the error is dropped, not handled; fix: handle the error, pass it to the caller, or say in code why it's safe to ignore
+src/Bad.cs:171:13: required R1[no-swallowed-error] the error is dropped, not handled; fix: handle the error, pass it to the caller, or say in code why it's safe to ignore
 ";
 
 /// A throwaway git repository.

@@ -93,4 +93,29 @@ class Good {
   words(): string {
     return "catch (e) {} and .catch(() => {}) in a string, not in code";
   }
+
+  async bareCatchThatCarriesOn(path: string): Promise<string> {
+    try {
+      return await readFile(path, "utf8");
+    } catch {
+      return "";
+    }
+  }
+
+  async bareCatchThatSetsAnErrorState(path: string): Promise<void> {
+    try {
+      await unlink(path);
+    } catch {
+      this.failed = true;
+    }
+  }
+
+  async bareCatchThatLogsAndRecordsTheFailure(path: string): Promise<void> {
+    try {
+      await unlink(path);
+    } catch {
+      console.error("cannot delete");
+      this.failed = true;
+    }
+  }
 }

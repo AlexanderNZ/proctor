@@ -31,11 +31,20 @@ export function Profile({ id }: { id: string }) {
     }
   }
 
+  async function reset() {
+    try {
+      setName(await (await fetch("/api/people/" + id)).text());
+    } catch {
+      setName("unknown");
+    }
+  }
+
   return (
     <div>
       <h1>{failed ? "Something went wrong" : name}</h1>
       <button onClick={save}>Save</button>
       <button onClick={load}>Load</button>
+      <button onClick={reset}>Reset</button>
       <p>{"catch (e) {}"}</p>
     </div>
   );

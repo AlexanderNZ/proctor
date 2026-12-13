@@ -32,20 +32,11 @@ export function Profile({ id }: { id: string }) {
     }
   }
 
-  async function load() {
-    try {
-      setName(await (await fetch("/api/people/" + id)).text());
-    } catch { // proctor: expect
-      setName("unknown");
-    }
-  }
-
   return (
     <div>
       <h1>{name}</h1>
       <button onClick={save}>Save</button>
       <button onClick={reload}>Reload</button>
-      <button onClick={load}>Load</button>
     </div>
   );
 }

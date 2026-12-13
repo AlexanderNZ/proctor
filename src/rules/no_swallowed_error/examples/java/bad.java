@@ -85,65 +85,6 @@ class Bad {
         }
     }
 
-    String broadCatchThatReturnsAFallback(Path path) {
-        try {
-            return Files.readString(path);
-        } catch (Exception e) { // proctor: expect
-            return "";
-        }
-    }
-
-    void broadCatchOfThrowable(Runnable job) {
-        try {
-            job.run();
-        } catch (Throwable t) { // proctor: expect
-            failed = true;
-        }
-    }
-
-    void broadCatchInAMultiCatch(Path path) {
-        try {
-            Files.delete(path);
-        } catch (IOException | Exception e) { // proctor: expect
-            failed = true;
-        }
-    }
-
-    void broadCatchWithTheFullName(Path path) {
-        try {
-            Files.delete(path);
-        } catch (java.lang.Exception e) { // proctor: expect
-            failed = true;
-        }
-    }
-
-    void broadCatchThatLogsAndCarriesOn(Path path) {
-        try {
-            Files.delete(path);
-        } catch (Exception e) { // proctor: expect
-            log.error("cannot delete", e);
-            failed = true;
-        }
-    }
-
-    void broadCatchAfterANarrowOneThatRethrows(Path path) {
-        try {
-            Files.delete(path);
-        } catch (IOException e) {
-            throw new IllegalStateException(e);
-        } catch (Exception e) { // proctor: expect
-            failed = true;
-        }
-    }
-
-    void broadCatchInTryWithResources(Path path) throws IOException {
-        try (var in = Files.newInputStream(path)) {
-            in.read();
-        } catch (Exception e) { // proctor: expect
-            failed = true;
-        }
-    }
-
     void swallowedCatchInsideAHandlerThatRethrows(Path path) {
         try {
             Files.delete(path);

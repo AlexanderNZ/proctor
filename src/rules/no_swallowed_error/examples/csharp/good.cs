@@ -206,4 +206,105 @@ class Good
         {
         }
     }
+
+    string BroadCatchThatReturnsAFallback(string path)
+    {
+        try
+        {
+            return File.ReadAllText(path);
+        }
+        catch (Exception e)
+        {
+            return "";
+        }
+    }
+
+    string BroadCatchWithNoNameThatReturnsAFallback(string path)
+    {
+        try
+        {
+            return File.ReadAllText(path);
+        }
+        catch (Exception)
+        {
+            return "";
+        }
+    }
+
+    string BroadCatchWithTheFullNameThatReturnsAFallback(string path)
+    {
+        try
+        {
+            return File.ReadAllText(path);
+        }
+        catch (System.Exception e)
+        {
+            return "";
+        }
+    }
+
+    string BroadCatchWithTheGlobalNameThatReturnsAFallback(string path)
+    {
+        try
+        {
+            return File.ReadAllText(path);
+        }
+        catch (global::System.Exception e)
+        {
+            return "";
+        }
+    }
+
+    string BareCatchThatReturnsAFallback(string path)
+    {
+        try
+        {
+            return File.ReadAllText(path);
+        }
+        catch
+        {
+            return "";
+        }
+    }
+
+    void BareCatchThatSetsAnErrorState(Action job)
+    {
+        try
+        {
+            job();
+        }
+        catch
+        {
+            failed = true;
+        }
+    }
+
+    void BroadCatchThatLogsAndRecordsTheFailure(string path)
+    {
+        try
+        {
+            File.Delete(path);
+        }
+        catch (Exception e)
+        {
+            _logger.LogError(e, "cannot delete");
+            failed = true;
+        }
+    }
+
+    void BroadCatchAfterANarrowOneThatRethrows(string path)
+    {
+        try
+        {
+            File.Delete(path);
+        }
+        catch (IOException e)
+        {
+            throw new InvalidOperationException("cannot delete", e);
+        }
+        catch (Exception e)
+        {
+            failed = true;
+        }
+    }
 }

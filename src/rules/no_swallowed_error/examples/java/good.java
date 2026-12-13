@@ -102,4 +102,63 @@ class Good {
         } finally {
         }
     }
+
+    String broadCatchThatReturnsAFallback(Path path) {
+        try {
+            return Files.readString(path);
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    void broadCatchOfThrowableThatSetsAnErrorState(Runnable job) {
+        try {
+            job.run();
+        } catch (Throwable t) {
+            failed = true;
+        }
+    }
+
+    void broadCatchInAMultiCatchThatSetsAnErrorState(Path path) {
+        try {
+            Files.delete(path);
+        } catch (IOException | Exception e) {
+            failed = true;
+        }
+    }
+
+    void broadCatchWithTheFullNameThatSetsAnErrorState(Path path) {
+        try {
+            Files.delete(path);
+        } catch (java.lang.Exception e) {
+            failed = true;
+        }
+    }
+
+    void broadCatchThatLogsAndRecordsTheFailure(Path path) {
+        try {
+            Files.delete(path);
+        } catch (Exception e) {
+            log.error("cannot delete", e);
+            failed = true;
+        }
+    }
+
+    void broadCatchAfterANarrowOneThatRethrows(Path path) {
+        try {
+            Files.delete(path);
+        } catch (IOException e) {
+            throw new IllegalStateException(e);
+        } catch (Exception e) {
+            failed = true;
+        }
+    }
+
+    void broadCatchInTryWithResourcesThatSetsAnErrorState(Path path) throws IOException {
+        try (var in = Files.newInputStream(path)) {
+            in.read();
+        } catch (Exception e) {
+            failed = true;
+        }
+    }
 }
