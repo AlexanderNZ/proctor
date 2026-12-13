@@ -2578,6 +2578,43 @@ fn a_reviewed_edition_later_than_the_pack_is_accepted() {
     assert_eq!(code, Some(1));
 }
 
+const AHEAD_NOTE: &str =
+    "proctor: packs.core.reviewed is 3, and this proctor's core is at edition 1\n";
+
+#[test]
+fn a_reviewed_ahead_of_this_proctor_prints_its_note_once_on_stderr_before_the_summary() {
+    let repo = Repo::with_config("[packs]\ncore = { level = \"required\", reviewed = 3 }\n");
+    repo.track("src/lib.rs", THREE_RULES);
+
+    let output = repo.check(&["--format", "concise"]);
+
+    let text = stderr(&output);
+    assert!(text.starts_with(AHEAD_NOTE), "{text}");
+    assert_eq!(text.matches("reviewed is 3").count(), 1, "{text}");
+    assert!(!stdout(&output).contains("reviewed"), "{}", stdout(&output));
+}
+
+#[test]
+fn a_reviewed_ahead_of_this_proctor_prints_no_note_with_the_agent_format() {
+    let repo = Repo::with_config("[packs]\ncore = { level = \"required\", reviewed = 3 }\n");
+    repo.track("src/lib.rs", THREE_RULES);
+
+    let output = repo.check(&["--format", "agent"]);
+
+    assert!(!stderr(&output).contains("reviewed"), "{}", stderr(&output));
+    assert_eq!(output.status.code(), Some(1));
+}
+
+#[test]
+fn a_reviewed_equal_to_the_edition_prints_no_note() {
+    let repo = Repo::with_config(&core_at("required", ""));
+    repo.track("src/lib.rs", THREE_RULES);
+
+    let output = repo.check(&["--format", "concise"]);
+
+    assert!(!stderr(&output).contains("reviewed"), "{}", stderr(&output));
+}
+
 #[test]
 fn a_pack_at_report_only_still_gives_a_required_finding_for_an_allow_comment_with_no_reason() {
     let repo = Repo::with_config(&core_at("report-only", ""));

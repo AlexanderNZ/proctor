@@ -138,9 +138,24 @@ pub fn run(cwd: &Path, options: Options, environment: &Environment) -> Report {
         .collect();
     Report {
         stdout: output::render(options.format, &printed),
-        stderr: warning + &output::summary(&findings, sources.len(), started.elapsed()),
+        stderr: notes_text(options.format, &settings.notes)
+            + &warning
+            + &output::summary(&findings, sources.len(), started.elapsed()),
         exit_code: u8::from(blocking),
     }
+}
+
+/// The pack notes as text for stderr, one line each. The `agent` format gets none: a
+/// rule on trial is silent to an agent, and choosing a level is a person's call
+/// (docs/design/packs.md, "A rule that arrives later").
+fn notes_text(format: Format, notes: &[String]) -> String {
+    if format == Format::Agent {
+        return String::new();
+    }
+    notes
+        .iter()
+        .flat_map(|note| [note.as_str(), "\n"])
+        .collect()
 }
 
 /// Append the report-only findings to the findings log. Nothing is written,
@@ -308,6 +323,24 @@ mod tests {
             language: Language::Rust,
             text: text.to_owned(),
         }
+    }
+
+    #[test]
+    fn a_pack_note_is_one_line_on_stderr_in_every_format_but_agent() {
+        let notes = [
+            "proctor: core is at edition 2 and you reviewed edition 1.".to_owned(),
+            "proctor: packs.other.reviewed is 4, and this proctor's other is at edition 1"
+                .to_owned(),
+        ];
+
+        for format in [Format::Full, Format::Concise, Format::Jsonl, Format::Sarif] {
+            assert_eq!(
+                notes_text(format, &notes),
+                "proctor: core is at edition 2 and you reviewed edition 1.\nproctor: packs.other.reviewed is 4, and this proctor's other is at edition 1\n",
+                "{format:?}"
+            );
+        }
+        assert_eq!(notes_text(Format::Agent, &notes), "");
     }
 
     #[test]

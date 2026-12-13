@@ -337,7 +337,10 @@ mod tests {
             rule_in("b", "core", 3, Level::Required),
         ];
 
-        assert!(broken_by(&rules).is_err());
+        assert_eq!(
+            broken_by(&rules),
+            Err("core edition 2 holds 0 rules; each edition after the first holds one".to_owned())
+        );
     }
 
     #[test]
@@ -348,7 +351,10 @@ mod tests {
             rule_in("c", "core", 2, Level::Flagged),
         ];
 
-        assert!(broken_by(&rules).is_err());
+        assert_eq!(
+            broken_by(&rules),
+            Err("core edition 2 holds 2 rules; each edition after the first holds one".to_owned())
+        );
     }
 
     #[test]

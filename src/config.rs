@@ -296,6 +296,9 @@ pub struct CheckConfig {
     pub rules: Vec<EnabledRule>,
     /// The packs that the repository switched on, in the order of [`PACKS`].
     pub packs: Vec<PackSwitch>,
+    /// The notes about the packs for stderr, one line for each pack that needs one
+    /// (`pack_notes`). They are text without a line break.
+    pub notes: Vec<String>,
     /// The files that `check` skips.
     pub exclude: ExcludedPaths,
 }
@@ -337,6 +340,7 @@ pub fn check_config(repository_file: &Path) -> Result<CheckConfig, CheckConfigEr
             return Ok(CheckConfig {
                 rules: Vec::new(),
                 packs: Vec::new(),
+                notes: Vec::new(),
                 exclude: ExcludedPaths::none(),
             });
         }
@@ -356,9 +360,11 @@ pub fn check_config(repository_file: &Path) -> Result<CheckConfig, CheckConfigEr
         .iter()
         .filter_map(|rule| level_of(rule, &named, &packs).map(|level| EnabledRule { rule, level }))
         .collect();
+    let notes = pack_notes(REGISTRY, &named, &packs);
     Ok(CheckConfig {
         rules,
         packs,
+        notes,
         exclude,
     })
 }
@@ -524,20 +530,331 @@ fn pack_switch(pack: &'static PackSpec, line: &toml::Value) -> Result<PackSwitch
     })
 }
 
-/// The level that `rule` runs at, or `None` when it does not run. The first line that
-/// applies decides (docs/design/packs.md, "The level of one rule"):
+/// How the configuration treats one rule: the level that it runs at, or `None` when it
+/// does not run, and whether it runs on trial.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Standing {
+    level: Option<Level>,
+    on_trial: bool,
+}
+
+/// The standing of `rule`. The first line that applies decides (docs/design/packs.md,
+/// "The level of one rule"):
 ///
-/// 1. A `[rules]` line names the rule: that level, or `off`.
-/// 2. Its pack is on: the lower of the level of the pack and the recommended level of the
+/// 1. A `[rules]` line names the rule: that level, or `off`. It is never on trial.
+/// 2. Its pack is on, and the edition of the rule is later than `reviewed`: `report-only`,
+///    on trial.
+/// 3. Its pack is on: the lower of the level of the pack and the recommended level of the
 ///    rule.
-/// 3. Otherwise the rule does not run.
-fn level_of(rule: &RuleSpec, named: &[RuleLine], packs: &[PackSwitch]) -> Option<Level> {
+/// 4. Otherwise the rule does not run.
+fn standing(rule: &RuleSpec, named: &[RuleLine], packs: &[PackSwitch]) -> Standing {
+    let off = Standing {
+        level: None,
+        on_trial: false,
+    };
     if let Some((_, level)) = named.iter().find(|(other, _)| other.id == rule.id) {
-        return *level;
+        return Standing {
+            level: *level,
+            on_trial: false,
+        };
     }
-    let membership = rule.membership?;
-    let switch = packs
+    let Some(membership) = rule.membership else {
+        return off;
+    };
+    let Some(switch) = packs
         .iter()
-        .find(|switch| switch.pack.name == membership.pack)?;
-    Some(switch.level.lower(membership.recommended))
+        .find(|switch| switch.pack.name == membership.pack)
+    else {
+        return off;
+    };
+    if membership.edition > switch.reviewed {
+        return Standing {
+            level: Some(Level::ReportOnly),
+            on_trial: true,
+        };
+    }
+    Standing {
+        level: Some(switch.level.lower(membership.recommended)),
+        on_trial: false,
+    }
+}
+
+/// The level that `rule` runs at, or `None` when it does not run.
+fn level_of(rule: &RuleSpec, named: &[RuleLine], packs: &[PackSwitch]) -> Option<Level> {
+    standing(rule, named, packs).level
+}
+
+/// The notes for stderr about the packs that are on, one line for each pack that needs one,
+/// in the order of the packs (docs/design/packs.md, "A rule that arrives later"):
+/// a pack with rules on trial, and a pack that `reviewed` is ahead of. The rules of
+/// `registry` say the edition of each pack.
+fn pack_notes(registry: &[RuleSpec], named: &[RuleLine], packs: &[PackSwitch]) -> Vec<String> {
+    packs
+        .iter()
+        .filter_map(|switch| {
+            let name = switch.pack.name;
+            let edition = switch.pack.edition(registry);
+            if switch.reviewed > edition {
+                return Some(format!(
+                    "proctor: packs.{name}.{PACK_REVIEWED_KEY} is {}, and this proctor's {name} is at edition {edition}",
+                    switch.reviewed
+                ));
+            }
+            let on_trial: Vec<&str> = registry
+                .iter()
+                .filter(|rule| {
+                    rule.membership
+                        .is_some_and(|membership| membership.pack == name)
+                        && standing(rule, named, packs).on_trial
+                })
+                .map(|rule| rule.id)
+                .collect();
+            if on_trial.is_empty() {
+                return None;
+            }
+            Some(format!(
+                "proctor: {name} is at edition {edition} and you reviewed edition {}. On trial, running report-only: {}. See its findings with `proctor check --include-report-only`, then set packs.{name}.{PACK_REVIEWED_KEY} = {edition}",
+                switch.reviewed,
+                on_trial.join(", ")
+            ))
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    //! Unit tests of pure functions: the standing of a rule and the pack notes take the
+    //! configuration and the registry as arguments, so a test can hand them a registry with
+    //! a second edition, which no real pack has yet (docs/design/packs.md, "How we'll know
+    //! it works").
+
+    use super::*;
+    use crate::rules::{Membership, no_swallowed_error};
+
+    static CORE_PACK: PackSpec = PackSpec {
+        name: "core",
+        purpose: "",
+        needs: "",
+    };
+    static OTHER_PACK: PackSpec = PackSpec {
+        name: "other",
+        purpose: "",
+        needs: "",
+    };
+
+    /// A rule with the slug `id`, in `pack` at `edition`, recommended at `recommended`.
+    fn rule_in(
+        id: &'static str,
+        pack: &'static str,
+        edition: u32,
+        recommended: Level,
+    ) -> &'static RuleSpec {
+        Box::leak(Box::new(RuleSpec {
+            id,
+            membership: Some(Membership {
+                pack,
+                edition,
+                recommended,
+            }),
+            ..no_swallowed_error::rule::RULE
+        }))
+    }
+
+    fn switch(pack: &'static PackSpec, level: Level, reviewed: u32) -> PackSwitch {
+        PackSwitch {
+            pack,
+            level,
+            reviewed,
+        }
+    }
+
+    /// The registry of the tests: `core` has edition 1 with `old` and `old-2`, edition 2
+    /// with `new` and edition 3 with `newest`. `other` has only edition 1, with `lone`.
+    fn registry() -> Vec<RuleSpec> {
+        let copy = |rule: &'static RuleSpec| RuleSpec {
+            id: rule.id,
+            membership: rule.membership,
+            ..no_swallowed_error::rule::RULE
+        };
+        [
+            rule_in("old", "core", 1, Level::Required),
+            rule_in("old-2", "core", 1, Level::Flagged),
+            rule_in("new", "core", 2, Level::Required),
+            rule_in("newest", "core", 3, Level::Flagged),
+            rule_in("lone", "other", 1, Level::Flagged),
+        ]
+        .map(copy)
+        .into()
+    }
+
+    fn rule<'a>(registry: &'a [RuleSpec], id: &str) -> &'a RuleSpec {
+        registry.iter().find(|rule| rule.id == id).unwrap()
+    }
+
+    fn standing_of(id: &str, named: &[RuleLine], packs: &[PackSwitch]) -> (Option<Level>, bool) {
+        let registry = registry();
+        let standing = standing(rule(&registry, id), named, packs);
+        (standing.level, standing.on_trial)
+    }
+
+    /// A `[rules]` line for the rule `id` of `registry()`. The registry is leaked so the
+    /// line can hold a `'static` rule, as the line of a real `[rules]` table does.
+    fn named(id: &str, level: Option<Level>) -> RuleLine {
+        let registry: &'static [RuleSpec] = Box::leak(registry().into_boxed_slice());
+        (rule(registry, id), level)
+    }
+
+    #[test]
+    fn a_rule_later_than_reviewed_runs_report_only_on_trial_whatever_the_ceiling() {
+        for ceiling in [Level::Required, Level::Flagged, Level::ReportOnly] {
+            let packs = [switch(&CORE_PACK, ceiling, 1)];
+            assert_eq!(
+                standing_of("new", &[], &packs),
+                (Some(Level::ReportOnly), true),
+                "{ceiling:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn every_edition_after_reviewed_is_on_trial_and_none_before_or_at_it() {
+        let packs = [switch(&CORE_PACK, Level::Required, 2)];
+
+        assert_eq!(
+            standing_of("old", &[], &packs),
+            (Some(Level::Required), false)
+        );
+        assert_eq!(
+            standing_of("new", &[], &packs),
+            (Some(Level::Required), false)
+        );
+        assert_eq!(
+            standing_of("newest", &[], &packs),
+            (Some(Level::ReportOnly), true)
+        );
+    }
+
+    #[test]
+    fn a_rule_at_or_before_reviewed_runs_at_the_lower_of_the_ceiling_and_its_recommended_level() {
+        let required = [switch(&CORE_PACK, Level::Required, 3)];
+        let flagged = [switch(&CORE_PACK, Level::Flagged, 3)];
+
+        assert_eq!(standing_of("old", &[], &required).0, Some(Level::Required));
+        assert_eq!(standing_of("old-2", &[], &required).0, Some(Level::Flagged));
+        assert_eq!(standing_of("old", &[], &flagged).0, Some(Level::Flagged));
+    }
+
+    #[test]
+    fn a_rules_line_beats_the_trial_and_the_rule_is_then_not_on_trial() {
+        let packs = [switch(&CORE_PACK, Level::Required, 1)];
+
+        for level in [Level::Required, Level::Flagged, Level::ReportOnly] {
+            assert_eq!(
+                standing_of("new", &[named("new", Some(level))], &packs),
+                (Some(level), false)
+            );
+        }
+        assert_eq!(
+            standing_of("new", &[named("new", None)], &packs),
+            (None, false)
+        );
+    }
+
+    #[test]
+    fn a_rule_of_a_pack_that_is_not_on_does_not_run_and_is_not_on_trial() {
+        let packs = [switch(&OTHER_PACK, Level::Required, 1)];
+
+        assert_eq!(standing_of("new", &[], &packs), (None, false));
+        assert_eq!(standing_of("new", &[], &[]), (None, false));
+    }
+
+    #[test]
+    fn the_trial_note_names_both_editions_the_rule_and_the_command_that_shows_its_findings() {
+        let packs = [switch(&CORE_PACK, Level::Required, 1)];
+        let registry: Vec<RuleSpec> = registry()
+            .into_iter()
+            .filter(|rule| rule.id != "newest")
+            .collect();
+
+        assert_eq!(
+            pack_notes(&registry, &[], &packs),
+            [
+                "proctor: core is at edition 2 and you reviewed edition 1. On trial, running report-only: new. See its findings with `proctor check --include-report-only`, then set packs.core.reviewed = 2"
+            ]
+        );
+    }
+
+    #[test]
+    fn the_trial_note_lists_every_rule_on_trial_in_the_order_of_the_registry() {
+        let packs = [switch(&CORE_PACK, Level::Flagged, 1)];
+
+        assert_eq!(
+            pack_notes(&registry(), &[], &packs),
+            [
+                "proctor: core is at edition 3 and you reviewed edition 1. On trial, running report-only: new, newest. See its findings with `proctor check --include-report-only`, then set packs.core.reviewed = 3"
+            ]
+        );
+    }
+
+    #[test]
+    fn the_trial_note_stops_listing_a_rule_that_a_rules_line_names() {
+        let packs = [switch(&CORE_PACK, Level::Flagged, 1)];
+
+        let notes = pack_notes(&registry(), &[named("new", Some(Level::Flagged))], &packs);
+        assert_eq!(notes.len(), 1);
+        assert!(
+            notes[0].contains("report-only: newest. See its"),
+            "{}",
+            notes[0]
+        );
+
+        let both = [named("new", None), named("newest", Some(Level::ReportOnly))];
+        assert_eq!(pack_notes(&registry(), &both, &packs), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_pack_with_no_rule_on_trial_gets_no_trial_note() {
+        let packs = [switch(&CORE_PACK, Level::Required, 3)];
+
+        assert_eq!(pack_notes(&registry(), &[], &packs), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_pack_that_is_not_on_gets_no_note_whatever_its_editions() {
+        assert_eq!(pack_notes(&registry(), &[], &[]), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_reviewed_ahead_of_the_edition_of_this_proctor_gets_a_note_with_both_numbers() {
+        let packs = [switch(&CORE_PACK, Level::Required, 5)];
+
+        assert_eq!(
+            pack_notes(&registry(), &[], &packs),
+            ["proctor: packs.core.reviewed is 5, and this proctor's core is at edition 3"]
+        );
+    }
+
+    #[test]
+    fn a_reviewed_equal_to_the_edition_gets_no_note() {
+        let packs = [switch(&CORE_PACK, Level::Required, 3)];
+
+        assert_eq!(pack_notes(&registry(), &[], &packs), Vec::<String>::new());
+    }
+
+    #[test]
+    fn each_pack_that_needs_a_note_gets_one_line_in_the_order_of_the_packs() {
+        let packs = [
+            switch(&CORE_PACK, Level::Required, 1),
+            switch(&OTHER_PACK, Level::Required, 4),
+        ];
+
+        let notes = pack_notes(&registry(), &[], &packs);
+
+        assert_eq!(notes.len(), 2, "{notes:?}");
+        assert!(notes[0].starts_with("proctor: core is at edition 3 and you reviewed edition 1."));
+        assert_eq!(
+            notes[1],
+            "proctor: packs.other.reviewed is 4, and this proctor's other is at edition 1"
+        );
+    }
 }
