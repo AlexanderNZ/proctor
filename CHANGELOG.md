@@ -6,6 +6,8 @@ An entry starts with the subsection `### Consumer impact` when the release needs
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-14
+
 ### Consumer impact
 
 - **Install this release everywhere first** (every machine, CI, and where your harness hooks run) before a repository adds a `[packs]` table, or names one of the new rules in `[rules]` or in an `allow` comment. On a `[packs]` table, an older `proctor check` stops with exit code 2, and its hooks call the file broken and refuse agents' searches and edits in that repository. On a new rule in `[rules]`, an older `proctor check` stops with exit code 2 (the hooks are not affected). An `allow` comment that names a rule an older proctor doesn't know is a `required` finding there.
