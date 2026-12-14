@@ -8,19 +8,19 @@ An entry starts with the subsection `### Consumer impact` when the release needs
 
 ### Consumer impact
 
-- **Install this release everywhere first** (every machine, CI, and where your harness hooks run) before a repository adds a `[packs]` table, or names one of the new rules in `[rules]` or in an `allow` comment. An older proctor stops with exit code 2 on an unknown top-level key or an unknown rule, its hooks call the file broken and refuse agents' searches and edits in that repository, and an `allow` comment that names a rule it doesn't know is a `required` finding.
+- **Install this release everywhere first** (every machine, CI, and where your harness hooks run) before a repository adds a `[packs]` table, or names one of the new rules in `[rules]` or in an `allow` comment. On a `[packs]` table, an older `proctor check` stops with exit code 2, and its hooks call the file broken and refuse agents' searches and edits in that repository. On a new rule in `[rules]`, an older `proctor check` stops with exit code 2 (the hooks are not affected). An `allow` comment that names a rule an older proctor doesn't know is a `required` finding there.
 - **R1 `no-swallowed-error` is narrower in Java, TypeScript and C#.** A `catch` is a finding only when its body is empty, holds only comments, or holds only logging. A catch of every error (`Exception`, `Throwable`, or a bare `catch`) that does real work, such as setting an error state or returning a fallback, is no longer a finding. If you wrote an `allow` comment for such a handler, that comment now suppresses nothing, which is an `allow-suppresses-nothing` finding and always `required`: remove the comment when you upgrade. Rust's R1 is unchanged.
-- **A read-first gate's `paths` or `except` glob that starts with `./` now works.** `./src/**` matches as `src/**`; in 0.2.0 it guarded nothing. Check such a gate: from this release, it refuses the edits it names until the files are read.
-- **A gate glob with `:` as its second character, such as `a:b/**`, is now refused** on every system, because it looks like a Windows drive prefix. The gate is then broken and refuses agents' searches and edits in that repository: rename the glob.
+- **A glob that starts with `./` now matches as the same glob without it.** In 0.2.0 such a glob matched nothing. Check each one: a gate's `paths = ["./src/**"]` now refuses those edits until the files are read; a gate's `except = ["./gen/**"]` now lets those edits through; and `[check] exclude = ["./gen/**"]` now leaves those files out of `proctor check`.
 
 ### Notes
 
 - Four new rules, each off until a repository names it or switches on the `core` pack: R7a `no-endless-loop`, R7b `no-call-without-timeout`, F2 `no-flag-argument` and F7 `no-sleep-to-wait`, in Rust, Java, TypeScript and C# (R7b has no C# pattern: `HttpClient` has a default timeout). `proctor explain <rule>` gives each one's recommended level.
 - Packs: `[packs] core = { level = "…", reviewed = 1 }` switches on every rule of `core`; `proctor packs` shows what a repository could switch on, and `proctor explain core` explains the pack.
 - R1's words changed in every format: its message is now "the error is dropped, not handled", and its fix no longer names Rust's `?`.
-- `proctor explain <rule>` and the SARIF rule help now start with one line that gives the rule's pack, edition and recommended level.
+- `proctor explain <rule>` and the SARIF rule help now start with one line that gives the rule's pack, edition and recommended level (`always on, in no pack` for the three `allow` rules).
+- A gate glob with `:` as its second character, refused as before, now says that it looks like a Windows drive prefix.
 - The error for an unknown top-level key now names three tables (`[rules]`, `[check]` and `[packs]`), so the text of a hook's refusal for such a file changes.
-- F7 checks large TypeScript files in linear time. On a 2,000-file Java and TypeScript repository, `proctor check` with the five rules went from 69 seconds to 9 seconds (measured for #43).
+- F7 checks large TypeScript files in linear time. On a 2,000-file Java and TypeScript repository, `proctor check` with the five rules went from 69 seconds to 9 seconds (measured for pull request #43).
 
 ## [0.2.0] - 2026-12-11
 
