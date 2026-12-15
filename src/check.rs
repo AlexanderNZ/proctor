@@ -1,9 +1,9 @@
 //! `proctor check`: find the files git would commit, run the rules that the
 //! repository turned on, and report (docs/design/check-engine.md).
 //!
-//! Two places touch the outside world. [`sources`] runs a process (`git ls-files`)
-//! and reads source files. `write_log` reads the clock and appends to the findings
-//! log. [`find`] takes plain values.
+//! Three places touch the outside world. [`committable_files`] runs a process
+//! (`git ls-files`). [`sources`] reads source files. `write_log` reads the clock and
+//! appends to the findings log. [`find`] takes plain values.
 
 use std::collections::BTreeSet;
 use std::fmt;
