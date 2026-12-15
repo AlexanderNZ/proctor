@@ -1,10 +1,14 @@
 //! The layer map: the `[layers]` table of the repository file (docs/design/layers.md,
-//! "The layer map"). This module reads the map and checks every row of "The map itself"
-//! that needs no list of files. No rule reads the map yet.
+//! "The layer map"). This module reads the map, checks the rows of "The map itself" that
+//! need no list of files when it reads, and checks the rows that need the list of files
+//! git would commit in [`LayerMap::check_files`]. No rule reads the map yet.
+
+use std::collections::BTreeMap;
 
 use globset::GlobSet;
 
 use crate::config::word_list;
+use crate::language::Language;
 use crate::paths::compile_globs;
 
 /// The top-level key of the table that holds the layers.
@@ -41,14 +45,58 @@ pub struct Layer {
     pub name: String,
     /// The globs of the files in the layer.
     pub paths: GlobSet,
+    /// The `paths` globs as written, in the order of `paths`, for a message.
+    pub path_globs: Vec<String>,
     /// The globs of the files that `paths` matches and that are not in the layer.
     pub except: GlobSet,
+    /// The `except` globs as written, in the order of `except`, for a message.
+    pub except_globs: Vec<String>,
     pub may_import: MayImport,
+}
+
+impl Layer {
+    /// True when `file` is in the layer: its path matches a `paths` glob and no `except` glob.
+    fn holds(&self, file: &str) -> bool {
+        self.paths.is_match(file) && !self.except.is_match(file)
+    }
+
+    /// Each `paths` glob of the layer matches a source file, and each `except` glob takes a
+    /// file out of the layer.
+    fn check_globs_match(&self, files: &[String]) -> Result<(), String> {
+        let at = format!("{LAYERS_KEY}.{}", self.name);
+        let mut path_glob_matches = vec![false; self.path_globs.len()];
+        let mut except_glob_takes = vec![false; self.except_globs.len()];
+        for file in files {
+            if Language::is_source_path(file) {
+                for index in self.paths.matches(file) {
+                    path_glob_matches[index] = true;
+                }
+            }
+            if self.paths.is_match(file) {
+                for index in self.except.matches(file) {
+                    except_glob_takes[index] = true;
+                }
+            }
+        }
+        if let Some(index) = path_glob_matches.iter().position(|matched| !matched) {
+            return Err(format!(
+                "{at}.{PATHS_KEY}: the glob {:?} matches no source file (a file that git would commit, in a language proctor supports or in JavaScript); write the globs of the files that the layer holds",
+                self.path_globs[index]
+            ));
+        }
+        if let Some(index) = except_glob_takes.iter().position(|takes| !takes) {
+            return Err(format!(
+                "{at}.{EXCEPT_KEY}: the glob {:?} takes no file out of the layer; it matches no file that a `{PATHS_KEY}` glob of the layer matches",
+                self.except_globs[index]
+            ));
+        }
+        Ok(())
+    }
 }
 
 /// The `[layers]` table, with every row of "The map itself" that needs no list of files
 /// checked: a value of this type has valid globs and layer names, and each `may-import`
-/// entry names a layer of the map.
+/// entry names a layer of the map. [`LayerMap::check_files`] checks the other rows.
 #[derive(Debug, Clone)]
 pub struct LayerMap {
     /// The layers, in the order of their names.
@@ -88,6 +136,76 @@ impl LayerMap {
         }
         Ok(Self { layers })
     }
+
+    /// Check the map against `files`, every file that git would commit, each one from the
+    /// top of the repository with `/` between folders, in the order of their paths.
+    ///
+    /// # Errors
+    ///
+    /// A message that names the key at fault, when a `paths` glob matches no source file
+    /// (a file in a language proctor supports, or in JavaScript); when an `except` glob
+    /// takes no file out of its layer; when a file is in two layers (the first such file
+    /// names the first two layers); or when a Rust file `x.rs` is in no layer and sits beside
+    /// a folder `x/` that holds a file in a layer.
+    pub fn check_files(&self, files: &[String]) -> Result<(), String> {
+        for layer in &self.layers {
+            layer.check_globs_match(files)?;
+        }
+        let layer_of = self.layer_of_each(files)?;
+        first_files_beside_layer_folders(files, &layer_of)
+    }
+
+    /// The name of the layer that holds each file of `files`, or `None` for a file in no layer.
+    /// A file in two layers is an error.
+    fn layer_of_each<'a>(&'a self, files: &[String]) -> Result<Vec<Option<&'a str>>, String> {
+        files
+            .iter()
+            .map(|file| {
+                let mut holding = self.layers.iter().filter(|layer| layer.holds(file));
+                match (holding.next(), holding.next()) {
+                    (Some(first), Some(second)) => Err(format!(
+                        "{file}: the file is in two layers, `{0}` and `{1}`; narrow {LAYERS_KEY}.{0}.{PATHS_KEY} or {LAYERS_KEY}.{1}.{PATHS_KEY}, or add an `{EXCEPT_KEY}` glob to one of them",
+                        first.name, second.name,
+                    )),
+                    (first, _) => Ok(first.map(|layer| layer.name.as_str())),
+                }
+            })
+            .collect()
+    }
+}
+
+/// A Rust file `x.rs` in no layer, beside a folder `x/` that holds a file in a layer, is an
+/// error: it is the first file of the module of that folder. `layer_of` gives the layer of
+/// each file of `files`, in the same order.
+fn first_files_beside_layer_folders(
+    files: &[String],
+    layer_of: &[Option<&str>],
+) -> Result<(), String> {
+    // Each folder that holds a file of a layer, at any depth, and the first layer it holds.
+    let mut folders: BTreeMap<&str, &str> = BTreeMap::new();
+    for (file, layer) in files.iter().zip(layer_of) {
+        let Some(layer) = layer else {
+            continue;
+        };
+        let mut folder = file.as_str();
+        while let Some((parent, _)) = folder.rsplit_once('/') {
+            let _ = folders.entry(parent).or_insert(layer);
+            folder = parent;
+        }
+    }
+    for (file, layer) in files.iter().zip(layer_of) {
+        let Some(folder) = file.strip_suffix(".rs") else {
+            continue;
+        };
+        if layer.is_none()
+            && let Some(folder_layer) = folders.get(folder)
+        {
+            return Err(format!(
+                "{file}: the file is in no layer, and it sits beside the folder {folder}/, which holds files of the layer `{folder_layer}`; add the file to {LAYERS_KEY}.{folder_layer}.{PATHS_KEY}, as in {PATHS_KEY} = [\"{file}\", \"{folder}/**\"]"
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// The message for a `may-import` entry that names no layer. The word `any` inside a list
@@ -134,22 +252,28 @@ fn read_layer(name: &str, value: &toml::Value) -> Result<Layer, String> {
             word_list(&keys)
         ));
     }
-    let paths = globs(&at, PATHS_KEY, table.get(PATHS_KEY))?.ok_or_else(|| {
+    let (paths, path_globs) = globs(&at, PATHS_KEY, table.get(PATHS_KEY))?.ok_or_else(|| {
         format!("{at}.{PATHS_KEY}: missing; write the globs of the layer's files")
     })?;
-    let except = globs(&at, EXCEPT_KEY, table.get(EXCEPT_KEY))?.unwrap_or_default();
+    let (except, except_globs) = globs(&at, EXCEPT_KEY, table.get(EXCEPT_KEY))?.unwrap_or_default();
     let may_import = may_import(&at, table.get(MAY_IMPORT_KEY))?;
     Ok(Layer {
         name: name.to_owned(),
         paths,
+        path_globs,
         except,
+        except_globs,
         may_import,
     })
 }
 
-/// The globs of one key of a layer, or `None` when the layer lacks the key. `paths` must
-/// hold at least one glob.
-fn globs(at: &str, key: &str, value: Option<&toml::Value>) -> Result<Option<GlobSet>, String> {
+/// The globs of one key of a layer, as a set and as written (in the order of the set), or
+/// `None` when the layer lacks the key. `paths` must hold at least one glob.
+fn globs(
+    at: &str,
+    key: &str,
+    value: Option<&toml::Value>,
+) -> Result<Option<(GlobSet, Vec<String>)>, String> {
     let Some(value) = value else {
         return Ok(None);
     };
@@ -166,7 +290,8 @@ fn globs(at: &str, key: &str, value: Option<&toml::Value>) -> Result<Option<Glob
     if key == PATHS_KEY && written.is_empty() {
         return Err(format!("{field}: must hold at least one glob"));
     }
-    compile_globs(&field, &written).map(Some)
+    let set = compile_globs(&field, &written)?;
+    Ok(Some((set, written)))
 }
 
 /// The `may-import` of a layer: a list of layer names, or the word `any`.

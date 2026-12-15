@@ -451,7 +451,7 @@ fn standings(
 }
 
 /// An error about the repository file: its path, then the message.
-fn config_error(repository_file: &Path, message: &str) -> CheckConfigError {
+pub(crate) fn config_error(repository_file: &Path, message: &str) -> CheckConfigError {
     CheckConfigError(format!("{}: {message}", repository_file.display()))
 }
 
