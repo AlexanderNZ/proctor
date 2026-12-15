@@ -450,6 +450,17 @@ mod tests {
     }
 
     #[test]
+    fn an_exported_import_whose_one_name_is_type_is_not_type_only() {
+        // `type` alone before the `=` is the name of the alias, not the `type` modifier.
+        let source = "export import type = require(\"./x\");\n";
+
+        assert_eq!(
+            read("src/app/main.ts", source, &["src/app/x.ts"]),
+            [seen("./x", 1, 31, false, Some("src/app/x.ts"))]
+        );
+    }
+
+    #[test]
     fn an_exported_alias_is_no_import_even_before_a_parenthesised_string() {
         let source = concat!(
             "export import a = b.c;\n",

@@ -73,7 +73,12 @@ fn assert_map_error_with_files(config: &str, files: &[&str], fragments: &[&str])
     let message = stderr(&output);
     assert_eq!(output.status.code(), Some(2), "{message}");
     assert_eq!(stdout(&output), "");
-    assert!(message.contains(".proctor/config.toml"), "{message}");
+    // proctor prints the native path of the file: `\` between folders on Windows.
+    let config_file = Path::new(".proctor").join("config.toml");
+    assert!(
+        message.contains(&config_file.display().to_string()),
+        "{message}"
+    );
     for fragment in fragments {
         assert!(message.contains(fragment), "{fragment:?} not in {message}");
     }
