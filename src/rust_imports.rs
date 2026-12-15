@@ -1145,15 +1145,21 @@ macro_rules! m { () => { crate::a::W } }
     /// A file four times as long may take less than ten times as long: a cost that grows
     /// with the size is four times, and a cost that grows with the square of the size is
     /// sixteen times. The files are large, so a short pause of a busy machine is a small
-    /// part of each time.
+    /// part of each time. A pause can still fall in one of the two measures, as in a build
+    /// that runs many tests at once, so the measure is made again up to three times, and one
+    /// round under the limit is enough: a cost with the square of the size is over the limit
+    /// in every round.
     fn assert_cost_grows_with_size(build: &dyn Fn(usize) -> String, list: &[&str]) {
-        let small = least_time(build, 8_000, list);
-        let large = least_time(build, 32_000, list);
-
-        assert!(
-            large < small * 10,
-            "8000 parts took {small:?} and 32000 parts took {large:?}"
-        );
+        let mut rounds = Vec::new();
+        for _ in 0..3 {
+            let small = least_time(build, 8_000, list);
+            let large = least_time(build, 32_000, list);
+            if large < small * 10 {
+                return;
+            }
+            rounds.push((small, large));
+        }
+        panic!("8000 parts and 32000 parts took (in three rounds) {rounds:?}");
     }
 
     #[test]
