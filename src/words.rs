@@ -112,7 +112,7 @@ impl FilledWords {
             });
         }
         let mut used: Vec<&str> = Vec::new();
-        let mut fill = |words: &'static str| fill_one(id, words, values, &mut used);
+        let mut fill = |text: &'static str| fill_one(id, text, values, &mut used);
         let filled = Self {
             message: fill(words.message)?,
             fix: fill(words.fix)?,
