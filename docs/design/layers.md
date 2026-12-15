@@ -107,7 +107,7 @@ The editions are numbered within this pack, as packs.md says: the pack is create
 Two things this pack adds to commands that packs.md defines:
 
 - **`proctor explain layers`** also prints the list of folder names behind the draft's naming mark (§ Bootstrapping a repository).
-- **`proctor packs`** gets this pack's block, with its own `found` line: the number of files a draft covers, the draft's number of layers, and its number of arrows on a cycle. With nothing to draft, it says `nothing found`. The line counts checked files, so from the ticket that adds this block, a bad `check.exclude` stops `proctor packs` with exit code 2, as it stops the draft.
+- **`proctor packs`** gets this pack's block, with its own `found` line: the number of files a draft covers, the draft's number of layers, and its number of arrows on a cycle. With nothing to draft, it says `nothing found`. The line counts checked files, so from the ticket that adds this block, a bad `check.exclude` stops `proctor packs` with exit code 2, as it stops the draft. The block itself comes earlier. `proctor packs` prints a block for every pack proctor holds, so the ticket that creates the pack (ticket 2) gives it one. Until ticket 6, that block's `found` line is the fixed `not counted yet`.
 
   ```
   layers (edition 3): a repository that names its layers
@@ -150,7 +150,7 @@ A wrong map is the dangerous failure, because a check that silently matches noth
 | A missing `may-import` | See above |
 | An unknown key in `[layers.<name>]` | As everywhere else in the file |
 
-**A rule that would see nothing.** Checked for each rule that runs because the repository asked for it. Not for a rule that `[rules]` turns `off`, and not for a rule on trial: packs.md says a rule on trial never stops the run. L3 on trial where no layer has a list doesn't run, and prints the "waiting" line of packs.md, which ends `it needs banned-packages in at least one layer`. L2 on trial where a row below would stop it (no usable map, or imports it can't follow) doesn't run and prints no line. Its need isn't one key to write, and the import count line and the two stderr lines already say what L2 can and can't see.
+**A rule that would see nothing.** Checked for each rule that runs because the repository asked for it. Not for a rule that `[rules]` turns `off`, and not for a rule on trial: packs.md says a rule on trial never stops the run. L3 on trial where no layer has a list doesn't run, and prints the "waiting" line of packs.md, which ends `it needs banned-packages in at least one layer`. L2 on trial where a row below would stop it (no usable map, or imports it can't follow) doesn't run and prints no line. Its need isn't one key to write, so a "waiting" line couldn't name it. And the silence ends where it matters. Each of those rows also names L1, so when L1 runs, the same row stops the run with its error. And once `reviewed` reaches 2, L2 runs, and the row stops it too.
 
 | What's wrong | Why |
 |---|---|
@@ -434,7 +434,7 @@ Two budgets. Each ticket that adds a boundary rule measures both and adds a row 
 
 **A hook call stays inside 50 milliseconds.** No hook runs a rule today, and this design doesn't change that. The hooks parse the file as they do now and never look inside the new table. It's measured as the pattern rules design measures it. Passing: 50 ms. Failing: 51 ms.
 
-**`proctor check` at most doubles.** proctor's own repository is too small to measure this on: three runs of its 32 files took between 0.16 and 0.36 seconds, so the noise is bigger than any limit. The first boundary ticket adds a script that writes a **benchmark repository**: 2,000 source files, 500 in each language, in eight layers, each file with ten imports. The measure is two runs of `hyperfine` (the command-line timing tool the pattern rules design uses), with `-N --warmup 3 --runs 20`, mean against mean. Both runs have the same files and the same `[layers]` table. One has `core` and `layers` on. The other has only `core` on. Passing: 2.0 times. Failing: 2.1 times.
+**`proctor check` at most doubles.** proctor's own repository is too small to measure this on: three runs of its 32 files took between 0.16 and 0.36 seconds, so the noise is bigger than any limit. Ticket 2a adds a script that writes a **benchmark repository**: 2,000 source files, 500 in each language, in eight layers, each file with ten imports. The measure is two runs of `hyperfine` (the command-line timing tool the pattern rules design uses), with `-N --warmup 3 --runs 20`, mean against mean. Both runs have the same files and the same `[layers]` table. One has `core` and `layers` on. The other has only `core` on. Passing: 2.0 times. Failing: 2.1 times.
 
 | Ticket | Hook call | `check`, `core` only | `check`, `core` and `layers` | Ratio |
 |---|---|---|---|---|
@@ -497,6 +497,7 @@ Marked lines that the examples must hold, because they're easy to get wrong:
 5. With `--format agent`, the trial note, the "waiting" line, the import count line, the Java and C# line and the Rust crates line aren't printed.
 6. With `[layers]` in the file, a hook call still reads its gates, and a broken layer map doesn't break a gate.
 7. `proctor packs` prints the `layers` block after `core`, with `; on trial:` and the slug for a rule on trial, and with its `found` line. Its snapshot follows the registry as it is when the ticket lands. With a bad `check.exclude`, `proctor packs` now exits 2.
+8. With `layers` reviewed at 1, L1 `off` in `[rules]` and no `[layers]` table, L2 is on trial and doesn't run. The run isn't an error, the trial note names L2, and no other line names it.
 
 ## Bootstrapping a repository
 
@@ -651,11 +652,12 @@ Each ticket lists the behaviours above that it must prove. "Packs 1" and "packs 
 | # | Ticket | Depends on |
 |---|---|---|
 | 1 | **The layer map.** `[layers]`, added to the one list of permitted top-level keys so the hooks accept it, and every row of "The map itself". The error for an unknown top-level key then lists four: "the `[rules]`, `[check]`, `[packs]` and `[layers]` tables", and the two existing tests that assert its words change again. Test 6 of "The pack's own behaviour" | packs 1, which pins the three-table words this ticket extends |
-| 2 | **Boundary rules, and L1 in Rust and TypeScript,** in one ticket, so the rule ships whole. The `layers` pack at edition 1. The boundary kind, findings whose words name their layers, the two import readers, the rows of "A rule that would see nothing" for L1, the import count line, the two stderr lines about Java and C# files and about Rust crates, the example-repository test, the benchmark repository | 1, and packs 1 |
-| 3 | **L2 `no-layer-cycle`,** in Rust and TypeScript. It's the first edition 2 of any pack, so by the rule in packs.md it proves the trial through `proctor check`: tests 1, 2 and 4 of "The pack's own behaviour", and test 5 for every line but the "waiting" line | 2 |
+| 2 | **Boundary rules, and L1 in Rust and TypeScript,** in one ticket, so the rule ships whole. The `layers` pack at edition 1. The boundary kind, findings whose words name their layers, the two import readers, the rows of "A rule that would see nothing" for L1, the import count line, the two stderr lines about Java and C# files and about Rust crates, the example-repository test, and the first row of the § Speed table, measured on ticket 2a's benchmark repository. The pack's block in `proctor packs`, with the fixed `found` line `not counted yet`, and the snapshot of `proctor packs` changes with it | 1, 2a, and packs 1 |
+| 2a | **The benchmark repository.** The script of § Speed that writes it: 2,000 source files, 500 in each language, in eight layers, each file with ten imports, and its `[layers]` table. Split from ticket 2 to keep that ticket inside one context; it holds no rule | 1 |
+| 3 | **L2 `no-layer-cycle`,** in Rust and TypeScript. It proves the trial through `proctor check`, as packs.md asks of the first edition 2 of any pack. It does so also when C1 ([a catch of every error](catch-all.md)) gave `core` its edition 2 first: C1 is `report-only`, so only L2 can show a rule that rises when `reviewed` moves on. Tests 1, 2, 4 and 8 of "The pack's own behaviour", and test 5 for every line but the "waiting" line | 2 |
 | 4 | **L3 `no-banned-package-import`,** in all four languages, with `banned-packages` and its two error rows. It's the first rule whose design gives it a "waiting" line, so by the rule in packs.md it builds the line: test 3 of "The pack's own behaviour", and the "waiting" line's part of test 5 | 2 and 3. It's edition 3, and the editions test needs edition 2 to exist |
 | 5 | **`proctor layers draft`.** The draft, its two marks, the review lines at its top, and the fixed list of names in `proctor explain layers` | 2 and 3 |
-| 6 | **The `layers` block of `proctor packs`,** with its `found` line, and `; on trial:` shown for a real rule, which packs.md hands to the first ticket that can show one. It uses ticket 5's code for roots and layers. A bad `check.exclude` now stops `proctor packs`, so test 9 of packs.md changes with it. Test 7 of "The pack's own behaviour" | 4 and 5, and packs 2 |
+| 6 | **The `layers` block of `proctor packs`,** with its `found` line, and `; on trial:` shown for a rule of `layers`. It uses ticket 5's code for roots and layers. A bad `check.exclude` now stops `proctor packs`, so test 9 of packs.md changes with it. Test 7 of "The pack's own behaviour" | 4 and 5, and packs 2 |
 | 7 | **proctor's own repository** declares its layers and switches the `layers` pack on, beside `core`. The ticket starts from `proctor layers draft` on proctor itself, and a maintainer edits and accepts the map, because the map is a statement about proctor's architecture | a release that holds 1 to 6, installed, and packs 3 |
 
 No rule in this design gains a language after the ticket that adds it.
