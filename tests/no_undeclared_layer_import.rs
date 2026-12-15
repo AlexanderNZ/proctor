@@ -156,11 +156,14 @@ impl Repo {
             if !text.contains(EXPECT) {
                 continue;
             }
-            let kept: String = text
+            let mut kept = String::new();
+            for line in text
                 .lines()
                 .filter(|line| !line.trim_end().ends_with(EXPECT))
-                .map(|line| format!("{line}\n"))
-                .collect();
+            {
+                kept.push_str(line);
+                kept.push('\n');
+            }
             self.write(&file, &kept);
         }
     }

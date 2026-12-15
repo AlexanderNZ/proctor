@@ -188,8 +188,8 @@ pub enum RuleKind {
     /// A shape in the syntax tree, with one pattern for each language.
     Pattern(&'static [LanguagePattern]),
     /// A rule about where code is: its code judges the imports of the checked files in a
-    /// layer against the layer map (docs/design/layers.md, "The words this design uses"). It has no
-    /// pattern.
+    /// layer against the layer map (docs/design/layers.md, "The words this design uses"). It
+    /// has no pattern.
     Boundary(crate::boundary::Judge),
     /// A rule about the `allow` comments themselves (`crate::allow`). The engine
     /// reads the comments, so it has no pattern. A repository cannot turn it on
