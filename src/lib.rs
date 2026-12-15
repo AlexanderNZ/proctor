@@ -27,4 +27,5 @@ pub mod reads;
 pub mod rules;
 pub mod rust_imports;
 pub mod shell;
+pub mod typescript_imports;
 pub mod words;
