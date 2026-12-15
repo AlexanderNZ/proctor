@@ -53,8 +53,8 @@ type TypeScriptNode<'r> = Node<'r, StrDoc<SupportLang>>;
 /// whose ending is not a TypeScript ending has no imports.
 ///
 /// Only a relative `x` has a target: the first file of `files` that
-/// [`candidates`] lists. `files` is the set of files that git would commit, each one a path
-/// from the top of the repository with `/` between folders.
+/// the design lists for the import. `files` is the set of files that git would commit, each
+/// one a path from the top of the repository with `/` between folders.
 ///
 /// The tree is walked once, so the cost grows with the size of `source`. Each import costs
 /// work in the length of its string and in the number of candidates, a fixed number.
