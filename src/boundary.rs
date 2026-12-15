@@ -3,15 +3,15 @@
 //! and notes the file and the layer that each import leads to. Then each boundary rule that
 //! runs judges those notes. A file is read for this once, however many boundary rules run.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use crate::check::Source;
 use crate::config::EnabledRule;
 use crate::finding::{Finding, Fingerprint};
 use crate::language::Language;
-use crate::layers::{Layer, LayerMap};
+use crate::layers::{LAYERS_KEY, Layer, LayerMap};
 use crate::rules::RuleKind;
-use crate::rust_imports::rust_imports;
+use crate::rust_imports::{crate_src_folder, rust_imports};
 use crate::typescript_imports::typescript_imports;
 use crate::words::{FilledWords, GapError};
 
@@ -24,6 +24,92 @@ pub type Judge = for<'a> fn(&Notes<'a>, EnabledRule) -> Result<Vec<Finding<'a>>,
 pub struct Notes<'a> {
     /// Each checked file in a layer, in the order of the sources, with its imports.
     pub files: Vec<FileImports<'a>>,
+}
+
+impl Notes<'_> {
+    /// Where the imports of all the files lead.
+    fn counts(&self) -> ImportCounts {
+        let mut counts = ImportCounts::default();
+        for file in &self.files {
+            for import in &file.imports {
+                match &import.target {
+                    None => counts.not_followed += 1,
+                    Some(Target { layer: None, .. }) => counts.to_no_layer += 1,
+                    Some(Target {
+                        layer: Some(layer), ..
+                    }) if layer.name == file.layer.name => counts.inside_one_layer += 1,
+                    Some(_) => counts.to_another_layer += 1,
+                }
+            }
+        }
+        counts
+    }
+
+    /// The line about the Java and C# files in layers, whose imports no rule follows, or `None`
+    /// when no such file is in a layer.
+    fn java_and_csharp_line(&self) -> Option<String> {
+        let files = self
+            .files
+            .iter()
+            .filter(|file| matches!(file.source.language, Language::Java | Language::CSharp))
+            .count();
+        (files > 0).then(|| {
+            format!(
+                "proctor: {files} Java and C# files are in layers; L1 and L2 don't follow their imports yet"
+            )
+        })
+    }
+
+    /// The line about the Rust crates, or `None` when the Rust files in layers sit under one
+    /// `src/` folder or none. An import from one crate to another is by the crate's name, which
+    /// no reader follows.
+    fn rust_crates_line(&self) -> Option<String> {
+        let folders: BTreeSet<String> = self
+            .files
+            .iter()
+            .filter(|file| file.source.language == Language::Rust)
+            .filter_map(|file| crate_src_folder(&file.source.path))
+            .collect();
+        (folders.len() > 1).then(|| {
+            format!(
+                "proctor: the Rust files in layers sit under {} src/ folders; an import from one crate to another isn't followed yet",
+                folders.len()
+            )
+        })
+    }
+}
+
+/// Where the imports of the checked files in layers lead: the four counts of the line that
+/// `proctor check` prints (docs/design/layers.md, "What proctor can't see").
+#[derive(Debug, Default, PartialEq, Eq)]
+struct ImportCounts {
+    to_another_layer: usize,
+    inside_one_layer: usize,
+    to_no_layer: usize,
+    /// Libraries, and everything that proctor cannot follow.
+    not_followed: usize,
+}
+
+impl ImportCounts {
+    /// The imports that lead to a file, in a layer or in none.
+    fn followed(&self) -> usize {
+        self.to_another_layer + self.inside_one_layer + self.to_no_layer
+    }
+
+    fn total(&self) -> usize {
+        self.followed() + self.not_followed
+    }
+
+    fn line(&self) -> String {
+        format!(
+            "proctor: {} imports: {} to another layer, {} inside one layer, {} to no layer, {} not followed",
+            self.total(),
+            self.to_another_layer,
+            self.inside_one_layer,
+            self.to_no_layer,
+            self.not_followed
+        )
+    }
 }
 
 /// One checked file in a layer, and its imports in source order.
@@ -96,22 +182,127 @@ impl<'a> FileImports<'a> {
     }
 }
 
+/// What the boundary rules give: their findings, and the lines for stderr that say what proctor
+/// could not see (docs/design/layers.md, "What proctor can't see").
+#[derive(Debug, Default)]
+pub struct Found<'a> {
+    /// The findings, with no `allow` comment applied yet.
+    pub findings: Vec<Finding<'a>>,
+    /// The lines for stderr, each one without a line break, in the order to print them. A
+    /// `proctor check` with the `agent` format prints none.
+    pub lines: Vec<String>,
+}
+
+/// Why the boundary rules cannot run.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Stop {
+    /// The words of a rule and the values of its findings do not fit together: a defect in
+    /// proctor.
+    Gap(GapError),
+    /// A rule that the repository asked for would see nothing (docs/design/layers.md, "A rule
+    /// that would see nothing"). The message names the key at fault, for the configuration
+    /// file.
+    Blind(String),
+}
+
+impl From<GapError> for Stop {
+    fn from(error: GapError) -> Self {
+        Self::Gap(error)
+    }
+}
+
+/// A `tsconfig*.json` file with a `"paths"` key, in the folder of a TypeScript file that is in
+/// a layer, or in a folder above it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Tsconfig {
+    /// The file, from the top of the repository.
+    pub path: String,
+    /// The first TypeScript file in a layer that the `tsconfig` covers, in the order of the
+    /// paths.
+    pub typescript_file: String,
+}
+
+/// The key of a `tsconfig` that sets path aliases. proctor looks for this text in the file and
+/// reads nothing else from it.
+pub const ALIAS_KEY_TEXT: &str = "\"paths\"";
+
+/// The `tsconfig*.json` files among `files` that cover a checked TypeScript file in a layer of
+/// `map`: the file sits in the folder of the `tsconfig` or below it. `check.exclude` does not
+/// apply to a `tsconfig`, but it does to the TypeScript file, because proctor reads the imports
+/// of a checked file only. The caller reads each one for [`ALIAS_KEY_TEXT`] and gives the ones
+/// that hold it to [`find`]. The result is in the order of `files`.
+#[must_use]
+pub fn tsconfigs_over_layers(
+    map: &LayerMap,
+    sources: &[Source],
+    files: &[String],
+) -> Vec<Tsconfig> {
+    // Each folder above a TypeScript file in a layer, from the top down, and the first such
+    // file below it.
+    let mut first_file_below: BTreeMap<&str, &str> = BTreeMap::new();
+    for source in sources {
+        if !matches!(source.language, Language::TypeScript | Language::Tsx)
+            || map.layer_of(&source.path).is_none()
+        {
+            continue;
+        }
+        let mut folder = source.path.as_str();
+        while let Some((parent, _)) = folder.rsplit_once('/') {
+            let _ = first_file_below.entry(parent).or_insert(&source.path);
+            folder = parent;
+        }
+        let _ = first_file_below.entry("").or_insert(&source.path);
+    }
+    files
+        .iter()
+        .filter_map(|file| {
+            let (folder, name) = file.rsplit_once('/').unwrap_or(("", file));
+            let is_tsconfig = name
+                .strip_prefix("tsconfig")
+                .is_some_and(|rest| rest.strip_suffix(".json").is_some());
+            if !is_tsconfig {
+                return None;
+            }
+            first_file_below
+                .get(folder)
+                .map(|typescript_file| Tsconfig {
+                    path: file.clone(),
+                    typescript_file: (*typescript_file).to_owned(),
+                })
+        })
+        .collect()
+}
+
+/// True when a boundary rule of `enabled` runs. Every boundary rule so far follows imports,
+/// so the rows of "A rule that would see nothing" for L1 and L2 are the rows of each of them.
+#[must_use]
+pub fn runs(enabled: &[EnabledRule]) -> bool {
+    enabled
+        .iter()
+        .any(|entry| matches!(entry.rule.kind, RuleKind::Boundary(_)))
+}
+
 /// The findings of the boundary rules of `enabled` in `sources`, the checked files, against
 /// `map`. `files` is every file that git would commit: an import's target is one of them,
 /// found by its path, so a file that `check.exclude` skips, or a JavaScript file, can still
-/// be a target. No `allow` comment is applied.
+/// be a target. `aliased` holds the `tsconfig` files with a `"paths"` key
+/// ([`tsconfigs_over_layers`]). No `allow` comment is applied.
 ///
-/// Nothing is read when no boundary rule runs, or when the repository has no layer map.
+/// Nothing is read when no boundary rule runs.
 ///
 /// # Errors
 ///
-/// A [`GapError`] when the words of a rule and the values of its findings do not fit together.
+/// [`Stop::Blind`] when a boundary rule runs and would see nothing: the map is missing or has
+/// fewer than two layers, a `tsconfig` of `aliased` covers a layer file, or no import of any
+/// layer file leads to a file. [`Stop::Gap`] when the words of a rule and the values of its
+/// findings do not fit together.
 pub fn find<'a>(
     enabled: &[EnabledRule],
     sources: &'a [Source],
     map: Option<&'a LayerMap>,
     files: &[String],
-) -> Result<Vec<Finding<'a>>, GapError> {
+    aliased: &[Tsconfig],
+) -> Result<Found<'a>, Stop> {
     let judges: Vec<(EnabledRule, Judge)> = enabled
         .iter()
         .filter_map(|entry| match entry.rule.kind {
@@ -119,20 +310,56 @@ pub fn find<'a>(
             RuleKind::Pattern(_) | RuleKind::Allow => None,
         })
         .collect();
-    // A map that a boundary rule needs and lacks is the error of a later ticket
-    // (docs/design/layers.md, "A rule that would see nothing").
-    let Some(map) = map else {
-        return Ok(Vec::new());
-    };
     if judges.is_empty() {
-        return Ok(Vec::new());
+        return Ok(Found::default());
+    }
+    let rules: Vec<&str> = judges.iter().map(|(entry, _)| entry.rule.id).collect();
+    let map = map_of_two_layers(map, &rules.join(", "))?;
+    if let Some(config) = aliased.first() {
+        return Err(Stop::Blind(alias_message(config, map)));
     }
     let notes = collect(sources, map, files);
+    let counts = notes.counts();
+    if counts.followed() == 0 {
+        return Err(Stop::Blind(format!(
+            "{LAYERS_KEY}: across all the layers, no import of a Rust or TypeScript file leads to a file ({} read, none followed), so {} would see nothing; proctor follows `crate::`, `super::` and `self::` paths in Rust and relative imports in TypeScript, and it does not follow Java and C# imports. Put files whose imports name files in the layers",
+            counts.total(),
+            rules.join(", ")
+        )));
+    }
     let mut findings = Vec::new();
     for (entry, judge) in judges {
         findings.extend(judge(&notes, entry)?);
     }
-    Ok(findings)
+    let mut lines = vec![counts.line()];
+    lines.extend(notes.java_and_csharp_line());
+    lines.extend(notes.rust_crates_line());
+    Ok(Found { findings, lines })
+}
+
+/// The map when it holds two layers or more. A rule that compares layers has nothing to
+/// compare with fewer.
+fn map_of_two_layers<'a>(map: Option<&'a LayerMap>, rules: &str) -> Result<&'a LayerMap, Stop> {
+    let at_fault = match map {
+        None => "missing".to_owned(),
+        Some(map) if map.layers.len() >= 2 => return Ok(map),
+        Some(map) if map.layers.len() == 1 => "holds 1 layer".to_owned(),
+        Some(map) => format!("holds {} layers", map.layers.len()),
+    };
+    Err(Stop::Blind(format!(
+        "{LAYERS_KEY}: {at_fault}; {rules} checks the imports between layers, so it needs at least two layers: write a `[{LAYERS_KEY}.<name>]` table for each layer"
+    )))
+}
+
+/// The message for a `tsconfig` with a `"paths"` key over a TypeScript file in a layer.
+fn alias_message(config: &Tsconfig, map: &LayerMap) -> String {
+    let layer = map
+        .layer_of(&config.typescript_file)
+        .map_or("", |layer| layer.name.as_str());
+    format!(
+        "{}: the file has a `{ALIAS_KEY_TEXT}` key, and it covers the TypeScript file {}, which is in layer `{layer}`; imports of that file may use aliases that proctor can't follow, so a clean result would prove nothing. Keep every TypeScript file under that file out of the layers",
+        config.path, config.typescript_file
+    )
 }
 
 /// The first pass: the imports of each source in a layer, each with its target and the layer

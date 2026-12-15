@@ -13,7 +13,7 @@ use std::process::Command;
 use std::time::{Instant, SystemTime};
 
 use crate::allow;
-use crate::boundary;
+use crate::boundary::{self, Stop, Tsconfig};
 use crate::config::{self, EnabledRule, Environment};
 use crate::finding::{Finding, Fingerprint, Level};
 use crate::language::Language;
@@ -141,10 +141,28 @@ pub fn run(cwd: &Path, options: Options, environment: &Environment) -> Report {
         Ok(sources) => sources,
         Err(error) => return Report::failed(&error),
     };
-    let findings = match find(&settings.rules, &sources, settings.layers.as_ref(), &files) {
-        Ok(findings) => findings,
+    let aliased = match aliased_tsconfigs(&top_level, &settings, &sources, &files) {
+        Ok(aliased) => aliased,
         Err(error) => return Report::failed(&error),
     };
+    let found = match find(
+        &settings.rules,
+        &sources,
+        settings.layers.as_ref(),
+        &files,
+        &aliased,
+    ) {
+        Ok(found) => found,
+        Err(FindError::Broken(error)) => return Report::failed(&error),
+        Err(FindError::Blind(message)) => {
+            return Report::failed(&config::config_error(
+                &config::repository_file(&top_level),
+                &message,
+            ));
+        }
+    };
+    let findings = found.findings;
+    let notes: Vec<String> = settings.notes.iter().chain(&found.lines).cloned().collect();
     // A report-only finding cannot fail a build, so a lost log is a warning, not an error.
     let warning = match write_log(&findings, &top_level, environment) {
         Ok(()) => String::new(),
@@ -162,16 +180,18 @@ pub fn run(cwd: &Path, options: Options, environment: &Environment) -> Report {
         .collect();
     Report {
         stdout: output::render(options.format, &printed),
-        stderr: notes_text(options.format, &settings.notes)
+        stderr: notes_text(options.format, &notes)
             + &warning
             + &output::summary(&findings, sources.len(), started.elapsed()),
         exit_code: u8::from(blocking),
     }
 }
 
-/// The pack notes as text for stderr, one line each. The `agent` format gets none: a
-/// rule on trial is silent to an agent, and choosing a level is a person's call
-/// (docs/design/packs.md, "A rule that arrives later").
+/// The notes as text for stderr, one line each: the pack notes, then the lines about what the
+/// boundary rules could not see. The `agent` format gets none: a rule on trial is silent to an
+/// agent, choosing a level is a person's call (docs/design/packs.md, "A rule that arrives
+/// later"), and what proctor cannot see is for the person who reads the new rules' findings
+/// (docs/design/layers.md, "What proctor can't see").
 fn notes_text(format: Format, notes: &[String]) -> String {
     if format == Format::Agent {
         return String::new();
@@ -180,6 +200,39 @@ fn notes_text(format: Format, notes: &[String]) -> String {
         .iter()
         .flat_map(|note| [note.as_str(), "\n"])
         .collect()
+}
+
+/// The `tsconfig*.json` files with a `"paths"` key that cover a TypeScript file in a layer
+/// (docs/design/layers.md, "A rule that would see nothing"). Nothing is read when no boundary
+/// rule runs, or when the repository has no layer map. `check.exclude` does not apply to a
+/// `tsconfig`.
+///
+/// # Errors
+///
+/// A [`CheckError`] when a `tsconfig` that may matter cannot be read.
+fn aliased_tsconfigs(
+    top_level: &Path,
+    settings: &config::CheckConfig,
+    sources: &[Source],
+    files: &[String],
+) -> Result<Vec<Tsconfig>, CheckError> {
+    let Some(map) = &settings.layers else {
+        return Ok(Vec::new());
+    };
+    if !boundary::runs(&settings.rules) {
+        return Ok(Vec::new());
+    }
+    let mut aliased = Vec::new();
+    for tsconfig in boundary::tsconfigs_over_layers(map, sources, files) {
+        let bytes = fs::read(top_level.join(&tsconfig.path)).map_err(|error| {
+            CheckError(format!("{}: cannot read the file: {error}", tsconfig.path))
+        })?;
+        let key = boundary::ALIAS_KEY_TEXT.as_bytes();
+        if bytes.windows(key.len()).any(|window| window == key) {
+            aliased.push(tsconfig);
+        }
+    }
+    Ok(aliased)
 }
 
 /// Append the report-only findings to the findings log. Nothing is written,
@@ -289,18 +342,21 @@ pub fn sources(
 /// applied (`allow::apply`), sorted by file, line and rule (then by column).
 /// Each pattern is parsed once. The boundary rules judge the imports of the sources
 /// against `layers`, the layer map, with `files` (from [`committable_files`]) as the files
-/// that an import can name (`boundary::find`).
+/// that an import can name, and `aliased` as the `tsconfig` files with a `"paths"` key
+/// (`boundary::find`).
 ///
 /// # Errors
 ///
-/// A [`CheckError`] when a rule's pattern does not parse, or when the words of a rule
-/// name a gap that its findings do not fill.
+/// [`FindError::Broken`] when a rule's pattern does not parse, or when the words of a rule
+/// name a gap that its findings do not fill. [`FindError::Blind`] when a boundary rule that
+/// runs would see nothing.
 pub fn find<'a>(
     enabled: &[EnabledRule],
     sources: &'a [Source],
     layers: Option<&'a LayerMap>,
     files: &[String],
-) -> Result<Vec<Finding<'a>>, CheckError> {
+    aliased: &[Tsconfig],
+) -> Result<Found<'a>, FindError> {
     let mut compiled: Vec<(EnabledRule, Vec<(Language, Pattern)>)> = Vec::new();
     for entry in enabled {
         // A rule of another kind finds its findings elsewhere.
@@ -347,12 +403,61 @@ pub fn find<'a>(
             }
         }
     }
-    findings.extend(boundary::find(enabled, sources, layers, files)?);
+    let boundary = boundary::find(enabled, sources, layers, files, aliased)?;
+    findings.extend(boundary.findings);
     let mut findings = allow::apply(sources, enabled, findings)?;
     findings.sort_by(|a, b| {
         (a.path, a.line, a.rule.id, a.column).cmp(&(b.path, b.line, b.rule.id, b.column))
     });
-    Ok(findings)
+    Ok(Found {
+        findings,
+        lines: boundary.lines,
+    })
+}
+
+/// What [`find`] gives: the findings, and the lines for stderr about what the boundary rules
+/// could not see.
+#[derive(Debug)]
+pub struct Found<'a> {
+    pub findings: Vec<Finding<'a>>,
+    pub lines: Vec<String>,
+}
+
+/// Why [`find`] gives no findings.
+#[derive(Debug, PartialEq, Eq)]
+pub enum FindError {
+    /// A defect in a rule of proctor.
+    Broken(CheckError),
+    /// A boundary rule that the repository asked for would see nothing. The message names the
+    /// key of the configuration file at fault.
+    Blind(String),
+}
+
+impl From<CheckError> for FindError {
+    fn from(error: CheckError) -> Self {
+        Self::Broken(error)
+    }
+}
+
+impl From<PatternError> for FindError {
+    fn from(error: PatternError) -> Self {
+        Self::Broken(error.into())
+    }
+}
+
+impl From<GapError> for FindError {
+    fn from(error: GapError) -> Self {
+        Self::Broken(error.into())
+    }
+}
+
+impl From<Stop> for FindError {
+    fn from(stop: Stop) -> Self {
+        match stop {
+            Stop::Gap(error) => error.into(),
+            Stop::Blind(message) => Self::Blind(message),
+        }
+    }
 }
 
 #[cfg(test)]
@@ -412,7 +517,9 @@ mod tests {
             },
         ];
 
-        let found = find(&enabled, &sources, None, &[]).expect("the patterns parse");
+        let found = find(&enabled, &sources, None, &[], &[])
+            .expect("the patterns parse")
+            .findings;
 
         let allowed: Vec<(&str, bool)> = found
             .iter()
@@ -444,7 +551,9 @@ mod tests {
             },
         ];
 
-        let found = find(&enabled, &sources, None, &[]).expect("the patterns parse");
+        let found = find(&enabled, &sources, None, &[], &[])
+            .expect("the patterns parse")
+            .findings;
 
         let order: Vec<(&str, usize, &str)> = found
             .iter()
