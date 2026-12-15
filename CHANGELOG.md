@@ -6,6 +6,15 @@ An entry starts with the subsection `### Consumer impact` when the release needs
 
 ## [Unreleased]
 
+### Consumer impact
+
+- **Install this release everywhere first** (every machine, CI, and where your harness hooks run) before a repository adds a `[layers]` table. On a `[layers]` table, an older `proctor check` stops with exit code 2, and its hooks call the file broken and refuse agents' searches and edits in that repository.
+
+### Notes
+
+- A repository's `.proctor/config.toml` can hold a `[layers]` table: one `[layers.<name>]` table for each layer, with `paths`, an optional `except`, and `may-import`. `proctor check` reads the table whenever it exists and stops with exit code 2 on a glob that is not valid, is absolute, holds `..` or is empty, on a layer with no `paths`, with no `may-import`, named `any` or with a name that holds a character besides ASCII letters, digits, `-` and `_`, on a `may-import` entry that names no layer, and on an unknown key in a layer. No rule reads the map yet. The hooks accept the table and never read it.
+- The error for an unknown top-level key now names four tables (`[rules]`, `[check]`, `[packs]` and `[layers]`).
+
 ## [0.3.0] - 2026-12-14
 
 ### Consumer impact

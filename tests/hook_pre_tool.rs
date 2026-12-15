@@ -2039,7 +2039,7 @@ fn an_unknown_top_level_key_in_the_repository_file_names_the_tables_that_file_ma
 
     assert!(
         reason.contains(
-            "unknown top-level key `gates`; the file holds `[[gate]]` tables and the `[rules]`, `[check]` and `[packs]` tables"
+            "unknown top-level key `gates`; the file holds `[[gate]]` tables and the `[rules]`, `[check]`, `[packs]` and `[layers]` tables"
         ),
         "{reason}"
     );
@@ -4015,6 +4015,55 @@ fn the_packs_table_in_the_repository_file_does_not_break_its_gates() {
     write(&repo.join(".proctor").join("config.toml"), &config);
 
     // The gate holds, and no deny names the `packs` key.
+    assert_eq!(
+        reason_of(&world.run(&grep_call(&repo))).as_deref(),
+        Some("Run prepare session first.")
+    );
+}
+
+#[test]
+fn a_layers_table_in_the_repository_file_does_not_break_its_gates() {
+    let world = World::bare();
+    let repo = world.repo("gated-repo");
+    fs::create_dir_all(repo.join("src")).unwrap();
+    let mut config = String::from(
+        "[layers.domain]\npaths = [\"src/domain/**\"]\nmay-import = []\n\n[layers.web]\npaths = [\"src/web/**\"]\nmay-import = [\"domain\"]\n\n",
+    );
+    config.push_str(&gate_toml(
+        "read-glossary-first",
+        "src",
+        &["prepare", "session"],
+        "Run prepare session first.",
+        "deny",
+    ));
+    write(&repo.join(".proctor").join("config.toml"), &config);
+
+    // The gate holds, and no deny names the `layers` key.
+    assert_eq!(
+        reason_of(&world.run(&grep_call(&repo))).as_deref(),
+        Some("Run prepare session first.")
+    );
+}
+
+#[test]
+fn a_broken_layer_map_in_the_repository_file_does_not_break_its_gates() {
+    let world = World::bare();
+    let repo = world.repo("gated-repo");
+    fs::create_dir_all(repo.join("src")).unwrap();
+    // A layer named `any`, and a layer with an absolute glob, no `may-import` and an unknown
+    // key: each is an error for `proctor check`, and none is one for a gate.
+    let mut config = String::from(
+        "[layers.any]\npaths = [\"src/**\"]\nmay-import = []\n\n[layers.web]\npaths = [\"/src/web/**\"]\nbanned-packages = [\"example\"]\n\n",
+    );
+    config.push_str(&gate_toml(
+        "read-glossary-first",
+        "src",
+        &["prepare", "session"],
+        "Run prepare session first.",
+        "deny",
+    ));
+    write(&repo.join(".proctor").join("config.toml"), &config);
+
     assert_eq!(
         reason_of(&world.run(&grep_call(&repo))).as_deref(),
         Some("Run prepare session first.")

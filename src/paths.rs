@@ -34,13 +34,21 @@ impl TryFrom<RawPathSet> for PathSet {
         if raw.paths.is_empty() {
             return Err("`source-edit.paths` must hold at least one glob".to_owned());
         }
-        let include = compile("source-edit.paths", &raw.paths)?;
-        let exclude = compile("source-edit.except", &raw.except)?;
+        let include = compile_globs("source-edit.paths", &raw.paths)?;
+        let exclude = compile_globs("source-edit.except", &raw.except)?;
         Ok(Self { include, exclude })
     }
 }
 
-fn compile(field: &str, patterns: &[String]) -> Result<GlobSet, String> {
+/// The glob set of `patterns`, or the message that names `field` and says what is wrong with
+/// a glob: empty, a drive prefix, absolute, with `..`, or not valid. This is the one rule of
+/// a glob that a configuration holds.
+///
+/// # Errors
+///
+/// A message that names `field`, when a glob is empty, looks like a drive prefix, is absolute,
+/// holds `..`, or is not a valid glob.
+pub fn compile_globs(field: &str, patterns: &[String]) -> Result<GlobSet, String> {
     let mut set = GlobSetBuilder::new();
     for written in patterns {
         // A leading `./` names the same place as no `./`: strip it once, here,
@@ -107,7 +115,7 @@ impl TryFrom<Vec<String>> for ExcludedPaths {
     type Error = String;
 
     fn try_from(patterns: Vec<String>) -> Result<Self, Self::Error> {
-        compile("check.exclude", &patterns).map(Self)
+        compile_globs("check.exclude", &patterns).map(Self)
     }
 }
 
