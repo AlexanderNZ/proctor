@@ -284,8 +284,10 @@ impl<'r> Reader<'_> {
                     self.read_use_tree(&argument);
                 }
             } else if kind == "extern_crate_declaration" {
-                // An import reader has no use for it and drops the package path.
-                if let Some(name) = node.field("name") {
+                // Only the package reader keeps it: an import reader has no use for it.
+                if self.is_for_packages()
+                    && let Some(name) = node.field("name")
+                {
                     self.add_extern_crate(&name);
                 }
             } else if SCOPED_KINDS.contains(&kind) {
@@ -472,8 +474,8 @@ impl<'r> Reader<'_> {
         }
     }
 
-    /// The number of inline modules around the module that declares `name` with `mod name;`,
-    /// or `None` when no module around the path declares it. The innermost module that
+    /// The number of inline modules around the module that declares `name` with `mod name;`
+    /// or `mod name { … }`, or `None` when no module around the path declares it. The innermost module that
     /// declares it wins.
     fn declaring_scope(&self, name: &str) -> Option<usize> {
         self.modules
@@ -584,6 +586,13 @@ mod tests {
             found,
             [seen("crate::domain::Order", 1, 5, Some("src/domain.rs"))]
         );
+    }
+
+    #[test]
+    fn a_path_that_starts_with_colons_is_no_import_even_when_the_file_declares_the_module() {
+        let source = "mod a;\nfn f() { ::a::x(); }\nuse ::a::y;\n";
+
+        assert_eq!(read("src/lib.rs", source, &["src/a.rs", "src/lib.rs"]), []);
     }
 
     #[test]
