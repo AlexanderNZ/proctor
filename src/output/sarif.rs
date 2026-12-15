@@ -71,7 +71,7 @@ fn result(finding: &Finding<'_>) -> Value {
     let mut result = json!({
         "ruleId": rule.id,
         "level": level,
-        "message": { "text": format!("{}; fix: {}", rule.message, rule.fix) },
+        "message": { "text": format!("{}; fix: {}", finding.words.message(), finding.words.fix()) },
         "locations": [{
             "physicalLocation": {
                 "artifactLocation": { "uri": uri(finding.path), "uriBaseId": "%SRCROOT%" },

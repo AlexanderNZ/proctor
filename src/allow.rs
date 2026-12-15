@@ -11,6 +11,7 @@ use crate::finding::{Finding, Fingerprint, Level};
 use crate::language::LineComment;
 use crate::pattern::first_line_width;
 use crate::rules::{AgentWords, REGISTRY, RuleKind, RuleSpec};
+use crate::words::{FilledWords, GapError};
 
 /// What the three rules about `allow` comments explain.
 const EXPLAIN: &str = "\
@@ -127,14 +128,18 @@ fn covered_line(comment: &LineComment) -> usize {
 /// line or a pack gives the level (docs/design/packs.md, "What a pack is"). A comment
 /// that names a rule that does not run suppresses nothing, so it is a finding like any
 /// other stale comment.
-#[must_use]
+///
+/// # Errors
+///
+/// A [`GapError`] when the words of one of the three rules about `allow` comments name a
+/// gap, which those findings do not fill.
 pub fn apply<'a>(
     sources: &'a [Source],
     enabled: &[EnabledRule],
     mut findings: Vec<Finding<'a>>,
-) -> Vec<Finding<'a>> {
+) -> Result<Vec<Finding<'a>>, GapError> {
     if enabled.is_empty() {
-        return findings;
+        return Ok(findings);
     }
     for source in sources {
         // Most files hold no such text: skip the parse that reads their comments.
@@ -145,28 +150,31 @@ pub fn apply<'a>(
             let Some(allow) = parse(&comment.text) else {
                 continue;
             };
-            let own = |rule: &'static RuleSpec| Finding {
-                rule,
-                level: Level::Required,
-                path: &source.path,
-                line: comment.line,
-                column: comment.column,
-                width: first_line_width(&comment.text),
-                line_text: source.line(comment.line),
-                fingerprint: Fingerprint::of(
-                    rule.id,
-                    &source.path,
-                    comment.function.as_deref(),
-                    &comment.text,
-                ),
-                allow_reason: None,
+            let own = |rule: &'static RuleSpec| -> Result<Finding<'a>, GapError> {
+                Ok(Finding {
+                    rule,
+                    words: FilledWords::fill(rule, &[])?,
+                    level: Level::Required,
+                    path: &source.path,
+                    line: comment.line,
+                    column: comment.column,
+                    width: first_line_width(&comment.text),
+                    line_text: source.line(comment.line),
+                    fingerprint: Fingerprint::of(
+                        rule.id,
+                        &source.path,
+                        comment.function.as_deref(),
+                        &comment.text,
+                    ),
+                    allow_reason: None,
+                })
             };
             let Some(rule) = REGISTRY.iter().find(|rule| rule.id == allow.rule) else {
-                findings.push(own(&NAMES_UNKNOWN_RULE));
+                findings.push(own(&NAMES_UNKNOWN_RULE)?);
                 continue;
             };
             if allow.reason.is_empty() {
-                findings.push(own(&NEEDS_REASON));
+                findings.push(own(&NEEDS_REASON)?);
                 continue;
             }
             let covered = covered_line(&comment);
@@ -181,11 +189,11 @@ pub fn apply<'a>(
                 }
             }
             if !suppressed_any {
-                findings.push(own(&SUPPRESSES_NOTHING));
+                findings.push(own(&SUPPRESSES_NOTHING)?);
             }
         }
     }
-    findings
+    Ok(findings)
 }
 
 #[cfg(test)]

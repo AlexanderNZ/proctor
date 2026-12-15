@@ -3,6 +3,7 @@
 
 use crate::hash::sha256_hex;
 use crate::rules::RuleSpec;
+use crate::words::FilledWords;
 
 /// How much a repository cares about a rule that is on. A rule that is `off`
 /// never runs, so it has no level here.
@@ -62,11 +63,16 @@ impl Level {
 }
 
 /// One place where one rule is broken. The rule holds the words of the
-/// finding, so the words are in one place.
+/// finding, so the words are in one place. When the words name gaps, the
+/// finding holds the words with its values in the gaps.
 #[derive(Debug, Clone)]
 pub struct Finding<'a> {
     pub rule: &'a RuleSpec,
     pub level: Level,
+    /// The words of the rule with the gaps filled for this finding. Every
+    /// output format prints these, never the words of the rule. The
+    /// fingerprint does not use them.
+    pub words: FilledWords,
     /// The file, from the top of the repository, with `/` between folders.
     pub path: &'a str,
     /// The line, counted from 1.

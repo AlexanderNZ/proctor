@@ -82,7 +82,6 @@ fn left_out(count: usize) -> String {
 /// One finding: the rule, the place, the fact, the offending line and the fix.
 /// The offending line gives way first when the finding is over its cap.
 fn block(finding: &Finding<'_>) -> String {
-    let words = &finding.rule.agent;
     let head = format!(
         "{} {} ({}) at {}:{}:{}\n",
         finding.rule.code,
@@ -92,8 +91,8 @@ fn block(finding: &Finding<'_>) -> String {
         finding.line,
         finding.column
     );
-    let fact = format!("fact: {}\n", words.message);
-    let fix = format!("fix: {}\n", words.fix);
+    let fact = format!("fact: {}\n", finding.words.agent_message());
+    let fix = format!("fix: {}\n", finding.words.agent_fix());
     let fixed = head.chars().count() + fact.chars().count() + fix.chars().count();
     let room = FINDING_LIMIT.saturating_sub(fixed + "code: \n".len());
     let code = cut(finding.line_text.trim(), room);
