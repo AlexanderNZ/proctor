@@ -25,5 +25,6 @@ pub mod paths;
 pub mod pattern;
 pub mod reads;
 pub mod rules;
+pub mod rust_imports;
 pub mod shell;
 pub mod words;

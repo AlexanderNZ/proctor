@@ -1,0 +1,876 @@
+//! The Rust import reader of rules L1 and L2 (docs/design/layers.md, "What 'depends on'
+//! means", the Rust row).
+
+use std::collections::BTreeSet;
+
+use ast_grep_core::Node;
+use ast_grep_core::tree_sitter::StrDoc;
+use ast_grep_language::{LanguageExt, SupportLang};
+
+use crate::language::Language;
+
+/// One import that [`rust_imports`] read: a path of the file and the file it names.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RustImport {
+    /// The path with each part of a `use` group written out, as `crate::b::c` for the
+    /// item `b::c` of `use crate::{a, b::c}`.
+    pub path: String,
+    /// The line where the path is written, counted from 1.
+    pub line: usize,
+    /// The column where the path is written, counted from 1 in characters.
+    pub column: usize,
+    /// The file that the path names, or `None` when proctor cannot name one.
+    pub target: Option<String>,
+}
+
+/// The kinds of node that the reader does not look into. A visibility marker holds a path
+/// that is not an import, and a token tree (the content of a macro call, of a macro
+/// definition and of an attribute argument) is loose tokens: a path is several of them and
+/// nothing joins them (docs/design/layers.md, "What proctor can't see").
+const SKIPPED_KINDS: &[&str] = &["visibility_modifier", "token_tree", "macro_definition"];
+
+/// The kinds of node that are one path with `::` in it, written in code.
+const SCOPED_KINDS: &[&str] = &["scoped_identifier", "scoped_type_identifier"];
+
+type RustNode<'r> = Node<'r, StrDoc<SupportLang>>;
+
+/// Reads every import of the Rust file `path` whose text is `source`, in source order.
+///
+/// An import is a path that starts with `crate::`, `super::`, `self::` or the name of a
+/// module that the file declares with `mod name;`, in a `use` line or anywhere else in the
+/// code (docs/design/layers.md, "What 'depends on' means"). A path that starts with any
+/// other name is not read. `files` is the set of files that git would commit, each one a
+/// path from the top of the repository with `/` between folders; a target is one of them.
+///
+/// The tree is walked once, so the cost grows with the size of `source`, and each path costs
+/// a few lookups in `files`.
+#[must_use]
+pub fn rust_imports(path: &str, source: &str, files: &BTreeSet<String>) -> Vec<RustImport> {
+    let location = CrateLocation::of(path);
+    let tree = Language::Rust.grammar().ast_grep(source);
+    let root = tree.root();
+    let mut reader = Reader {
+        location: location.as_ref(),
+        files,
+        modules: vec![Scope {
+            declared: declared_modules(root.children()),
+        }],
+        names: Vec::new(),
+        imports: Vec::new(),
+    };
+    reader.walk(root);
+    reader.imports
+}
+
+/// Where a file is in its crate: the `src/` folder and the modules from the crate root down
+/// to the file's own module.
+#[derive(Debug)]
+struct CrateLocation {
+    /// The `src/` folder, as written in `files`: `src`, or `crates/x/src`.
+    src: String,
+    /// The module of the file: `a::b` for `src/a/b.rs` and for `src/a/b/mod.rs`, and no
+    /// module for `src/lib.rs` and `src/main.rs`.
+    module: Vec<String>,
+}
+
+impl CrateLocation {
+    /// The place of a file, or `None` when it has no targets: a file with no `src/` folder
+    /// above it, a file in `src/bin/` (a crate of its own) and a file that is not `.rs`.
+    fn of(path: &str) -> Option<Self> {
+        let parts: Vec<&str> = path.split('/').collect();
+        let (file_name, folders) = parts.split_last()?;
+        let stem = file_name.strip_suffix(".rs")?;
+        let src_index = folders.iter().rposition(|folder| *folder == "src")?;
+        let below_src = &folders[src_index + 1..];
+        if below_src.first() == Some(&"bin") {
+            return None;
+        }
+        let mut module: Vec<String> = below_src
+            .iter()
+            .map(|folder| (*folder).to_owned())
+            .collect();
+        let is_crate_root = below_src.is_empty() && matches!(stem, "lib" | "main");
+        let is_module_first_file = !below_src.is_empty() && stem == "mod";
+        if !is_crate_root && !is_module_first_file {
+            module.push(stem.to_owned());
+        }
+        Some(Self {
+            src: folders[..=src_index].join("/"),
+            module,
+        })
+    }
+
+    /// The file that the module path `module` (from the crate root) names: the file of the
+    /// longest leading part that is a module, else the first file of the crate.
+    fn target(&self, module: &[String], files: &BTreeSet<String>) -> Option<String> {
+        (1..=module.len())
+            .rev()
+            .find_map(|length| {
+                let base = format!("{}/{}", self.src, module[..length].join("/"));
+                [format!("{base}.rs"), format!("{base}/mod.rs")]
+                    .into_iter()
+                    .find(|candidate| files.contains(candidate))
+            })
+            .or_else(|| {
+                ["lib.rs", "main.rs"]
+                    .into_iter()
+                    .map(|first| format!("{}/{first}", self.src))
+                    .find(|candidate| files.contains(candidate))
+            })
+    }
+}
+
+/// A module whose body the walk is in: the file itself, or a `mod name { … }` block.
+struct Scope {
+    /// The names that `mod name;` declares directly in the module.
+    declared: Vec<String>,
+}
+
+/// The names that `mod name;` declares among `children`.
+fn declared_modules<'r>(children: impl Iterator<Item = RustNode<'r>>) -> Vec<String> {
+    children
+        .filter(|child| child.kind() == "mod_item" && child.field("body").is_none())
+        .filter_map(|module| module.field("name"))
+        .map(|name| name.text().into_owned())
+        .collect()
+}
+
+/// One step of the walk. The walk keeps its own stack of steps, so a deep tree cannot
+/// overflow the stack of the thread.
+enum Step<'r> {
+    Visit(RustNode<'r>),
+    /// The walk leaves the body of an inline module.
+    Leave,
+}
+
+/// Where a path starts from, once its first name is one that the reader follows.
+enum Start<'p> {
+    /// The module path from the crate root, and the parts of the path after the name that
+    /// gave it.
+    Module(Vec<String>, &'p [String]),
+    /// No target: the file has no crate, or the path leaves the crate (`super` from the root).
+    Nowhere,
+}
+
+struct Reader<'a> {
+    location: Option<&'a CrateLocation>,
+    files: &'a BTreeSet<String>,
+    /// The modules that hold the node under the walk, the file's own module first.
+    modules: Vec<Scope>,
+    /// The names of the inline modules among `modules`, outermost first.
+    names: Vec<String>,
+    imports: Vec<RustImport>,
+}
+
+impl<'r> Reader<'_> {
+    fn walk(&mut self, root: RustNode<'r>) {
+        let mut steps = vec![Step::Visit(root)];
+        while let Some(step) = steps.pop() {
+            let node = match step {
+                Step::Leave => {
+                    let _ = self.modules.pop();
+                    let _ = self.names.pop();
+                    continue;
+                }
+                Step::Visit(node) => node,
+            };
+            let kind = node.kind();
+            let kind: &str = &kind;
+            if SKIPPED_KINDS.contains(&kind) {
+                continue;
+            }
+            if kind == "use_declaration" {
+                if let Some(argument) = node.field("argument") {
+                    self.read_use_tree(&argument);
+                }
+            } else if SCOPED_KINDS.contains(&kind) {
+                if let Some(parts) = path_parts(&node) {
+                    self.add(&node, &parts);
+                } else {
+                    // A path that starts with a generic or a qualified type. The paths
+                    // inside it are read on their own.
+                    visit_in_order(&mut steps, &node);
+                }
+            } else if kind == "mod_item" {
+                if let (Some(name), Some(body)) = (node.field("name"), node.field("body")) {
+                    let children: Vec<RustNode<'r>> = body.children().collect();
+                    self.modules.push(Scope {
+                        declared: declared_modules(children.iter().cloned()),
+                    });
+                    self.names.push(name.text().into_owned());
+                    steps.push(Step::Leave);
+                    steps.extend(children.into_iter().rev().map(Step::Visit));
+                }
+            } else {
+                visit_in_order(&mut steps, &node);
+            }
+        }
+    }
+
+    /// Reads the paths of one `use` argument: a path, an `as` clause, a wildcard, or a group
+    /// that holds more of them.
+    fn read_use_tree(&mut self, argument: &RustNode<'r>) {
+        let mut pending = vec![(argument.clone(), Vec::<String>::new())];
+        while let Some((node, prefix)) = pending.pop() {
+            let kind = node.kind();
+            match &*kind {
+                "scoped_use_list" => {
+                    let mut inner = prefix;
+                    if let Some(path) = node.field("path") {
+                        let Some(parts) = path_parts(&path) else {
+                            continue;
+                        };
+                        inner.extend(parts);
+                    }
+                    if let Some(list) = node.field("list") {
+                        pending.push((list, inner));
+                    }
+                }
+                "use_list" => {
+                    let items: Vec<RustNode<'r>> = node
+                        .children()
+                        .filter(|item| item.is_named() && !item.kind().ends_with("comment"))
+                        .collect();
+                    pending.extend(items.into_iter().rev().map(|item| (item, prefix.clone())));
+                }
+                "use_as_clause" => {
+                    if let Some(parts) = node.field("path").as_ref().and_then(path_parts) {
+                        self.add_use_path(&node, prefix, parts);
+                    }
+                }
+                "use_wildcard" => {
+                    let path = node.children().find(RustNode::is_named);
+                    let parts = path.as_ref().and_then(path_parts).unwrap_or_default();
+                    if !parts.is_empty() || !prefix.is_empty() {
+                        self.add_use_path(&node, prefix, parts);
+                    }
+                }
+                _ => {
+                    if let Some(parts) = path_parts(&node) {
+                        self.add_use_path(&node, prefix, parts);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Adds the path of a `use` item: the parts of the groups around it, then its own.
+    /// `self` as the last part of a group item names the module of the group.
+    fn add_use_path(&mut self, at: &RustNode<'r>, prefix: Vec<String>, parts: Vec<String>) {
+        let mut all = prefix;
+        all.extend(parts);
+        if all.len() > 1 && all.last().is_some_and(|last| last == "self") {
+            let _ = all.pop();
+        }
+        self.add(at, &all);
+    }
+
+    /// Adds the path `parts`, written at `at`, when it starts with a name that the reader
+    /// follows.
+    fn add(&mut self, at: &RustNode<'r>, parts: &[String]) {
+        let target = match self.start_of(parts) {
+            None => return,
+            Some(Start::Nowhere) => None,
+            Some(Start::Module(mut module, rest)) => {
+                module.extend(rest.iter().cloned());
+                self.location
+                    .and_then(|location| location.target(&module, self.files))
+            }
+        };
+        let position = at.start_pos();
+        self.imports.push(RustImport {
+            path: parts.join("::"),
+            line: position.line() + 1,
+            column: position.column(at) + 1,
+            target,
+        });
+    }
+
+    /// Where the path `parts` starts from, or `None` when its first name is not one that the
+    /// reader follows.
+    fn start_of<'p>(&self, parts: &'p [String]) -> Option<Start<'p>> {
+        let first = parts.first()?.as_str();
+        let Some(location) = self.location else {
+            return matches!(first, "crate" | "self" | "super")
+                .then_some(Start::Nowhere)
+                .or_else(|| self.declaring_scope(first, parts).map(|_| Start::Nowhere));
+        };
+        let own_module = |depth: usize| {
+            let mut module = location.module.clone();
+            module.extend(self.names[..depth].iter().cloned());
+            module
+        };
+        match first {
+            "crate" => Some(Start::Module(Vec::new(), &parts[1..])),
+            "self" => Some(Start::Module(own_module(self.names.len()), &parts[1..])),
+            "super" => {
+                let supers = parts.iter().take_while(|part| *part == "super").count();
+                let mut module = own_module(self.names.len());
+                if module.len() < supers {
+                    return Some(Start::Nowhere);
+                }
+                module.truncate(module.len() - supers);
+                Some(Start::Module(module, &parts[supers..]))
+            }
+            name => {
+                let depth = self.declaring_scope(name, parts)?;
+                Some(Start::Module(own_module(depth), parts))
+            }
+        }
+    }
+
+    /// The number of inline modules around the module that declares `name` with `mod name;`,
+    /// for a path of two parts or more that starts with `name`. The innermost module that
+    /// declares it wins.
+    fn declaring_scope(&self, name: &str, parts: &[String]) -> Option<usize> {
+        if parts.len() < 2 {
+            return None;
+        }
+        self.modules
+            .iter()
+            .rposition(|scope| scope.declared.iter().any(|declared| declared == name))
+    }
+}
+
+/// Puts the children of `node` on `steps`, so that the walk pops them in source order.
+fn visit_in_order<'r>(steps: &mut Vec<Step<'r>>, node: &RustNode<'r>) {
+    let children: Vec<RustNode<'r>> = node.children().collect();
+    steps.extend(children.into_iter().rev().map(Step::Visit));
+}
+
+/// The parts of a path made of names and `::`, as `["crate", "a", "b"]`. `None` for any other
+/// node, and for a path that starts with `::` or with a generic or qualified type.
+fn path_parts(node: &RustNode<'_>) -> Option<Vec<String>> {
+    let mut parts = Vec::new();
+    let mut current = node.clone();
+    loop {
+        let kind = current.kind();
+        if SCOPED_KINDS.contains(&&*kind) {
+            parts.push(current.field("name")?.text().into_owned());
+            current = current.field("path")?;
+        } else if matches!(
+            &*kind,
+            "identifier" | "type_identifier" | "crate" | "self" | "super"
+        ) {
+            parts.push(current.text().into_owned());
+            parts.reverse();
+            return Some(parts);
+        } else {
+            return None;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    //! Unit tests of a pure function: the rules that use it do not exist yet, so no output
+    //! of the built binary shows what it reads.
+
+    use super::*;
+
+    /// What a test checks of each import: path, line, column and target.
+    type Seen = (String, usize, usize, Option<String>);
+
+    fn files(list: &[&str]) -> BTreeSet<String> {
+        list.iter().map(|file| (*file).to_owned()).collect()
+    }
+
+    fn read(path: &str, source: &str, list: &[&str]) -> Vec<Seen> {
+        rust_imports(path, source, &files(list))
+            .into_iter()
+            .map(|import| (import.path, import.line, import.column, import.target))
+            .collect()
+    }
+
+    fn seen(path: &str, line: usize, column: usize, target: Option<&str>) -> Seen {
+        (path.to_owned(), line, column, target.map(str::to_owned))
+    }
+
+    /// The paths and the targets only, for a test about where a path leads.
+    fn leads(path: &str, source: &str, list: &[&str]) -> Vec<(String, Option<String>)> {
+        read(path, source, list)
+            .into_iter()
+            .map(|(path, _, _, target)| (path, target))
+            .collect()
+    }
+
+    fn lead(path: &str, target: Option<&str>) -> (String, Option<String>) {
+        (path.to_owned(), target.map(str::to_owned))
+    }
+
+    #[test]
+    fn a_use_line_with_crate_leads_to_the_file_of_the_module() {
+        let found = read(
+            "src/web/mod.rs",
+            "use crate::domain::Order;\n",
+            &["src/domain.rs", "src/web/mod.rs", "src/lib.rs"],
+        );
+
+        assert_eq!(
+            found,
+            [seen("crate::domain::Order", 1, 5, Some("src/domain.rs"))]
+        );
+    }
+
+    #[test]
+    fn each_path_of_a_use_group_is_one_import_at_the_line_of_that_path() {
+        let source =
+            "use crate::{\n    a,\n    b::c,\n    d::{\n        e,\n        f::g,\n    },\n};\n";
+        let found = read(
+            "src/lib.rs",
+            source,
+            &[
+                "src/a.rs",
+                "src/b.rs",
+                "src/d/f.rs",
+                "src/d.rs",
+                "src/lib.rs",
+            ],
+        );
+
+        assert_eq!(
+            found,
+            [
+                seen("crate::a", 2, 5, Some("src/a.rs")),
+                seen("crate::b::c", 3, 5, Some("src/b.rs")),
+                seen("crate::d::e", 5, 9, Some("src/d.rs")),
+                seen("crate::d::f::g", 6, 9, Some("src/d/f.rs")),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_group_item_self_is_the_path_of_the_group_and_an_as_clause_keeps_its_path() {
+        let source = "use crate::a::{self, b as c};\nuse crate::d as e;\nuse crate::f::*;\n";
+        let found = leads(
+            "src/lib.rs",
+            source,
+            &["src/a.rs", "src/a/b.rs", "src/d.rs", "src/f.rs"],
+        );
+
+        assert_eq!(
+            found,
+            [
+                lead("crate::a", Some("src/a.rs")),
+                lead("crate::a::b", Some("src/a/b.rs")),
+                lead("crate::d", Some("src/d.rs")),
+                lead("crate::f", Some("src/f.rs")),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_group_with_no_path_in_front_holds_whole_paths() {
+        let found = leads(
+            "src/lib.rs",
+            "use {crate::a::X, std::fmt};\n",
+            &["src/a.rs", "src/lib.rs"],
+        );
+
+        assert_eq!(found, [lead("crate::a::X", Some("src/a.rs"))]);
+    }
+
+    #[test]
+    fn a_path_in_code_is_read_in_a_call_a_type_a_pattern_and_an_attribute() {
+        let source = "\
+fn f(x: crate::a::T) -> crate::b::U {
+    let y = crate::c::make();
+    match x {
+        crate::d::E::V => {}
+        _ => {}
+    }
+    let z = crate::e::S { n: 1 };
+    y
+}
+#[crate::g::marker]
+struct W;
+";
+        let found = read(
+            "src/lib.rs",
+            source,
+            &[
+                "src/a.rs", "src/b.rs", "src/c.rs", "src/d.rs", "src/e.rs", "src/g.rs",
+            ],
+        );
+
+        assert_eq!(
+            found,
+            [
+                seen("crate::a::T", 1, 9, Some("src/a.rs")),
+                seen("crate::b::U", 1, 25, Some("src/b.rs")),
+                seen("crate::c::make", 2, 13, Some("src/c.rs")),
+                seen("crate::d::E::V", 4, 9, Some("src/d.rs")),
+                seen("crate::e::S", 7, 13, Some("src/e.rs")),
+                seen("crate::g::marker", 10, 3, Some("src/g.rs")),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_path_with_generic_arguments_is_read_once_for_each_path_in_it() {
+        let found = leads(
+            "src/lib.rs",
+            "fn f() { let v = crate::a::Wrap::<crate::b::T>::new(); }\n",
+            &["src/a.rs", "src/b.rs"],
+        );
+
+        assert_eq!(
+            found,
+            [
+                lead("crate::a::Wrap", Some("src/a.rs")),
+                lead("crate::b::T", Some("src/b.rs")),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_path_in_a_visibility_marker_is_not_an_import() {
+        let source = "pub(in crate::a) fn f() {}\npub(crate) fn g() {}\npub(super) fn h() {}\npub(in crate::a) use crate::b::X;\n";
+        let found = leads("src/lib.rs", source, &["src/a.rs", "src/b.rs"]);
+
+        assert_eq!(found, [lead("crate::b::X", Some("src/b.rs"))]);
+    }
+
+    #[test]
+    fn a_path_inside_a_macro_call_an_attribute_argument_or_a_macro_rule_is_not_read() {
+        let source = "\
+fn f() {
+    println!(\"{}\", crate::a::X);
+    vec![crate::a::Y];
+}
+#[derive(crate::a::Z)]
+struct S;
+macro_rules! m { () => { crate::a::W } }
+";
+
+        assert_eq!(leads("src/lib.rs", source, &["src/a.rs"]), []);
+    }
+
+    #[test]
+    fn the_path_of_a_macro_itself_is_read() {
+        let found = leads(
+            "src/lib.rs",
+            "fn f() { crate::a::shout!(crate::b::X); }\n",
+            &["src/a.rs", "src/b.rs"],
+        );
+
+        assert_eq!(found, [lead("crate::a::shout", Some("src/a.rs"))]);
+    }
+
+    #[test]
+    fn a_name_in_a_comment_or_a_string_is_not_read() {
+        let source = "// use crate::a::X;\n/// crate::a::Y\nconst S: &str = \"crate::a::Z\";\n";
+
+        assert_eq!(leads("src/lib.rs", source, &["src/a.rs"]), []);
+    }
+
+    #[test]
+    fn the_name_of_a_module_that_the_file_declares_with_mod_starts_a_path() {
+        let source = "mod web;\nmod store;\nuse web::Session;\nfn f() { store::open(); }\n";
+        let found = leads(
+            "src/lib.rs",
+            source,
+            &["src/web.rs", "src/store/mod.rs", "src/lib.rs"],
+        );
+
+        assert_eq!(
+            found,
+            [
+                lead("web::Session", Some("src/web.rs")),
+                lead("store::open", Some("src/store/mod.rs")),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_mod_declaration_after_the_path_still_counts() {
+        let found = leads(
+            "src/lib.rs",
+            "use web::Session;\nmod web;\n",
+            &["src/web.rs"],
+        );
+
+        assert_eq!(found, [lead("web::Session", Some("src/web.rs"))]);
+    }
+
+    #[test]
+    fn a_declared_module_of_a_nested_file_is_below_the_module_of_the_file() {
+        let found = leads(
+            "src/a/b.rs",
+            "mod c;\nuse c::X;\n",
+            &["src/a/b.rs", "src/a/b/c.rs"],
+        );
+
+        assert_eq!(found, [lead("c::X", Some("src/a/b/c.rs"))]);
+    }
+
+    #[test]
+    fn a_mod_with_a_body_does_not_start_a_path_and_a_name_from_an_earlier_use_has_no_import() {
+        let source = "mod inline { pub fn f() {} }\nuse std::fmt;\nuse crate::a;\nfn g() { inline::f(); fmt::format(x); a::run(); }\n";
+        let found = leads("src/lib.rs", source, &["src/a.rs"]);
+
+        assert_eq!(found, [lead("crate::a", Some("src/a.rs"))]);
+    }
+
+    #[test]
+    fn a_name_that_a_nested_module_declares_does_not_start_a_path_outside_it() {
+        let source = "mod outer { mod inner; fn f() { inner::x(); } }\nfn g() { inner::y(); }\n";
+        let found = read("src/lib.rs", source, &["src/outer/inner.rs"]);
+
+        assert_eq!(found, [seen("inner::x", 1, 33, Some("src/outer/inner.rs"))]);
+    }
+
+    #[test]
+    fn a_path_that_starts_with_a_capital_self_or_a_crate_name_is_not_read() {
+        let source = "impl A { fn f() -> Self { Self::new() } }\nuse std::io;\nuse ::crate_x::y;\nfn g() { other::f(); }\n";
+
+        assert_eq!(leads("src/lib.rs", source, &["src/a.rs"]), []);
+    }
+
+    #[test]
+    fn crate_is_the_nearest_src_folder_above_the_file() {
+        let list = [
+            "crates/x/src/lib.rs",
+            "crates/x/src/a.rs",
+            "crates/x/src/m/src/a.rs",
+            "crates/x/src/m/src/lib.rs",
+            "src/a.rs",
+        ];
+
+        assert_eq!(
+            leads("crates/x/src/lib.rs", "use crate::a;\n", &list),
+            [lead("crate::a", Some("crates/x/src/a.rs"))]
+        );
+        assert_eq!(
+            leads("crates/x/src/m/src/b.rs", "use crate::a;\n", &list),
+            [lead("crate::a", Some("crates/x/src/m/src/a.rs"))]
+        );
+    }
+
+    #[test]
+    fn a_file_with_no_src_above_it_has_imports_and_no_targets() {
+        let list = ["src/a.rs", "a.rs", "tests/a.rs", "lib/a.rs"];
+
+        for path in ["a.rs", "lib/b.rs", "srcs/b.rs"] {
+            assert_eq!(
+                leads(path, "use crate::a;\n", &list),
+                [lead("crate::a", None)],
+                "{path}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_file_in_src_bin_or_outside_src_has_no_targets() {
+        let list = ["src/a.rs", "src/lib.rs", "src/bin/tool.rs"];
+        let source = "use crate::a;\nuse self::b;\nuse super::c;\nmod d;\nuse d::E;\n";
+        let expect = [
+            lead("crate::a", None),
+            lead("self::b", None),
+            lead("super::c", None),
+            lead("d::E", None),
+        ];
+
+        for path in [
+            "src/bin/tool.rs",
+            "src/bin/tool/main.rs",
+            "tests/it.rs",
+            "examples/e.rs",
+            "benches/b.rs",
+            "build.rs",
+        ] {
+            assert_eq!(leads(path, source, &list), expect, "{path}");
+        }
+    }
+
+    #[test]
+    fn a_file_named_bin_below_src_is_a_module_and_not_a_binary() {
+        let found = leads(
+            "src/bin.rs",
+            "use crate::a;\n",
+            &["src/a.rs", "src/bin.rs", "src/lib.rs"],
+        );
+
+        assert_eq!(found, [lead("crate::a", Some("src/a.rs"))]);
+    }
+
+    #[test]
+    fn self_and_super_follow_the_module_of_the_file() {
+        let list = [
+            "src/a/b.rs",
+            "src/a/b/c.rs",
+            "src/a/mod.rs",
+            "src/a/d.rs",
+            "src/e.rs",
+            "src/lib.rs",
+        ];
+        let source = "use self::c::X;\nuse super::d::Y;\nuse super::super::e::Z;\n";
+
+        assert_eq!(
+            leads("src/a/b.rs", source, &list),
+            [
+                lead("self::c::X", Some("src/a/b/c.rs")),
+                lead("super::d::Y", Some("src/a/d.rs")),
+                lead("super::super::e::Z", Some("src/e.rs")),
+            ]
+        );
+        assert_eq!(
+            leads("src/a/mod.rs", "use self::d::Y;\nuse super::e::Z;\n", &list),
+            [
+                lead("self::d::Y", Some("src/a/d.rs")),
+                lead("super::e::Z", Some("src/e.rs")),
+            ]
+        );
+    }
+
+    #[test]
+    fn super_from_the_crate_root_leads_nowhere() {
+        let found = leads("src/lib.rs", "use super::a;\n", &["src/a.rs", "src/lib.rs"]);
+
+        assert_eq!(found, [lead("super::a", None)]);
+    }
+
+    #[test]
+    fn super_inside_mod_tests_is_the_file_itself() {
+        let source = "fn f() {}\n#[cfg(test)]\nmod tests {\n    use super::*;\n    use super::super::other::X;\n    use self::helper::H;\n    use crate::lib_item;\n}\n";
+        let found = leads(
+            "src/a/b.rs",
+            source,
+            &["src/a/b.rs", "src/a/other.rs", "src/lib.rs"],
+        );
+
+        assert_eq!(
+            found,
+            [
+                lead("super", Some("src/a/b.rs")),
+                lead("super::super::other::X", Some("src/a/other.rs")),
+                lead("self::helper::H", Some("src/a/b.rs")),
+                lead("crate::lib_item", Some("src/lib.rs")),
+            ]
+        );
+    }
+
+    #[test]
+    fn super_leaves_each_inline_module_in_turn() {
+        let source = "mod x {\n    mod y {\n        use super::A;\n        use super::super::B;\n        use super::super::super::C;\n    }\n    use super::D;\n}\n";
+        let list = ["src/a.rs", "src/lib.rs"];
+        let found = leads("src/a.rs", source, &list);
+
+        assert_eq!(
+            found,
+            [
+                lead("super::A", Some("src/a.rs")),
+                lead("super::super::B", Some("src/a.rs")),
+                lead("super::super::super::C", Some("src/lib.rs")),
+                lead("super::D", Some("src/a.rs")),
+            ]
+        );
+    }
+
+    #[test]
+    fn the_target_is_the_longest_leading_part_that_is_a_module_file() {
+        let list = [
+            "src/lib.rs",
+            "src/a.rs",
+            "src/a/b.rs",
+            "src/c/mod.rs",
+            "src/c/d/mod.rs",
+            "src/e.rs",
+            "src/e/mod.rs",
+        ];
+        let source = "use crate::a::b::Item;\nuse crate::a::Other;\nuse crate::c::d::f::Deep;\nuse crate::c::Thing;\nuse crate::e::Both;\nuse crate::Error;\n";
+
+        assert_eq!(
+            leads("src/lib.rs", source, &list),
+            [
+                lead("crate::a::b::Item", Some("src/a/b.rs")),
+                lead("crate::a::Other", Some("src/a.rs")),
+                lead("crate::c::d::f::Deep", Some("src/c/d/mod.rs")),
+                lead("crate::c::Thing", Some("src/c/mod.rs")),
+                lead("crate::e::Both", Some("src/e.rs")),
+                lead("crate::Error", Some("src/lib.rs")),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_module_first_file_beside_its_folder_is_a_target() {
+        let found = leads(
+            "src/lib.rs",
+            "use crate::web::Session;\n",
+            &["src/web.rs", "src/web/routes.rs", "src/lib.rs"],
+        );
+
+        assert_eq!(found, [lead("crate::web::Session", Some("src/web.rs"))]);
+    }
+
+    #[test]
+    fn an_unknown_module_leads_to_the_crate_first_file() {
+        let source = "use crate::missing::X;\n";
+
+        assert_eq!(
+            leads("src/a.rs", source, &["src/lib.rs", "src/main.rs"]),
+            [lead("crate::missing::X", Some("src/lib.rs"))]
+        );
+        assert_eq!(
+            leads("src/a.rs", source, &["src/main.rs"]),
+            [lead("crate::missing::X", Some("src/main.rs"))]
+        );
+        assert_eq!(
+            leads("src/a.rs", source, &["src/a.rs"]),
+            [lead("crate::missing::X", None)]
+        );
+    }
+
+    #[test]
+    fn the_crate_first_file_is_not_a_leading_module_of_a_file_deeper_in_src() {
+        let found = leads(
+            "src/a/lib.rs",
+            "use crate::b;\n",
+            &["src/lib.rs", "src/a/lib.rs", "src/b.rs"],
+        );
+
+        assert_eq!(found, [lead("crate::b", Some("src/b.rs"))]);
+        let found = leads(
+            "src/a/main.rs",
+            "use self::x::Y;\n",
+            &["src/lib.rs", "src/a/main.rs"],
+        );
+        assert_eq!(found, [lead("self::x::Y", Some("src/a/main.rs"))]);
+    }
+
+    #[test]
+    fn a_target_is_a_file_of_the_list_only() {
+        let found = leads(
+            "src/lib.rs",
+            "use crate::a::X;\n",
+            &["src/lib.rs", "src/a.txt", "other/src/a.rs"],
+        );
+
+        assert_eq!(found, [lead("crate::a::X", Some("src/lib.rs"))]);
+    }
+
+    #[test]
+    fn a_path_after_wide_characters_has_its_column_in_characters() {
+        let found = read(
+            "src/lib.rs",
+            "fn f() { let é = \"ü\"; crate::a::g(); }\n",
+            &["src/a.rs"],
+        );
+
+        assert_eq!(found, [seen("crate::a::g", 1, 23, Some("src/a.rs"))]);
+    }
+
+    #[test]
+    fn a_very_deep_file_is_read_without_overflowing_the_stack() {
+        let depth = 5_000;
+        let source = format!(
+            "fn f() {{ let x = {}crate::a::g(){}; }}\n",
+            "(".repeat(depth),
+            ")".repeat(depth)
+        );
+        let found = leads("src/lib.rs", &source, &["src/a.rs"]);
+
+        assert_eq!(found, [lead("crate::a::g", Some("src/a.rs"))]);
+    }
+}
