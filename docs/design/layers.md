@@ -436,6 +436,17 @@ Two budgets. Each ticket that adds a boundary rule measures both and adds a row 
 
 **`proctor check` at most doubles.** proctor's own repository is too small to measure this on: three runs of its 32 files took between 0.16 and 0.36 seconds, so the noise is bigger than any limit. Ticket 2a adds a script that writes a **benchmark repository**: 2,000 source files, 500 in each language, in eight layers, each file with ten imports. The measure is two runs of `hyperfine` (the command-line timing tool the pattern rules design uses), with `-N --warmup 3 --runs 20`, mean against mean. Both runs have the same files and the same `[layers]` table. One has `core` and `layers` on. The other has only `core` on. Passing: 2.0 times. Failing: 2.1 times.
 
+**How to run the measure.** `scripts/benchmark_layers.py` writes the benchmark repository. It needs Python 3 and git, and nothing else: no network and no package. It writes the same bytes each time. It writes 2,000 source files (500 in each language, in eight layers, three imports of the file's own layer, four of lower layers and three of libraries in each file), runs `git init` in the folder, and writes `.proctor/config.toml` with the `core` pack and the `[layers]` table. The tree has no import that its map forbids and no cycle, so `proctor check` prints no finding on it. Run the script twice: the second run adds `--layers-pack`, which switches the `layers` pack on and changes nothing else. A ticket that measures a boundary rule runs these commands, with `proctor` as the built binary of the change:
+
+```
+scripts/benchmark_layers.py /tmp/bench-core
+scripts/benchmark_layers.py /tmp/bench-layers --layers-pack
+cd /tmp/bench-core && hyperfine -N --warmup 3 --runs 20 'proctor check'
+cd /tmp/bench-layers && hyperfine -N --warmup 3 --runs 20 'proctor check'
+```
+
+The first `hyperfine` run is the `core` only column of the table, and the second is the `core` and `layers` column. The ratio is the second mean over the first. The `layers` pack exists only from ticket 2, so before it the second run stops with exit code 2 and the measure has one column.
+
 | Ticket | Hook call | `check`, `core` only | `check`, `core` and `layers` | Ratio |
 |---|---|---|---|---|
 | (first row: ticket 2) | | | | |
