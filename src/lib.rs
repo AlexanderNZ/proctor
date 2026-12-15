@@ -19,6 +19,7 @@ pub mod layers;
 pub mod log;
 pub mod marker;
 pub mod output;
+pub mod package_imports;
 pub mod packs;
 pub mod patch;
 pub mod paths;
