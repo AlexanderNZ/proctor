@@ -105,16 +105,57 @@ fn read_import<'r>(node: &TypeScriptNode<'r>) -> Option<(TypeScriptNode<'r>, boo
             })?;
             Some((string, has_type_word(node)))
         }
-        "export_statement" => Some((node.field("source")?, has_type_word(node))),
+        "export_statement" => match node.field("source") {
+            Some(string) => Some((string, has_type_word(node))),
+            None => exported_require(node),
+        },
         "call_expression" => {
             let callee = node.field("function")?;
             let is_import_call = callee.kind() == "import"
                 || (callee.kind() == "identifier" && callee.text() == "require");
-            let first_argument = node.field("arguments")?.children().find(Node::is_named)?;
+            let first_argument = node
+                .field("arguments")?
+                .children()
+                .find(|child| child.is_named() && child.kind() != "comment")?;
             (is_import_call && first_argument.kind() == "string").then_some((first_argument, false))
         }
         _ => None,
     }
+}
+
+/// The string of `export import x = require("x")` and whether the import is type-only. The
+/// grammar has no node for this form: it reads `export import x = require` as an alias of the
+/// name `require` that ends in a missing `;`, and `("x");` as the statement after it. The
+/// missing `;` (a child with no text) is what tells this form from a real alias followed by a
+/// parenthesised string. `None` for any other export statement.
+fn exported_require<'r>(export: &TypeScriptNode<'r>) -> Option<(TypeScriptNode<'r>, bool)> {
+    let alias = export
+        .children()
+        .find(|child| child.kind() == "import_alias")?;
+    let parts: Vec<_> = alias.children().collect();
+    let last_name = parts.iter().rev().find(|part| part.is_named())?;
+    let missing_semicolon = parts
+        .last()
+        .is_some_and(|part| part.kind() == ";" && part.text().is_empty());
+    if !(last_name.kind() == "identifier" && last_name.text() == "require" && missing_semicolon) {
+        return None;
+    }
+    let string = export
+        .next()
+        .filter(|next| next.kind() == "expression_statement")?
+        .children()
+        .find(|child| child.kind() == "parenthesized_expression")?
+        .children()
+        .find(|child| child.is_named() && child.kind() != "comment")
+        .filter(|child| child.kind() == "string")?;
+    // Before the `=`, `type b` is a named `type` and a named `b`; `b` alone is one name.
+    let names_before_equals = parts
+        .iter()
+        .take_while(|part| part.kind() != "=")
+        .filter(|part| part.is_named())
+        .collect::<Vec<_>>();
+    let type_only = names_before_equals.len() > 1 && names_before_equals[0].text() == "type";
+    Some((string, type_only))
 }
 
 /// True when the statement has the word `type` as a direct child, as `import type { A } from
@@ -139,9 +180,16 @@ fn target(importer: &str, specifier: &str, files: &BTreeSet<String>) -> Option<S
         return None;
     }
     let base = join(importer, specifier)?;
-    candidates(&base)
+    candidates(&base, names_folder(specifier))
         .into_iter()
         .find(|candidate| files.contains(candidate))
+}
+
+/// True when the relative `specifier` names a folder: it ends with `/`, or its last part is
+/// `.` or `..`. TypeScript resolves such a specifier as the index of that folder and never as
+/// a file of the same name beside the folder.
+fn names_folder(specifier: &str) -> bool {
+    specifier.ends_with('/') || matches!(specifier.rsplit('/').next(), Some("." | ".."))
 }
 
 /// The path of the relative `specifier` from the folder of `importer`, with `.` and `..`
@@ -173,9 +221,13 @@ fn join(importer: &str, specifier: &str) -> Option<String> {
 ///
 /// No other kind of file is ever listed, so a stylesheet or a JSON file is never a target.
 /// `base` is the empty string for the top of the repository, which has an index and no name
-/// that an ending can follow.
-fn candidates(base: &str) -> Vec<String> {
+/// that an ending can follow. When `is_folder` is true, `base` is a folder and only its
+/// index files are listed: TypeScript never reads a folder name as the file beside it.
+fn candidates(base: &str, is_folder: bool) -> Vec<String> {
     let mut found = Vec::new();
+    if is_folder {
+        return index_files(base);
+    }
     let twins: Vec<(String, String)> = twin_endings().collect();
     let ends_as_script = TYPESCRIPT_ENDINGS
         .iter()
@@ -197,16 +249,7 @@ fn candidates(base: &str) -> Vec<String> {
                 .map(|ending| format!("{base}{ending}")),
         );
     }
-    let index = if base.is_empty() {
-        "index".to_owned()
-    } else {
-        format!("{base}/index")
-    };
-    found.extend(
-        TYPESCRIPT_ENDINGS
-            .iter()
-            .map(|ending| format!("{index}{ending}")),
-    );
+    found.extend(index_files(base));
     if !base.is_empty() {
         found.extend(
             twins
@@ -215,6 +258,20 @@ fn candidates(base: &str) -> Vec<String> {
         );
     }
     found
+}
+
+/// The index files of the folder `base` (the empty string for the top of the repository),
+/// one for each TypeScript ending.
+fn index_files(base: &str) -> Vec<String> {
+    let index = if base.is_empty() {
+        "index".to_owned()
+    } else {
+        format!("{base}/index")
+    };
+    TYPESCRIPT_ENDINGS
+        .iter()
+        .map(|ending| format!("{index}{ending}"))
+        .collect()
 }
 
 #[cfg(test)]
@@ -371,6 +428,49 @@ mod tests {
 
         assert_eq!(
             leads(source, &["src/app/a.ts", "src/app/b.ts"]),
+            [
+                ("./a".to_owned(), Some("src/app/a.ts".to_owned())),
+                ("./b".to_owned(), Some("src/app/b.ts".to_owned())),
+            ]
+        );
+    }
+
+    #[test]
+    fn an_export_modifier_on_an_import_equals_require_is_read() {
+        let source =
+            "export import a = require(\"./a\");\nexport import type b = require(\"./b\");\n";
+
+        assert_eq!(
+            read("src/app/main.ts", source, &["src/app/a.ts", "src/app/b.ts"]),
+            [
+                seen("./a", 1, 28, false, Some("src/app/a.ts")),
+                seen("./b", 2, 33, true, Some("src/app/b.ts")),
+            ]
+        );
+    }
+
+    #[test]
+    fn an_exported_alias_is_no_import_even_before_a_parenthesised_string() {
+        let source = concat!(
+            "export import a = b.c;\n",
+            "export import d = require;\n",
+            "(\"./d\");\n",
+            "export import e = require(name);\n",
+        );
+
+        assert_eq!(leads(source, &["src/app/d.ts"]), []);
+    }
+
+    #[test]
+    fn a_comment_before_the_string_of_a_call_does_not_hide_the_import() {
+        let source = concat!(
+            "const a = require(/* c */ \"./a\");\n",
+            "const b = import(/* c */ \"./b\");\n",
+            "const c = require(/* \"./c\" */ name);\n",
+        );
+
+        assert_eq!(
+            leads(source, &["src/app/a.ts", "src/app/b.ts", "src/app/c.ts"]),
             [
                 ("./a".to_owned(), Some("src/app/a.ts".to_owned())),
                 ("./b".to_owned(), Some("src/app/b.ts".to_owned())),
@@ -745,15 +845,17 @@ mod tests {
             "import \"src/app/order\";\n",
             "import \"/src/app/order\";\n",
             "import \"app/order\";\n",
+            "import \"order\";\n",
             "import \".hidden/order\";\n",
             "import \"...\";\n",
             "import \"\";\n",
         );
+        // `order` from `src/app/` would name `src/app/order.ts` if a bare name were relative.
         let list = ["src/app/order.ts", "order.ts", "app/order.ts"];
 
         let found = leads(source, &list);
 
-        assert_eq!(found.len(), 8);
+        assert_eq!(found.len(), 9);
         assert!(
             found.iter().all(|(_, target)| target.is_none()),
             "{found:?}"
@@ -804,6 +906,46 @@ mod tests {
         assert_eq!(target_of(".", &list), Some("src/app/index.ts".to_owned()));
         assert_eq!(target_of("./", &list), Some("src/app/index.ts".to_owned()));
         assert_eq!(target_of("..", &list), Some("src/index.mts".to_owned()));
+    }
+
+    #[test]
+    fn a_name_of_a_folder_is_never_the_file_of_the_same_name_beside_it() {
+        // `src/app.ts` and `src.ts` sit beside the folders, and come first in a file list.
+        let list = [
+            "src/app.ts",
+            "src.ts",
+            "src/app/index.ts",
+            "src/index.mts",
+            "src/app/order.ts",
+            "src/app/order/index.ts",
+            "src/app/order.js",
+            "index.ts",
+        ];
+
+        assert_eq!(target_of(".", &list), Some("src/app/index.ts".to_owned()));
+        assert_eq!(target_of("./", &list), Some("src/app/index.ts".to_owned()));
+        assert_eq!(target_of("..", &list), Some("src/index.mts".to_owned()));
+        assert_eq!(target_of("../", &list), Some("src/index.mts".to_owned()));
+        assert_eq!(
+            target_of("./order/", &list),
+            Some("src/app/order/index.ts".to_owned())
+        );
+        assert_eq!(target_of("./order/.", &list), target_of("./order/", &list));
+        assert_eq!(target_of("../app/..", &list), target_of("..", &list));
+    }
+
+    #[test]
+    fn a_name_of_a_folder_with_no_index_has_no_target_although_a_file_has_the_name() {
+        let list = [
+            "src/app.ts",
+            "src.ts",
+            "src/app/order.ts",
+            "src/app/order.js",
+        ];
+
+        assert_eq!(target_of(".", &list), None);
+        assert_eq!(target_of("..", &list), None);
+        assert_eq!(target_of("./order/", &list), None);
     }
 
     #[test]
