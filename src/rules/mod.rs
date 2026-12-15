@@ -34,6 +34,11 @@ pub mod no_call_without_timeout {
     pub mod rule;
 }
 
+pub mod no_catch_all {
+    //! C1 `no-catch-all`.
+    pub mod rule;
+}
+
 /// One rule: its permanent slug, its display code, its words and its check.
 #[derive(Debug)]
 pub struct RuleSpec {
@@ -160,6 +165,7 @@ pub static REGISTRY: &[RuleSpec] = &[
     no_endless_loop::rule::RULE,
     no_flag_argument::rule::RULE,
     no_call_without_timeout::rule::RULE,
+    no_catch_all::rule::RULE,
 ];
 
 /// Every rule that a finding can name: the rules a repository can turn on, then
@@ -178,7 +184,7 @@ mod tests {
     use super::*;
 
     /// Why a registry breaks the rules of packs, or `Ok` when it keeps them: each rule has a
-    /// pack, an edition of 1 or more and a recommended level of `required` or `flagged`; the
+    /// pack, an edition of 1 or more and a recommended level; the
     /// editions of a pack run 1, 2, 3 with no gap, and each edition after the first holds one
     /// rule; no pack has the name of a rule.
     fn broken_by(registry: &[RuleSpec]) -> Result<(), String> {
@@ -192,12 +198,6 @@ mod tests {
             }
             if membership.edition == 0 {
                 return Err(format!("{} has edition 0; editions start at 1", rule.id));
-            }
-            if membership.recommended == Level::ReportOnly {
-                return Err(format!(
-                    "{} recommends report-only; a rule recommends required or flagged",
-                    rule.id
-                ));
             }
             if !packs.contains(&membership.pack) {
                 packs.push(membership.pack);
@@ -287,7 +287,7 @@ mod tests {
     }
 
     #[test]
-    fn the_registry_holds_the_five_rules_in_core_edition_1_at_the_levels_of_their_designs() {
+    fn the_registry_holds_the_six_rules_of_core_at_the_editions_and_levels_of_their_designs() {
         let facts: Vec<(&str, &str, u32, &str)> = REGISTRY
             .iter()
             .map(|rule| {
@@ -309,6 +309,7 @@ mod tests {
                 ("no-endless-loop", "core", 1, "flagged"),
                 ("no-flag-argument", "core", 1, "flagged"),
                 ("no-call-without-timeout", "core", 1, "required"),
+                ("no-catch-all", "core", 2, "report-only"),
             ]
         );
     }
@@ -331,10 +332,14 @@ mod tests {
     }
 
     #[test]
-    fn a_recommended_level_of_report_only_breaks_the_check() {
-        let rules = [rule_in("a", "core", 1, Level::ReportOnly)];
+    fn a_recommended_level_of_report_only_keeps_the_check() {
+        // C1 recommends `report-only` (docs/design/catch-all.md).
+        let rules = [
+            rule_in("a", "core", 1, Level::Required),
+            rule_in("b", "core", 2, Level::ReportOnly),
+        ];
 
-        assert!(broken_by(&rules).is_err());
+        assert_eq!(broken_by(&rules), Ok(()));
     }
 
     #[test]

@@ -1,0 +1,29 @@
+# C1 no-catch-all, in Java: a `catch` of every error that rethrows none.
+# The words of a finding are in rule.rs. The examples are the tests.
+rule:
+  kind: catch_clause
+  all:
+    # `Exception` or `Throwable`: alone or in a multi-catch.
+    - has:
+        kind: catch_formal_parameter
+        has:
+          kind: catch_type
+          has:
+            matches: broad-type
+    # No `throw` anywhere in the body.
+    - not:
+        has:
+          field: body
+          has:
+            kind: throw_statement
+            stopBy: end
+
+utils:
+  # `Exception` or `Throwable`, also written with their package. `RuntimeException`
+  # and a type of a library are not every error, so they are not here.
+  broad-type:
+    any:
+      - kind: type_identifier
+        regex: '^(Exception|Throwable)$'
+      - kind: scoped_type_identifier
+        regex: '^java\.lang\.(Exception|Throwable)$'

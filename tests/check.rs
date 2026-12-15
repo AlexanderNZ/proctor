@@ -2579,7 +2579,7 @@ fn a_reviewed_edition_later_than_the_pack_is_accepted() {
 }
 
 const AHEAD_NOTE: &str =
-    "proctor: packs.core.reviewed is 3, and this proctor's core is at edition 1\n";
+    "proctor: packs.core.reviewed is 3, and this proctor's core is at edition 2\n";
 
 #[test]
 fn a_reviewed_ahead_of_this_proctor_prints_its_note_once_on_stderr_before_the_summary() {
@@ -2607,7 +2607,7 @@ fn a_reviewed_ahead_of_this_proctor_prints_no_note_with_the_agent_format() {
 
 #[test]
 fn a_reviewed_equal_to_the_edition_prints_no_note() {
-    let repo = Repo::with_config(&core_at("required", ""));
+    let repo = Repo::with_config("[packs]\ncore = { level = \"required\", reviewed = 2 }\n");
     repo.track("src/lib.rs", THREE_RULES);
 
     let output = repo.check(&["--format", "concise"]);
@@ -2638,7 +2638,7 @@ fn a_pack_at_report_only_still_gives_a_required_finding_for_an_allow_comment_wit
 #[test]
 fn allow_comments_are_read_when_a_pack_makes_a_rule_run_and_not_when_no_rule_runs() {
     let source = "fn drop_it(r: Result<(), E>) {\n    // proctor: allow no-swallowed-error\n    if let Err(_) = r {}\n}\n";
-    let every_rule_off = "no-swallowed-error = \"off\"\nno-sleep-to-wait = \"off\"\nno-endless-loop = \"off\"\nno-flag-argument = \"off\"\nno-call-without-timeout = \"off\"";
+    let every_rule_off = "no-swallowed-error = \"off\"\nno-sleep-to-wait = \"off\"\nno-endless-loop = \"off\"\nno-flag-argument = \"off\"\nno-call-without-timeout = \"off\"\nno-catch-all = \"off\"";
 
     // The pack is on, and every rule of it is off: no rule runs, so no comment is read.
     let none = Repo::with_config(&core_at("required", every_rule_off));

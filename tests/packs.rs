@@ -15,7 +15,7 @@ use assert_fs::TempDir;
 use assert_fs::prelude::*;
 
 /// The block of `core`, up to its `here` line. The `found` line and the closing line follow.
-const CORE_HEAD: &str = "core (edition 1): any code in a supported language\n  needs: nothing\n";
+const CORE_HEAD: &str = "core (edition 2): any code in a supported language\n  needs: nothing\n";
 
 /// The `found` line of `core`, and the closing line of the output, as the design gives them.
 const CORE_TAIL: &str = "  found: nothing to set up\n\nA maintainer switches a pack on in .proctor/config.toml. proctor never does. An agent shows this list to the maintainer.\n";
@@ -131,9 +131,9 @@ fn core_is_off_with_a_proctor_folder_that_has_no_configuration_file() {
 #[test]
 fn the_output_is_exactly_the_text_of_the_design() {
     let expected = "\
-core (edition 1): any code in a supported language
+core (edition 2): any code in a supported language
   needs: nothing
-  here: on, level required, reviewed 1
+  here: on, level required, reviewed 1; on trial: no-catch-all
   found: nothing to set up
 
 A maintainer switches a pack on in .proctor/config.toml. proctor never does. An agent shows this list to the maintainer.
@@ -148,11 +148,11 @@ A maintainer switches a pack on in .proctor/config.toml. proctor never does. An 
 #[test]
 fn here_gives_the_level_of_the_pack_at_each_level() {
     for level in ["required", "flagged", "report-only"] {
-        let config = format!("[packs]\ncore = {{ level = \"{level}\", reviewed = 1 }}\n");
+        let config = format!("[packs]\ncore = {{ level = \"{level}\", reviewed = 2 }}\n");
 
         assert_eq!(
             packs_with(&config),
-            core_output(&format!("on, level {level}, reviewed 1")),
+            core_output(&format!("on, level {level}, reviewed 2")),
             "{level}"
         );
     }
@@ -167,11 +167,11 @@ fn a_configuration_with_other_tables_and_no_packs_table_leaves_core_off() {
 
 #[test]
 fn a_rule_named_in_rules_follows_the_level_of_a_pack_that_is_on() {
-    let config = "[packs]\ncore = { level = \"required\", reviewed = 1 }\n\n[rules]\nno-endless-loop = \"required\"\n";
+    let config = "[packs]\ncore = { level = \"required\", reviewed = 2 }\n\n[rules]\nno-endless-loop = \"required\"\n";
 
     assert_eq!(
         packs_with(config),
-        core_output("on, level required, reviewed 1; named in [rules]: no-endless-loop (required)")
+        core_output("on, level required, reviewed 2; named in [rules]: no-endless-loop (required)")
     );
 }
 
@@ -215,7 +215,7 @@ fn a_reviewed_ahead_of_this_proctor_is_printed_as_the_file_has_it() {
 
 #[test]
 fn the_output_is_the_same_in_a_subfolder() {
-    let repo = Repo::with_config("[packs]\ncore = { level = \"required\", reviewed = 1 }\n");
+    let repo = Repo::with_config("[packs]\ncore = { level = \"required\", reviewed = 2 }\n");
     fs::create_dir_all(repo.path().join("src/deep")).unwrap();
 
     let output = repo.packs_in("src/deep");
@@ -223,7 +223,7 @@ fn the_output_is_the_same_in_a_subfolder() {
     assert_eq!(output.status.code(), Some(0));
     assert_eq!(
         stdout(&output),
-        core_output("on, level required, reviewed 1")
+        core_output("on, level required, reviewed 2")
     );
 }
 
@@ -372,14 +372,14 @@ fn a_configuration_file_that_cannot_be_read_stops_it() {
 #[test]
 fn an_unknown_top_level_key_does_not_stop_it_though_check_refuses_it() {
     let repo = Repo::with_config(
-        "[surprise]\nkey = 1\n\n[packs]\ncore = { level = \"flagged\", reviewed = 1 }\n",
+        "[surprise]\nkey = 1\n\n[packs]\ncore = { level = \"flagged\", reviewed = 2 }\n",
     );
 
     let packs = repo.packs();
 
     assert_eq!(repo.check().status.code(), Some(2));
     assert_eq!(packs.status.code(), Some(0), "{}", stderr(&packs));
-    assert_eq!(stdout(&packs), core_output("on, level flagged, reviewed 1"));
+    assert_eq!(stdout(&packs), core_output("on, level flagged, reviewed 2"));
 }
 
 #[test]
@@ -407,11 +407,11 @@ fn a_bad_check_table_does_not_stop_it_though_check_refuses_it() {
 
 #[test]
 fn a_gate_table_does_not_stop_it() {
-    let config = "[[gate]]\nid = \"x\"\n\n[packs]\ncore = { level = \"required\", reviewed = 1 }\n";
+    let config = "[[gate]]\nid = \"x\"\n\n[packs]\ncore = { level = \"required\", reviewed = 2 }\n";
 
     assert_eq!(
         packs_with(config),
-        core_output("on, level required, reviewed 1")
+        core_output("on, level required, reviewed 2")
     );
 }
 
