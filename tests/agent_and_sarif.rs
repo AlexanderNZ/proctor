@@ -577,8 +577,10 @@ fn the_agent_format_never_says_how_to_switch_off_or_allow_a_rule_for_any_rule() 
     }
     // The three rules about `allow` comments: a comment with no reason, one that names no
     // rule, and one that covers nothing.
+    // A boundary rule needs a layer map, so this repository holds the pattern rules only.
     let every_rule = slugs
         .iter()
+        .filter(|slug| first_example_repository(&slug.replace('-', "_")).is_none())
         .map(|slug| format!("{slug} = \"required\""))
         .collect::<Vec<_>>()
         .join("\n");

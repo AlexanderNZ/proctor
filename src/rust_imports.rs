@@ -125,6 +125,14 @@ pub fn rust_package_paths(source: &str) -> Vec<RustPackagePath> {
     reader.packages
 }
 
+/// The `src/` folder of the crate that holds the Rust file `path`, as written in the list of
+/// files, or `None` for a file with no targets: one with no `src/` folder above it, and one in
+/// `src/bin/`, which is a crate of its own.
+#[must_use]
+pub fn crate_src_folder(path: &str) -> Option<String> {
+    CrateLocation::of(path).map(|location| location.src)
+}
+
 /// What a walk of the tree is for. The two purposes share the walk and keep different paths.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Purpose {
