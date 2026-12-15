@@ -11,6 +11,7 @@ use ast_grep_core::tree_sitter::StrDoc;
 use ast_grep_language::{LanguageExt, SupportLang};
 
 use crate::language::Language;
+use crate::pattern::first_line_width;
 
 /// One import that [`rust_imports`] read: a path of the file and the file it names.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -22,6 +23,12 @@ pub struct RustImport {
     pub line: usize,
     /// The column where the path is written, counted from 1 in characters.
     pub column: usize,
+    /// How many characters of its first line the written path covers, at least 1: the item
+    /// `b::c` of a group, and not the path with the group written out.
+    pub width: usize,
+    /// The name of the innermost function that holds the path, or `None` when no function
+    /// holds it.
+    pub function: Option<String>,
     /// The file that the path names, or `None` when proctor cannot name one.
     pub target: Option<String>,
 }
@@ -437,6 +444,8 @@ impl<'r> Reader<'_> {
             path: parts.join("::"),
             line: position.line() + 1,
             column: position.column(at) + 1,
+            width: first_line_width(&at.text()),
+            function: Language::Rust.enclosing_function(at),
             target,
         });
     }

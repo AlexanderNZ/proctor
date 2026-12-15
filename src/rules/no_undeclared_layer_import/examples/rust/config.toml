@@ -1,0 +1,34 @@
+# The layer map of the Rust example repository of L1 `no-undeclared-layer-import`
+# (docs/design/layers.md, "How boundary rules are tested"). The example test copies it to
+# `.proctor/config.toml`.
+
+[packs]
+layers = { level = "required", reviewed = 1 }
+
+[check]
+exclude = ["src/generated/**", "src/domain/generated.rs"]
+
+[layers.domain]
+paths = ["src/domain/**"]
+except = ["src/domain/legacy/**"]
+may-import = ["root", "shared"]
+
+[layers.root]
+paths = ["src/lib.rs"]
+may-import = ["domain", "shared"]
+
+[layers.shared]
+paths = ["src/shared/**"]
+may-import = []
+
+[layers.tools]
+paths = ["tools/src/report.rs"]
+may-import = []
+
+[layers.web]
+paths = ["src/web.rs", "src/web/**"]
+may-import = ["domain", "root", "shared"]
+
+[layers.wiring]
+paths = ["src/main.rs"]
+may-import = "any"

@@ -56,12 +56,18 @@ fn example_problems(registry: &[RuleSpec], rules_dir: &Path) -> Vec<String> {
 fn rule_problems(registry: &[RuleSpec], rules_dir: &Path) -> Vec<String> {
     let mut problems = Vec::new();
     for rule in registry {
-        let RuleKind::Pattern(patterns) = rule.kind else {
-            problems.push(format!(
-                "{}: the registry holds pattern rules only",
-                rule.id
-            ));
-            continue;
+        let patterns = match rule.kind {
+            RuleKind::Pattern(patterns) => patterns,
+            // The examples of a boundary rule are example repositories, which its own test file
+            // runs through `proctor check` (docs/design/layers.md, "How boundary rules are tested").
+            RuleKind::Boundary(_) => continue,
+            RuleKind::Allow => {
+                problems.push(format!(
+                    "{}: the registry holds pattern and boundary rules only",
+                    rule.id
+                ));
+                continue;
+            }
         };
         for language_pattern in patterns {
             problems.extend(pattern_problems(rule, language_pattern, rules_dir));
@@ -337,7 +343,7 @@ fn a_registry_entry_that_is_not_a_pattern_rule_fails() {
 
     assert_eq!(
         rule_problems(&registry, &rules_dir()),
-        ["no-swallowed-error: the registry holds pattern rules only"]
+        ["no-swallowed-error: the registry holds pattern and boundary rules only"]
     );
 }
 

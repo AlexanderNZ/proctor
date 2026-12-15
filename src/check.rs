@@ -13,9 +13,11 @@ use std::process::Command;
 use std::time::{Instant, SystemTime};
 
 use crate::allow;
+use crate::boundary;
 use crate::config::{self, EnabledRule, Environment};
 use crate::finding::{Finding, Fingerprint, Level};
 use crate::language::Language;
+use crate::layers::LayerMap;
 use crate::log;
 use crate::output::{self, Format};
 use crate::paths::ExcludedPaths;
@@ -139,7 +141,7 @@ pub fn run(cwd: &Path, options: Options, environment: &Environment) -> Report {
         Ok(sources) => sources,
         Err(error) => return Report::failed(&error),
     };
-    let findings = match find(&settings.rules, &sources) {
+    let findings = match find(&settings.rules, &sources, settings.layers.as_ref(), &files) {
         Ok(findings) => findings,
         Err(error) => return Report::failed(&error),
     };
@@ -285,7 +287,9 @@ pub fn sources(
 
 /// The findings of the enabled rules in the sources, with the `allow` comments
 /// applied (`allow::apply`), sorted by file, line and rule (then by column).
-/// Each pattern is parsed once.
+/// Each pattern is parsed once. The boundary rules judge the imports of the sources
+/// against `layers`, the layer map, with `files` (from [`committable_files`]) as the files
+/// that an import can name (`boundary::find`).
 ///
 /// # Errors
 ///
@@ -294,6 +298,8 @@ pub fn sources(
 pub fn find<'a>(
     enabled: &[EnabledRule],
     sources: &'a [Source],
+    layers: Option<&'a LayerMap>,
+    files: &[String],
 ) -> Result<Vec<Finding<'a>>, CheckError> {
     let mut compiled: Vec<(EnabledRule, Vec<(Language, Pattern)>)> = Vec::new();
     for entry in enabled {
@@ -341,6 +347,7 @@ pub fn find<'a>(
             }
         }
     }
+    findings.extend(boundary::find(enabled, sources, layers, files)?);
     let mut findings = allow::apply(sources, enabled, findings)?;
     findings.sort_by(|a, b| {
         (a.path, a.line, a.rule.id, a.column).cmp(&(b.path, b.line, b.rule.id, b.column))
@@ -405,7 +412,7 @@ mod tests {
             },
         ];
 
-        let found = find(&enabled, &sources).expect("the patterns parse");
+        let found = find(&enabled, &sources, None, &[]).expect("the patterns parse");
 
         let allowed: Vec<(&str, bool)> = found
             .iter()
@@ -437,7 +444,7 @@ mod tests {
             },
         ];
 
-        let found = find(&enabled, &sources).expect("the patterns parse");
+        let found = find(&enabled, &sources, None, &[]).expect("the patterns parse");
 
         let order: Vec<(&str, usize, &str)> = found
             .iter()

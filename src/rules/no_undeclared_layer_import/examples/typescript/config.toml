@@ -1,0 +1,26 @@
+# The layer map of the TypeScript example repository of L1 `no-undeclared-layer-import`
+# (docs/design/layers.md, "How boundary rules are tested"). The example test copies it to
+# `.proctor/config.toml`.
+
+[packs]
+layers = { level = "required", reviewed = 1 }
+
+[check]
+exclude = ["src/generated/**", "src/domain/generated/**"]
+
+[layers.app]
+paths = ["src/app/**"]
+may-import = "any"
+
+[layers.domain]
+paths = ["src/domain/**"]
+except = ["src/domain/legacy/**"]
+may-import = ["shared"]
+
+[layers.shared]
+paths = ["src/shared/**"]
+may-import = []
+
+[layers.web]
+paths = ["src/web/**"]
+may-import = ["domain", "shared"]

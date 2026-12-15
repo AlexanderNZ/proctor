@@ -10,6 +10,7 @@ use ast_grep_core::tree_sitter::StrDoc;
 use ast_grep_language::{LanguageExt, SupportLang};
 
 use crate::language::{JAVASCRIPT_EXTENSIONS, Language};
+use crate::pattern::first_line_width;
 
 /// One import that [`typescript_imports`] read: the string of the import and the file that it
 /// names.
@@ -22,6 +23,11 @@ pub struct TypeScriptImport {
     /// The column where the text of the string starts (the character after the opening
     /// quote), counted from 1 in characters.
     pub column: usize,
+    /// How many characters of its first line the text of the string covers, at least 1.
+    pub width: usize,
+    /// The name of the innermost function that holds the import, or `None` when no function
+    /// holds it.
+    pub function: Option<String>,
     /// True for `import type …`, `import type x = require("x")` and `export type … from`.
     /// A line that mixes types and values (`import { type A, b }`) is not type-only.
     pub type_only: bool,
@@ -83,6 +89,8 @@ pub fn typescript_imports(
                 line: position.line() + 1,
                 // The text starts one character after the quote.
                 column: position.column(&string) + 2,
+                width: first_line_width(&specifier),
+                function: language.enclosing_function(&string),
                 type_only,
                 target: target(path, &specifier, files),
                 specifier,

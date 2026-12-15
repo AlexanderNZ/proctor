@@ -1,7 +1,8 @@
 //! The layer map: the `[layers]` table of the repository file (docs/design/layers.md,
 //! "The layer map"). This module reads the map, checks the rows of "The map itself" that
 //! need no list of files when it reads, and checks the rows that need the list of files
-//! git would commit in [`LayerMap::check_files`]. No rule reads the map yet.
+//! git would commit in [`LayerMap::check_files`]. The boundary rules (`crate::boundary`) ask
+//! it which layer holds a file, and whether one layer may import another.
 
 use std::collections::BTreeMap;
 
@@ -58,6 +59,17 @@ impl Layer {
     /// True when `file` is in the layer: its path matches a `paths` glob and no `except` glob.
     fn holds(&self, file: &str) -> bool {
         self.paths.is_match(file) && !self.except.is_match(file)
+    }
+
+    /// True when the files of this layer may import a file of `other`: `other` is this layer,
+    /// `may-import` is `any`, or the `may-import` list names `other`.
+    #[must_use]
+    pub fn may_import_from(&self, other: &Self) -> bool {
+        other.name == self.name
+            || match &self.may_import {
+                MayImport::Any => true,
+                MayImport::Layers(listed) => listed.contains(&other.name),
+            }
     }
 
     /// Each `paths` glob of the layer matches a source file, and each `except` glob takes a
@@ -153,6 +165,14 @@ impl LayerMap {
         }
         let layer_of = self.layer_of_each(files)?;
         first_files_beside_layer_folders(files, &layer_of)
+    }
+
+    /// The layer that holds `file`, a path from the top of the repository with `/` between
+    /// folders, or `None` for a file in no layer. [`Self::check_files`] makes sure that no file
+    /// git would commit is in two layers; for any other file, the first layer by name answers.
+    #[must_use]
+    pub fn layer_of(&self, file: &str) -> Option<&Layer> {
+        self.layers.iter().find(|layer| layer.holds(file))
     }
 
     /// The name of the layer that holds each file of `files`, or `None` for a file in no layer.

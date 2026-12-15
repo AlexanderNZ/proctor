@@ -305,7 +305,8 @@ pub struct CheckConfig {
     pub notes: Vec<String>,
     /// The files that `check` skips.
     pub exclude: ExcludedPaths,
-    /// The layer map, or `None` when the file has no `[layers]` table. No rule reads it yet.
+    /// The layer map, or `None` when the file has no `[layers]` table. The boundary rules
+    /// judge imports against it.
     pub layers: Option<LayerMap>,
 }
 

@@ -11,7 +11,7 @@
 
 use std::fmt;
 
-use crate::rules::RuleSpec;
+use crate::rules::{CaseWords, RuleSpec};
 
 /// The four texts of a finding, with every gap filled: what is wrong and what
 /// to do about it, in the words for a person and in the words for an agent.
@@ -74,7 +74,37 @@ impl FilledWords {
     /// A [`GapError`] when a gap has no value, when a value has no gap, when
     /// two values have one name, or when the words are not well formed.
     pub fn fill(rule: &RuleSpec, values: &[(&str, &str)]) -> Result<Self, GapError> {
-        let id = rule.id;
+        Self::fill_words(
+            rule.id,
+            &CaseWords {
+                message: rule.message,
+                fix: rule.fix,
+                agent: rule.agent,
+            },
+            values,
+        )
+    }
+
+    /// The words of one case of `rule`, in place of the rule's own words, with each gap filled
+    /// as [`Self::fill`] fills it. A rule that has such a case keeps its words in its `rule.rs`
+    /// too.
+    ///
+    /// # Errors
+    ///
+    /// A [`GapError`] that names `rule`, as for [`Self::fill`].
+    pub fn fill_case(
+        rule: &RuleSpec,
+        case: &CaseWords,
+        values: &[(&str, &str)],
+    ) -> Result<Self, GapError> {
+        Self::fill_words(rule.id, case, values)
+    }
+
+    fn fill_words(
+        id: &'static str,
+        words: &CaseWords,
+        values: &[(&str, &str)],
+    ) -> Result<Self, GapError> {
         if let Some(gap) = repeated(values) {
             return Err(GapError::Repeated {
                 rule: id,
@@ -84,10 +114,10 @@ impl FilledWords {
         let mut used: Vec<&str> = Vec::new();
         let mut fill = |words: &'static str| fill_one(id, words, values, &mut used);
         let filled = Self {
-            message: fill(rule.message)?,
-            fix: fill(rule.fix)?,
-            agent_message: fill(rule.agent.message)?,
-            agent_fix: fill(rule.agent.fix)?,
+            message: fill(words.message)?,
+            fix: fill(words.fix)?,
+            agent_message: fill(words.agent.message)?,
+            agent_fix: fill(words.agent.fix)?,
         };
         if let Some((gap, _)) = values.iter().find(|(name, _)| !used.contains(name)) {
             return Err(GapError::Unknown {
