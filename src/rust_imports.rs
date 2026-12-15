@@ -240,9 +240,7 @@ impl<'r> Reader<'_> {
                 "use_wildcard" => {
                     let path = node.children().find(RustNode::is_named);
                     let parts = path.as_ref().and_then(path_parts).unwrap_or_default();
-                    if !parts.is_empty() || !prefix.is_empty() {
-                        self.add_use_path(&node, prefix, parts);
-                    }
+                    self.add_use_path(&node, prefix, parts);
                 }
                 _ => {
                     if let Some(parts) = path_parts(&node) {
@@ -254,12 +252,12 @@ impl<'r> Reader<'_> {
     }
 
     /// Adds the path of a `use` item: the parts of the groups around it, then its own.
-    /// `self` as the last part of a group item names the module of the group.
+    /// The item `self` of a group names the module of the group.
     fn add_use_path(&mut self, at: &RustNode<'r>, prefix: Vec<String>, parts: Vec<String>) {
+        let is_self_item = !prefix.is_empty() && parts == ["self"];
         let mut all = prefix;
-        all.extend(parts);
-        if all.len() > 1 && all.last().is_some_and(|last| last == "self") {
-            let _ = all.pop();
+        if !is_self_item {
+            all.extend(parts);
         }
         self.add(at, &all);
     }
@@ -292,7 +290,7 @@ impl<'r> Reader<'_> {
         let Some(location) = self.location else {
             return matches!(first, "crate" | "self" | "super")
                 .then_some(Start::Nowhere)
-                .or_else(|| self.declaring_scope(first, parts).map(|_| Start::Nowhere));
+                .or_else(|| self.declaring_scope(first).map(|_| Start::Nowhere));
         };
         let own_module = |depth: usize| {
             let mut module = location.module.clone();
@@ -312,19 +310,16 @@ impl<'r> Reader<'_> {
                 Some(Start::Module(module, &parts[supers..]))
             }
             name => {
-                let depth = self.declaring_scope(name, parts)?;
+                let depth = self.declaring_scope(name)?;
                 Some(Start::Module(own_module(depth), parts))
             }
         }
     }
 
     /// The number of inline modules around the module that declares `name` with `mod name;`,
-    /// for a path of two parts or more that starts with `name`. The innermost module that
+    /// or `None` when no module around the path declares it. The innermost module that
     /// declares it wins.
-    fn declaring_scope(&self, name: &str, parts: &[String]) -> Option<usize> {
-        if parts.len() < 2 {
-            return None;
-        }
+    fn declaring_scope(&self, name: &str) -> Option<usize> {
         self.modules
             .iter()
             .rposition(|scope| scope.declared.iter().any(|declared| declared == name))
@@ -454,6 +449,26 @@ mod tests {
                 lead("crate::a::b", Some("src/a/b.rs")),
                 lead("crate::d", Some("src/d.rs")),
                 lead("crate::f", Some("src/f.rs")),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_wildcard_and_a_self_item_keep_the_module_that_they_name() {
+        let list = ["src/a.rs", "src/a/b.rs", "src/lib.rs", "src/web.rs"];
+        let source = "use self::*;\nuse crate::a::{b::*, self};\nuse crate::a::{*};\nmod web;\nuse web::{self, X};\nuse web as w;\nuse web::*;\n";
+
+        assert_eq!(
+            leads("src/lib.rs", source, &list),
+            [
+                lead("self", Some("src/lib.rs")),
+                lead("crate::a::b", Some("src/a/b.rs")),
+                lead("crate::a", Some("src/a.rs")),
+                lead("crate::a", Some("src/a.rs")),
+                lead("web", Some("src/web.rs")),
+                lead("web::X", Some("src/web.rs")),
+                lead("web", Some("src/web.rs")),
+                lead("web", Some("src/web.rs")),
             ]
         );
     }
