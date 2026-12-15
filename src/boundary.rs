@@ -303,6 +303,9 @@ pub fn find<'a>(
     files: &[String],
     aliased: &[Tsconfig],
 ) -> Result<Found<'a>, Stop> {
+    if !runs(enabled) {
+        return Ok(Found::default());
+    }
     let judges: Vec<(EnabledRule, Judge)> = enabled
         .iter()
         .filter_map(|entry| match entry.rule.kind {
@@ -310,9 +313,6 @@ pub fn find<'a>(
             RuleKind::Pattern(_) | RuleKind::Allow => None,
         })
         .collect();
-    if judges.is_empty() {
-        return Ok(Found::default());
-    }
     let rules: Vec<&str> = judges.iter().map(|(entry, _)| entry.rule.id).collect();
     let map = map_of_two_layers(map, &rules.join(", "))?;
     if let Some(config) = aliased.first() {
