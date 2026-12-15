@@ -55,7 +55,7 @@ We don't write the parser or the pattern language ourselves. proctor embeds **as
 | TypeScript | `.ts`, `.mts`, `.cts`, `.tsx` | Third, with #19 |
 | C# | `.cs` | Fourth, with #20 |
 
-The rule is the unit of work and a language is a translation of it. A ticket that adds a **rule** adds it for every supported language. A ticket that adds a **language** brings every existing rule to it. The one exception is a language where the problem a rule checks for doesn't exist, as for R7b in C# ([limits, flags and sleeps](limits-flags-and-sleeps.md)) and C1 in Rust ([a catch of every error](catch-all.md)): the rule has no pattern there, and its explanation says why.
+The rule is the unit of work and a language is a translation of it. A ticket that adds a **rule** adds it for every supported language. A ticket that adds a **language** brings every existing rule to it. The one exception is a language where the problem a rule checks for doesn't exist, as for R7b in C# ([limits, flags and sleeps](limits-flags-and-sleeps.md)) and C1 in Rust ([a catch of every error](catch-all.md)): the rule has no pattern there, and its explanation says why. A second exception is the boundary rules L1 and L2, which cover Rust and TypeScript only, because only there does an import name a file ([layers](layers.md)).
 
 ## What a rule is made of
 
@@ -73,6 +73,8 @@ src/rules/no_swallowed_error/
     ├── rust/bad.rs  # code the rule must catch; each line it must flag ends with `// proctor: expect`
     └── rust/good.rs # code the rule must leave alone
 ```
+
+A boundary rule ([layers](layers.md)) is the exception: its folder holds no YAML, because its code is Rust, and its examples are a small example repository for each language, with a `config.toml` that holds the layer map.
 
 **The YAML is the rule. The example files are its tests.**
 
