@@ -77,6 +77,9 @@ Rules that bind every task:
 - Hooks print harness JSON on stdout or nothing, and exit 0. `proctor check` exits 0 clean, 1 blocking findings, 2 usage or internal error.
 - `nix flake check` sees tracked files only: git add each new file before you run it.
 - Run every git command from your own worktree. Never run git checkout, git switch or git commit in the primary checkout. Never push.
+- A tree with no `.git` entry is a path flake: each `nix develop`, `nix build` and `nix flake check` in it copies the whole tree into the Nix store, `target/` too, about 1 GB for each copy. So a copy for a red proof never holds `target/`. Make the copy and remove `.git` and `target` in one command: `cp -R <tree> /tmp/x && rm -r /tmp/x/.git /tmp/x/target`. In the copy, the dev shell refuses a tree that holds `target/`, and cargo builds into `/tmp/x.cargo-target`, beside the copy.
+- In a copy, prove a check red with the cargo gates only, for example `nix develop -c cargo nextest run`. Do not run `nix flake check` or `nix build` in a copy. When the proof is done, remove the copy and its build folder: `rm -r /tmp/x /tmp/x.cargo-target`.
+- Do not run `cargo mutants` or `scripts/mutants-in-diff` in a delegate run. CI runs mutation testing once on the pull request of the run. A local run leaves a copy of the tree with a `target/` of about 1 GB in the temp folder.
 
 ## Read first
 
