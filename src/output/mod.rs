@@ -93,13 +93,16 @@ fn full(findings: &[Finding<'_>]) -> String {
         };
         let (start, end) = underline(finding);
         let report = [
-            severity.primary_title(rule.message).id(rule.code).element(
-                Snippet::source(finding.line_text)
-                    .line_start(finding.line)
-                    .path(finding.path)
-                    .annotation(AnnotationKind::Primary.span(start..end)),
-            ),
-            Group::with_title(Severity::HELP.secondary_title(rule.fix)),
+            severity
+                .primary_title(finding.words.message())
+                .id(rule.code)
+                .element(
+                    Snippet::source(finding.line_text)
+                        .line_start(finding.line)
+                        .path(finding.path)
+                        .annotation(AnnotationKind::Primary.span(start..end)),
+                ),
+            Group::with_title(Severity::HELP.secondary_title(finding.words.fix())),
             Group::with_title(
                 Severity::NOTE
                     .with_name("see")
@@ -147,8 +150,8 @@ fn concise(findings: &[Finding<'_>]) -> String {
             finding.level.word(),
             rule.code,
             rule.id,
-            rule.message,
-            rule.fix
+            finding.words.message(),
+            finding.words.fix()
         );
     }
     text
@@ -168,8 +171,8 @@ pub fn jsonl(findings: &[Finding<'_>]) -> String {
             path: finding.path,
             line: finding.line,
             column: finding.column,
-            message: finding.rule.message,
-            fix: finding.rule.fix,
+            message: finding.words.message(),
+            fix: finding.words.fix(),
             fingerprint: finding.fingerprint.as_str(),
             allowed: finding.is_allowed(),
             reason: finding.allow_reason.as_deref(),
@@ -241,6 +244,128 @@ mod tests {
     //! terminal, which a test of the built binary cannot make without a pseudo-terminal.
 
     use super::*;
+    use crate::finding::Fingerprint;
+    use crate::rules::{AgentWords, RuleSpec, no_swallowed_error};
+    use crate::words::FilledWords;
+
+    /// A rule whose words name the gaps `layer` and `other`.
+    const RULE_WITH_GAPS: RuleSpec = RuleSpec {
+        id: "a-rule-with-gaps",
+        code: "X1",
+        message: "this file is in layer `{layer}`, which must not use `{other}`",
+        fix: "move the code out of `{layer}`",
+        agent: AgentWords {
+            message: "layer `{layer}` must not use `{other}` (agent)",
+            fix: "keep `{other}` out of `{layer}` (agent)",
+        },
+        ..no_swallowed_error::rule::RULE
+    };
+
+    /// One finding of [`RULE_WITH_GAPS`] with the values `domain` and `web`.
+    fn finding_with_gaps(rule: &RuleSpec, fingerprint: Fingerprint) -> Finding<'_> {
+        Finding {
+            rule,
+            words: FilledWords::fill(rule, &[("layer", "domain"), ("other", "web")]).unwrap(),
+            level: Level::Required,
+            path: "src/domain/order.rs",
+            line: 3,
+            column: 5,
+            width: 4,
+            line_text: "    use crate::web::Session;",
+            fingerprint,
+            allow_reason: None,
+        }
+    }
+
+    fn filled_finding(rule: &RuleSpec) -> Finding<'_> {
+        finding_with_gaps(
+            rule,
+            Fingerprint::of(
+                rule.id,
+                "src/domain/order.rs",
+                None,
+                "use crate::web::Session;",
+            ),
+        )
+    }
+
+    const MESSAGE: &str = "this file is in layer `domain`, which must not use `web`";
+    const FIX: &str = "move the code out of `domain`";
+
+    #[test]
+    fn concise_prints_the_filled_message_and_fix() {
+        let text = render(Format::Concise, &[filled_finding(&RULE_WITH_GAPS)]);
+        assert_eq!(
+            text,
+            format!(
+                "src/domain/order.rs:3:5: required X1[a-rule-with-gaps] {MESSAGE}; fix: {FIX}\n"
+            )
+        );
+    }
+
+    #[test]
+    fn full_prints_the_filled_message_and_fix() {
+        let text =
+            anstream::adapter::strip_str(&render(Format::Full, &[filled_finding(&RULE_WITH_GAPS)]))
+                .to_string();
+        assert!(text.contains(&format!("[X1]: {MESSAGE}")), "{text}");
+        assert!(text.contains(&format!("help: {FIX}")), "{text}");
+        assert!(!text.contains('{'), "{text}");
+    }
+
+    #[test]
+    fn agent_prints_the_filled_agent_words() {
+        let text = render(Format::Agent, &[filled_finding(&RULE_WITH_GAPS)]);
+        assert_eq!(
+            text,
+            "X1 a-rule-with-gaps (required) at src/domain/order.rs:3:5\n\
+             fact: layer `domain` must not use `web` (agent)\n\
+             code: use crate::web::Session;\n\
+             fix: keep `web` out of `domain` (agent)\n"
+        );
+    }
+
+    #[test]
+    fn jsonl_writes_the_filled_message_and_fix() {
+        let text = render(Format::Jsonl, &[filled_finding(&RULE_WITH_GAPS)]);
+        let line: serde_json::Value = serde_json::from_str(text.trim_end()).unwrap();
+        assert_eq!(line["message"], MESSAGE);
+        assert_eq!(line["fix"], FIX);
+    }
+
+    #[test]
+    fn sarif_writes_the_filled_result_and_keeps_the_rule_help_as_its_explanation() {
+        let text = render(Format::Sarif, &[filled_finding(&RULE_WITH_GAPS)]);
+        let log: serde_json::Value = serde_json::from_str(&text).unwrap();
+        let run = &log["runs"][0];
+        assert_eq!(
+            run["results"][0]["message"]["text"],
+            format!("{MESSAGE}; fix: {FIX}")
+        );
+        let rule = &run["tool"]["driver"]["rules"][0];
+        let expected = crate::explain::text(&no_swallowed_error::rule::RULE);
+        assert_eq!(rule["help"]["text"], expected);
+        assert!(!text.contains("{layer}"), "{text}");
+    }
+
+    #[test]
+    fn the_words_of_a_finding_do_not_change_its_fingerprint() {
+        let with_gaps = filled_finding(&RULE_WITH_GAPS);
+        let other_values = Finding {
+            words: FilledWords::fill(&RULE_WITH_GAPS, &[("layer", "web"), ("other", "domain")])
+                .unwrap(),
+            ..filled_finding(&RULE_WITH_GAPS)
+        };
+        let lines = |finding: Finding<'_>| render(Format::Jsonl, &[finding]);
+        let fingerprint = |text: String| {
+            let line: serde_json::Value = serde_json::from_str(text.trim_end()).unwrap();
+            line["fingerprint"].as_str().unwrap().to_owned()
+        };
+        assert_eq!(
+            fingerprint(lines(with_gaps)),
+            fingerprint(lines(other_values))
+        );
+    }
 
     #[test]
     fn the_default_format_is_full_at_a_terminal_and_concise_when_piped() {

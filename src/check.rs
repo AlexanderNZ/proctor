@@ -21,6 +21,7 @@ use crate::output::{self, Format};
 use crate::paths::ExcludedPaths;
 use crate::pattern::{LanguagePattern, Pattern, PatternError};
 use crate::rules::RuleKind;
+use crate::words::{FilledWords, GapError};
 
 /// What `proctor check` ends with: the text for each stream and the exit code.
 #[derive(Debug, PartialEq, Eq)]
@@ -86,6 +87,14 @@ impl fmt::Display for CheckError {
 }
 
 impl std::error::Error for CheckError {}
+
+impl From<GapError> for CheckError {
+    fn from(error: GapError) -> Self {
+        // The words of a rule and the values of its findings come from proctor, so the
+        // defect is in proctor.
+        Self(format!("this is a bug in proctor: {error}"))
+    }
+}
 
 impl From<PatternError> for CheckError {
     fn from(error: PatternError) -> Self {
@@ -280,7 +289,8 @@ pub fn sources(
 ///
 /// # Errors
 ///
-/// A [`CheckError`] when a rule's pattern does not parse.
+/// A [`CheckError`] when a rule's pattern does not parse, or when the words of a rule
+/// name a gap that its findings do not fill.
 pub fn find<'a>(
     enabled: &[EnabledRule],
     sources: &'a [Source],
@@ -305,9 +315,16 @@ pub fn find<'a>(
                 .iter()
                 .filter(|(language, _)| *language == source.language)
             {
-                findings.extend(pattern.find(&source.text).into_iter().map(|found| Finding {
+                let found = pattern.find(&source.text);
+                if found.is_empty() {
+                    continue;
+                }
+                // A pattern rule fills no gap, so its words must name none.
+                let words = FilledWords::fill(entry.rule, &[])?;
+                findings.extend(found.into_iter().map(|found| Finding {
                     rule: entry.rule,
                     level: entry.level,
+                    words: words.clone(),
                     path: &source.path,
                     line: found.line,
                     column: found.column,
@@ -324,7 +341,7 @@ pub fn find<'a>(
             }
         }
     }
-    let mut findings = allow::apply(sources, enabled, findings);
+    let mut findings = allow::apply(sources, enabled, findings)?;
     findings.sort_by(|a, b| {
         (a.path, a.line, a.rule.id, a.column).cmp(&(b.path, b.line, b.rule.id, b.column))
     });
