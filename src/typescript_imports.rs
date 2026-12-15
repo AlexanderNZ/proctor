@@ -9,7 +9,7 @@ use ast_grep_core::Node;
 use ast_grep_core::tree_sitter::StrDoc;
 use ast_grep_language::{LanguageExt, SupportLang};
 
-use crate::language::Language;
+use crate::language::{JAVASCRIPT_EXTENSIONS, Language};
 
 /// One import that [`typescript_imports`] read: the string of the import and the file that it
 /// names.
@@ -33,14 +33,17 @@ pub struct TypeScriptImport {
 /// reader tries them. `.d.ts` is last: a declaration file is the weakest answer.
 const TYPESCRIPT_ENDINGS: [&str; 5] = [".ts", ".tsx", ".mts", ".cts", ".d.ts"];
 
-/// Each JavaScript ending with the ending of its TypeScript twin. TypeScript reads an import
-/// that ends in `.js` as the file with the ending `.ts`, and so on.
-const TWIN_ENDINGS: [(&str, &str); 4] = [
-    (".js", ".ts"),
-    (".jsx", ".tsx"),
-    (".mjs", ".mts"),
-    (".cjs", ".cts"),
-];
+/// Each JavaScript ending with the ending of its TypeScript twin, from the one list of
+/// JavaScript extensions. TypeScript reads an import that ends in `.js` as the file with the
+/// ending `.ts`: `js` becomes `ts` in `js`, `jsx`, `mjs` and `cjs`.
+fn twin_endings() -> impl Iterator<Item = (String, String)> {
+    JAVASCRIPT_EXTENSIONS.iter().map(|extension| {
+        (
+            format!(".{extension}"),
+            format!(".{}", extension.replacen("js", "ts", 1)),
+        )
+    })
+}
 
 type TypeScriptNode<'r> = Node<'r, StrDoc<SupportLang>>;
 
@@ -114,10 +117,11 @@ fn read_import<'r>(node: &TypeScriptNode<'r>) -> Option<(TypeScriptNode<'r>, boo
     }
 }
 
-/// True when the statement has the word `type` right after `import` or `export`, as
-/// `import type { A } from "a"` does, and not inside its braces. The grammar reads
-/// `export type * from "x"` as an error node that holds the word, so the check looks at that
-/// node too.
+/// True when the statement has the word `type` as a direct child, as `import type { A } from
+/// "a"` does, and not inside its braces. The check does not look at the place of the word: the
+/// grammar gives a direct child that is the word `type` and has no name only to that form, and
+/// a binding that is called `type` is a named child. The grammar reads `export type * from "x"`
+/// as an error node that holds the word, so the check looks at that node too.
 fn has_type_word(statement: &TypeScriptNode<'_>) -> bool {
     statement.children().any(|child| {
         (child.kind() == "type" && !child.is_named())
@@ -172,16 +176,19 @@ fn join(importer: &str, specifier: &str) -> Option<String> {
 /// that an ending can follow.
 fn candidates(base: &str) -> Vec<String> {
     let mut found = Vec::new();
+    let twins: Vec<(String, String)> = twin_endings().collect();
     let ends_as_script = TYPESCRIPT_ENDINGS
         .iter()
-        .chain(TWIN_ENDINGS.iter().map(|(javascript, _)| javascript))
-        .any(|ending| base.ends_with(ending));
+        .any(|ending| base.ends_with(ending))
+        || twins
+            .iter()
+            .any(|(javascript, _)| base.ends_with(javascript.as_str()));
     if ends_as_script {
         found.push(base.to_owned());
     }
     if !base.is_empty() {
-        found.extend(TWIN_ENDINGS.iter().filter_map(|(javascript, typescript)| {
-            let stem = base.strip_suffix(javascript)?;
+        found.extend(twins.iter().filter_map(|(javascript, typescript)| {
+            let stem = base.strip_suffix(javascript.as_str())?;
             Some(format!("{stem}{typescript}"))
         }));
         found.extend(
@@ -202,7 +209,7 @@ fn candidates(base: &str) -> Vec<String> {
     );
     if !base.is_empty() {
         found.extend(
-            TWIN_ENDINGS
+            twins
                 .iter()
                 .map(|(javascript, _)| format!("{base}{javascript}")),
         );
@@ -405,6 +412,42 @@ mod tests {
         let source = "loader.require(\"./a\");\nnew require(\"./b\");\n";
 
         assert_eq!(leads(source, &["src/app/a.ts", "src/app/b.ts"]), []);
+    }
+
+    #[test]
+    fn a_call_to_another_function_with_a_string_is_not_an_import() {
+        let source = "foo(\"./a\");\nlog('./a', 1);\nnew Loader(\"./a\");\nrequired(\"./a\");\nawait loader.import(\"./a\");\n";
+
+        assert_eq!(leads(source, &["src/app/a.ts"]), []);
+    }
+
+    #[test]
+    fn a_name_that_is_the_word_type_does_not_make_an_import_type_only() {
+        let source = concat!(
+            "import type from \"./a\";\n",
+            "import type, { b } from \"./b\";\n",
+            "import { type } from \"./c\";\n",
+            "import { type as d } from \"./d\";\n",
+            "export { type } from \"./e\";\n",
+            "import type f from \"./f\";\n",
+        );
+        let expected = [
+            ("./a", false),
+            ("./b", false),
+            ("./c", false),
+            ("./d", false),
+            ("./e", false),
+            ("./f", true),
+        ]
+        .map(|(specifier, type_only)| (specifier.to_owned(), type_only));
+
+        for importer in IMPORTERS {
+            let found: Vec<(String, bool)> = read(importer, source, &[])
+                .into_iter()
+                .map(|(specifier, _, _, type_only, _)| (specifier, type_only))
+                .collect();
+            assert_eq!(found, expected, "{importer}");
+        }
     }
 
     #[test]

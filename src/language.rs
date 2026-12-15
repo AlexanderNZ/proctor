@@ -18,7 +18,7 @@ pub enum Language {
 
 /// The file extensions of JavaScript, which proctor does not parse. An import can lead to
 /// a file of this kind (docs/design/layers.md, "What 'depends on' means").
-const JAVASCRIPT_EXTENSIONS: &[&str] = &["js", "jsx", "mjs", "cjs"];
+pub(crate) const JAVASCRIPT_EXTENSIONS: &[&str] = &["js", "jsx", "mjs", "cjs"];
 
 /// A line comment in a source file: `//` to the end of its line.
 #[derive(Debug, Clone, PartialEq, Eq)]
