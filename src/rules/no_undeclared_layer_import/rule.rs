@@ -1,5 +1,5 @@
 //! The name, words and code of L1 `no-undeclared-layer-import` (docs/design/layers.md, "L1
-//! `no-undeclared-layer-import`"). It is a boundary rule: it has no pattern, and [`judge`]
+//! `no-undeclared-layer-import`"). It is a boundary rule: it has no pattern, and `judge`
 //! finds its findings in the imports that `crate::boundary` notes.
 
 use crate::boundary::Notes;
