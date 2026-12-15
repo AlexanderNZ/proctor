@@ -1,6 +1,6 @@
 //! Black-box tests of the layer map as configuration (docs/design/layers.md, "The layer map"
 //! and the two tables of "When the map is wrong" that the map itself needs). `proctor check` reads
-//! the `[layers]` table whenever it exists, and no rule uses it yet. The expected texts are
+//! the `[layers]` table whenever it exists, also when no rule uses it. The expected texts are
 //! written out by hand from the design.
 
 #![expect(

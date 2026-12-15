@@ -215,8 +215,9 @@ fn is_gap_name(name: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    //! Unit tests of a pure function: no rule of the registry names a gap yet, so
-    //! the built binary cannot show how gaps are filled.
+    //! Unit tests of a pure function: a gap that does not fit is a defect in proctor,
+    //! so the built binary cannot show one. These tests give words that no rule of
+    //! the registry has.
 
     use super::*;
     use crate::rules::{AgentWords, no_swallowed_error};
@@ -352,6 +353,55 @@ mod tests {
                 words.agent_fix()
             ),
             ("plain", "words", "for", "agents")
+        );
+    }
+
+    #[test]
+    fn the_words_of_a_case_replace_the_words_of_the_rule() {
+        let rule = rule("rule {layer}", "rule fix", "rule agent", "rule agent fix");
+        let case = CaseWords {
+            message: "case {file}",
+            fix: "case fix {layer}",
+            agent: AgentWords {
+                message: "case agent {file}",
+                fix: "case agent fix",
+            },
+        };
+        let words =
+            FilledWords::fill_case(&rule, &case, &[("layer", "domain"), ("file", "a.rs")]).unwrap();
+        assert_eq!(
+            (
+                words.message(),
+                words.fix(),
+                words.agent_message(),
+                words.agent_fix()
+            ),
+            (
+                "case a.rs",
+                "case fix domain",
+                "case agent a.rs",
+                "case agent fix"
+            )
+        );
+    }
+
+    #[test]
+    fn a_gap_of_a_case_with_no_value_is_an_error_that_names_the_rule() {
+        let rule = rule("m", "f", "m", "f");
+        let case = CaseWords {
+            message: "{file}",
+            fix: "f",
+            agent: AgentWords {
+                message: "m",
+                fix: "f",
+            },
+        };
+        assert_eq!(
+            FilledWords::fill_case(&rule, &case, &[]),
+            Err(GapError::Unfilled {
+                rule: "a-rule-with-gaps",
+                gap: "file".to_owned()
+            })
         );
     }
 

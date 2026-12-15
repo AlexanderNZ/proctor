@@ -449,7 +449,9 @@ The first `hyperfine` run is the `core` only column of the table, and the second
 
 | Ticket | Hook call | `check`, `core` only | `check`, `core` and `layers` | Ratio |
 |---|---|---|---|---|
-| (first row: ticket 2) | | | | |
+| #54 L1 `no-undeclared-layer-import` | 41.5 ms ± 33.9 ms (median 26.3 ms) | 1.384 s ± 0.208 s | 1.439 s ± 0.144 s | 1.04 |
+
+How the #54 row was measured: `cargo build --release` on an Apple M2 Pro laptop (10 cores, 32 GiB, macOS), then the four commands above, with `hyperfine` 2.0.0 (`-N --warmup 3 --runs 20`, mean ± standard deviation of the wall-clock time). The hook call is `proctor hook pre-tool` with a code-search call on stdin, in a copy of the `core` and `layers` benchmark repository whose configuration also holds one gate that denies the call (`hyperfine -N --warmup 10 --runs 200`). Other work ran on the machine (a load average of 11 to 20), so the wall-clock deviations are large. The CPU time of `check` is steadier: 0.784 s ± 0.041 s for `core` only and 0.845 s ± 0.026 s with `layers`, a ratio of 1.08, and the hook call takes 4.7 ms of CPU time. Both budgets pass.
 
 How the work stays small:
 
