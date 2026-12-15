@@ -16,6 +16,10 @@ pub enum Language {
     CSharp,
 }
 
+/// The file extensions of JavaScript, which proctor does not parse. An import can lead to
+/// a file of this kind (docs/design/layers.md, "What 'depends on' means").
+const JAVASCRIPT_EXTENSIONS: &[&str] = &["js", "jsx", "mjs", "cjs"];
+
 /// A line comment in a source file: `//` to the end of its line.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LineComment {
@@ -51,6 +55,16 @@ impl Language {
             .iter()
             .copied()
             .find(|language| language.extensions().contains(&extension))
+    }
+
+    /// True for a file that can be the source or the target of a finding: a file in a
+    /// language that proctor parses, or in JavaScript, which proctor does not parse.
+    #[must_use]
+    pub fn is_source_path(path: &str) -> bool {
+        Self::of_path(path).is_some()
+            || path
+                .rsplit_once('.')
+                .is_some_and(|(_, extension)| JAVASCRIPT_EXTENSIONS.contains(&extension))
     }
 
     /// The lower-case name, used as the folder of a rule's examples

@@ -114,7 +114,19 @@ pub fn run(cwd: &Path, options: Options, environment: &Environment) -> Report {
         Ok(settings) => settings,
         Err(error) => return Report::failed(&error),
     };
-    let sources = match sources(&top_level, &settings.exclude) {
+    let files = match committable_files(&top_level) {
+        Ok(files) => files,
+        Err(error) => return Report::failed(&error),
+    };
+    if let Some(layers) = &settings.layers
+        && let Err(message) = layers.check_files(&files)
+    {
+        return Report::failed(&config::config_error(
+            &config::repository_file(&top_level),
+            &message,
+        ));
+    }
+    let sources = match sources(&top_level, &files, &settings.exclude) {
         Ok(sources) => sources,
         Err(error) => return Report::failed(&error),
     };
@@ -182,16 +194,15 @@ fn write_log(
     )
 }
 
-/// Every file that git would commit and that a rule can check: tracked files,
-/// and new files that `.gitignore` does not exclude, less the files that match
-/// `exclude`. A tracked file that is gone from the working tree is skipped. The
-/// result is sorted by path.
+/// Every file that git would commit: tracked files, and new files that `.gitignore` does
+/// not exclude. A tracked file that is gone from the working tree, a submodule folder and a
+/// broken link are not files that git would commit, so they are left out. Each path is from
+/// the top of the repository, with `/` between folders. The result is sorted by path.
 ///
 /// # Errors
 ///
-/// A [`CheckError`] when git cannot list the files, or when a source file
-/// cannot be read as UTF-8 text.
-pub fn sources(top_level: &Path, exclude: &ExcludedPaths) -> Result<Vec<Source>, CheckError> {
+/// A [`CheckError`] when git cannot list the files, or lists a path that is not UTF-8.
+pub fn committable_files(top_level: &Path) -> Result<Vec<String>, CheckError> {
     let listing = Command::new("git")
         .args([
             "ls-files",
@@ -215,7 +226,7 @@ pub fn sources(top_level: &Path, exclude: &ExcludedPaths) -> Result<Vec<Source>,
         .filter(|path| !path.is_empty())
         .collect();
 
-    let mut sources = Vec::new();
+    let mut files = Vec::new();
     for path in paths {
         let path = std::str::from_utf8(path).map_err(|_| {
             CheckError(format!(
@@ -223,23 +234,39 @@ pub fn sources(top_level: &Path, exclude: &ExcludedPaths) -> Result<Vec<Source>,
                 String::from_utf8_lossy(path)
             ))
         })?;
+        if top_level.join(path).is_file() {
+            files.push(path.to_owned());
+        }
+    }
+    Ok(files)
+}
+
+/// The files of `files` (from [`committable_files`]) that a rule can check: a file in a
+/// language that proctor parses, less the files that match `exclude`. The result keeps the
+/// order of `files`.
+///
+/// # Errors
+///
+/// A [`CheckError`] when a source file cannot be read as UTF-8 text.
+pub fn sources(
+    top_level: &Path,
+    files: &[String],
+    exclude: &ExcludedPaths,
+) -> Result<Vec<Source>, CheckError> {
+    let mut sources = Vec::new();
+    for path in files {
         let Some(language) = Language::of_path(path) else {
             continue;
         };
         if exclude.matches(path) {
             continue;
         }
-        let file = top_level.join(path);
-        // A deleted file, a submodule folder and a broken link are not sources.
-        if !file.is_file() {
-            continue;
-        }
-        let bytes = fs::read(&file)
+        let bytes = fs::read(top_level.join(path))
             .map_err(|error| CheckError(format!("{path}: cannot read the file: {error}")))?;
         let text = String::from_utf8(bytes)
             .map_err(|_| CheckError(format!("{path}: the file is not valid UTF-8")))?;
         sources.push(Source {
-            path: path.to_owned(),
+            path: path.clone(),
             language,
             text,
         });
