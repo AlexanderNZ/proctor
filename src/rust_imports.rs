@@ -2,6 +2,7 @@
 //! means", the Rust row).
 
 use std::collections::BTreeSet;
+use std::ops::Bound;
 
 use ast_grep_core::Node;
 use ast_grep_core::tree_sitter::StrDoc;
@@ -24,9 +25,11 @@ pub struct RustImport {
 }
 
 /// The kinds of node that the reader does not look into. A visibility marker holds a path
-/// that is not an import, and a token tree (the content of a macro call, of a macro
-/// definition and of an attribute argument) is loose tokens: a path is several of them and
-/// nothing joins them (docs/design/layers.md, "What proctor can't see").
+/// that is not an import. A token tree (the content of a macro call, of a macro definition
+/// and of an attribute argument) is loose tokens: the grammar makes no path node in it, so
+/// the reader reads no path there (docs/design/layers.md, "What proctor can't see"). The
+/// entries `token_tree` and `macro_definition` keep that so if a grammar makes path nodes in
+/// a token tree; the macro tests in this file pass with or without them today.
 const SKIPPED_KINDS: &[&str] = &["visibility_modifier", "token_tree", "macro_definition"];
 
 /// The kinds of node that are one path with `::` in it, written in code.
@@ -42,8 +45,10 @@ type RustNode<'r> = Node<'r, StrDoc<SupportLang>>;
 /// other name is not read. `files` is the set of files that git would commit, each one a
 /// path from the top of the repository with `/` between folders; a target is one of them.
 ///
-/// The tree is walked once, so the cost grows with the size of `source`, and each path costs
-/// a few lookups in `files`.
+/// The tree is walked once, so the cost grows with the size of `source`. A path costs work in
+/// its own length, in the depth of the inline modules around it and, for its target, in the
+/// depth of the folders of `files` (never in the length of the path), each lookup being a
+/// search in the set.
 #[must_use]
 pub fn rust_imports(path: &str, source: &str, files: &BTreeSet<String>) -> Vec<RustImport> {
     let location = CrateLocation::of(path);
@@ -102,21 +107,44 @@ impl CrateLocation {
 
     /// The file that the module path `module` (from the crate root) names: the file of the
     /// longest leading part that is a module, else the first file of the crate.
+    ///
+    /// The search goes down from the crate root and stops at the first leading part with no
+    /// file below its folder, because no longer part can be a module file. So the cost of a
+    /// path depends on the depth of the folders in `files`, not on the length of the path.
     fn target(&self, module: &[String], files: &BTreeSet<String>) -> Option<String> {
-        (1..=module.len())
-            .rev()
-            .find_map(|length| {
-                let base = format!("{}/{}", self.src, module[..length].join("/"));
-                [format!("{base}.rs"), format!("{base}/mod.rs")]
-                    .into_iter()
-                    .find(|candidate| files.contains(candidate))
-            })
-            .or_else(|| {
-                ["lib.rs", "main.rs"]
-                    .into_iter()
-                    .map(|first| format!("{}/{first}", self.src))
-                    .find(|candidate| files.contains(candidate))
-            })
+        let mut base = self.src.clone();
+        let mut found = None;
+        for part in module {
+            base.push('/');
+            base.push_str(part);
+            let length = base.len();
+            for ending in [".rs", "/mod.rs"] {
+                base.push_str(ending);
+                let is_file = files.contains(base.as_str());
+                if is_file {
+                    found = Some(base.clone());
+                }
+                base.truncate(length);
+                if is_file {
+                    break;
+                }
+            }
+            base.push('/');
+            let has_files_below = files
+                .range::<str, _>((Bound::Included(base.as_str()), Bound::Unbounded))
+                .next()
+                .is_some_and(|file| file.starts_with(&base));
+            if !has_files_below {
+                break;
+            }
+            base.truncate(length);
+        }
+        found.or_else(|| {
+            ["lib.rs", "main.rs"]
+                .into_iter()
+                .map(|first| format!("{}/{first}", self.src))
+                .find(|candidate| files.contains(candidate))
+        })
     }
 }
 
@@ -188,8 +216,14 @@ impl<'r> Reader<'_> {
                     self.add(&node, &parts);
                 } else {
                     // A path that starts with a generic or a qualified type. The paths
-                    // inside it are read on their own.
-                    visit_in_order(&mut steps, &node);
+                    // inside its head are read on their own. The walk goes down the chain
+                    // once, to the head, and does not visit the scoped nodes on the way.
+                    let head = path_head(&node);
+                    if SCOPED_KINDS.contains(&&*head.kind()) {
+                        visit_in_order(&mut steps, &head);
+                    } else {
+                        steps.push(Step::Visit(head));
+                    }
                 }
             } else if kind == "mod_item" {
                 if let (Some(name), Some(body)) = (node.field("name"), node.field("body")) {
@@ -332,6 +366,20 @@ fn visit_in_order<'r>(steps: &mut Vec<Step<'r>>, node: &RustNode<'r>) {
     steps.extend(children.into_iter().rev().map(Step::Visit));
 }
 
+/// The head of a scoped path: the node at the end of its `path` fields. A name in the chain
+/// holds no path, so a walk that needs the paths inside the path goes to the head and does not
+/// visit each scoped node of the chain.
+fn path_head<'r>(node: &RustNode<'r>) -> RustNode<'r> {
+    let mut current = node.clone();
+    while SCOPED_KINDS.contains(&&*current.kind()) {
+        let Some(next) = current.field("path") else {
+            break;
+        };
+        current = next;
+    }
+    current
+}
+
 /// The parts of a path made of names and `::`, as `["crate", "a", "b"]`. `None` for any other
 /// node, and for a path that starts with `::` or with a generic or qualified type.
 fn path_parts(node: &RustNode<'_>) -> Option<Vec<String>> {
@@ -359,6 +407,8 @@ fn path_parts(node: &RustNode<'_>) -> Option<Vec<String>> {
 mod tests {
     //! Unit tests of a pure function: the rules that use it do not exist yet, so no output
     //! of the built binary shows what it reads.
+
+    use std::time::{Duration, Instant};
 
     use super::*;
 
@@ -822,6 +872,23 @@ macro_rules! m { () => { crate::a::W } }
     }
 
     #[test]
+    fn a_module_file_below_a_folder_with_no_module_file_is_still_a_target() {
+        let found = leads(
+            "src/lib.rs",
+            "use crate::a::b::c::X;\nuse crate::a::z::Y;\n",
+            &["src/a/b/c.rs", "src/a/q.rs", "src/lib.rs"],
+        );
+
+        assert_eq!(
+            found,
+            [
+                lead("crate::a::b::c::X", Some("src/a/b/c.rs")),
+                lead("crate::a::z::Y", Some("src/lib.rs")),
+            ]
+        );
+    }
+
+    #[test]
     fn a_module_first_file_beside_its_folder_is_a_target() {
         let found = leads(
             "src/lib.rs",
@@ -900,5 +967,82 @@ macro_rules! m { () => { crate::a::W } }
         let found = leads("src/lib.rs", &source, &["src/a.rs"]);
 
         assert_eq!(found, [lead("crate::a::g", Some("src/a.rs"))]);
+    }
+
+    /// The time that the reader takes for the file that `build(parts)` makes, as the least of
+    /// three runs, so a busy machine moves the number up and not the ratio.
+    fn least_time(build: &dyn Fn(usize) -> String, parts: usize, list: &[&str]) -> Duration {
+        let source = build(parts);
+        let known = files(list);
+        (0..3)
+            .map(|_| {
+                let start = Instant::now();
+                let found = rust_imports("src/lib.rs", &source, &known);
+                let time = start.elapsed();
+                assert_eq!(found.len(), 1);
+                time
+            })
+            .min()
+            .unwrap()
+    }
+
+    /// A file four times as long may take less than eight times as long: a cost that grows
+    /// with the size is four times, and a cost that grows with the square of the size is
+    /// sixteen times.
+    fn assert_cost_grows_with_size(build: &dyn Fn(usize) -> String, list: &[&str]) {
+        let small = least_time(build, 2_000, list);
+        let large = least_time(build, 8_000, list);
+
+        assert!(
+            large < small * 8,
+            "2000 parts took {small:?} and 8000 parts took {large:?}"
+        );
+    }
+
+    #[test]
+    fn a_path_with_a_qualified_head_and_a_long_chain_costs_in_step_with_its_size() {
+        assert_cost_grows_with_size(
+            &|parts| format!("fn f() {{ <crate::a::T>::{}x(); }}\n", "a::".repeat(parts)),
+            &["src/a.rs", "src/lib.rs"],
+        );
+    }
+
+    #[test]
+    fn a_path_with_a_generic_head_and_a_long_chain_costs_in_step_with_its_size() {
+        assert_cost_grows_with_size(
+            &|parts| {
+                format!(
+                    "fn f() {{ Wrap::<crate::a::T>::{}x(); }}\n",
+                    "a::".repeat(parts)
+                )
+            },
+            &["src/a.rs", "src/lib.rs"],
+        );
+    }
+
+    #[test]
+    fn a_long_path_of_crate_costs_in_step_with_its_size() {
+        assert_cost_grows_with_size(
+            &|parts| format!("use crate::{}x;\n", "a::".repeat(parts)),
+            &["src/a.rs", "src/lib.rs"],
+        );
+    }
+
+    #[test]
+    fn the_paths_in_the_head_of_a_long_chain_are_each_read_once() {
+        let found = leads(
+            "src/lib.rs",
+            "fn f() { Wrap::<crate::a::T>::b::c::d(); <crate::b::U as crate::c::Tr>::e::f(); }\n",
+            &["src/a.rs", "src/b.rs", "src/c.rs"],
+        );
+
+        assert_eq!(
+            found,
+            [
+                lead("crate::a::T", Some("src/a.rs")),
+                lead("crate::b::U", Some("src/b.rs")),
+                lead("crate::c::Tr", Some("src/c.rs")),
+            ]
+        );
     }
 }
