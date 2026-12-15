@@ -249,6 +249,26 @@
               ps.pyyaml
             ]))
           ];
+          # A tree that is not a git work tree (for example a verifier's red-proof
+          # copy, made with `cp -R` and with its `.git` removed) is a path flake:
+          # each `nix develop`, `nix build` and `nix flake check` there copies the
+          # whole tree into the Nix store, filters or not. A `target/` folder in
+          # the tree adds about 1 GB to each copy, and each build changes it, so
+          # each later call stores a new copy. So, outside a git work tree:
+          # - refuse a tree that holds `target/`: the copy must not carry it;
+          # - build into a folder beside the tree, never inside it.
+          shellHook = ''
+            if ! ${pkgs.git}/bin/git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+              if [ -e target ]; then
+                echo "proctor dev shell: $PWD is not a git work tree and holds target/." >&2
+                echo "Each nix command here copies the whole tree, target/ too, into the Nix store." >&2
+                echo "Remove target/ from this copy (rm -r target), then run the command again." >&2
+                exit 1
+              fi
+              export CARGO_TARGET_DIR="$PWD.cargo-target"
+              echo "proctor dev shell: not a git work tree; cargo builds into $CARGO_TARGET_DIR" >&2
+            fi
+          '';
         };
       });
 
