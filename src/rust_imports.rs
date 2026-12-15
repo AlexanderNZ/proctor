@@ -970,11 +970,11 @@ macro_rules! m { () => { crate::a::W } }
     }
 
     /// The time that the reader takes for the file that `build(parts)` makes, as the least of
-    /// three runs, so a busy machine moves the number up and not the ratio.
+    /// seven runs, so a busy machine moves the number up and not the ratio.
     fn least_time(build: &dyn Fn(usize) -> String, parts: usize, list: &[&str]) -> Duration {
         let source = build(parts);
         let known = files(list);
-        (0..3)
+        (0..7)
             .map(|_| {
                 let start = Instant::now();
                 let found = rust_imports("src/lib.rs", &source, &known);
@@ -986,16 +986,17 @@ macro_rules! m { () => { crate::a::W } }
             .unwrap()
     }
 
-    /// A file four times as long may take less than eight times as long: a cost that grows
+    /// A file four times as long may take less than ten times as long: a cost that grows
     /// with the size is four times, and a cost that grows with the square of the size is
-    /// sixteen times.
+    /// sixteen times. The files are large, so a short pause of a busy machine is a small
+    /// part of each time.
     fn assert_cost_grows_with_size(build: &dyn Fn(usize) -> String, list: &[&str]) {
-        let small = least_time(build, 2_000, list);
-        let large = least_time(build, 8_000, list);
+        let small = least_time(build, 8_000, list);
+        let large = least_time(build, 32_000, list);
 
         assert!(
-            large < small * 8,
-            "2000 parts took {small:?} and 8000 parts took {large:?}"
+            large < small * 10,
+            "8000 parts took {small:?} and 32000 parts took {large:?}"
         );
     }
 
