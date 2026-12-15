@@ -4,7 +4,10 @@
 //! Each rule has one folder, `src/rules/<slug with `_`>/`, that holds its
 //! words (`rule.rs`), its long explanation (`explain.md`), one YAML per
 //! language and the examples that test each YAML
-//! (docs/design/pattern-rules.md, "What a rule is made of").
+//! (docs/design/pattern-rules.md, "What a rule is made of"). The folder of a
+//! boundary rule has no YAML: its `rule.rs` also holds the code that judges the
+//! imports, and its examples are one example repository for each language
+//! (docs/design/layers.md, "How boundary rules are tested").
 
 use crate::finding::Level;
 use crate::pattern::LanguagePattern;
@@ -36,6 +39,11 @@ pub mod no_call_without_timeout {
 
 pub mod no_catch_all {
     //! C1 `no-catch-all`.
+    pub mod rule;
+}
+
+pub mod no_undeclared_layer_import {
+    //! L1 `no-undeclared-layer-import`.
     pub mod rule;
 }
 
@@ -128,13 +136,27 @@ impl PackSpec {
     }
 }
 
+/// The layers pack: a repository that names its layers (docs/design/layers.md, "The `layers`
+/// pack").
+pub const LAYERS: &str = "layers";
+
 /// Every pack, in the order that the packs were added to proctor.
-pub static PACKS: &[PackSpec] = &[PackSpec {
-    name: CORE,
-    purpose: "any code in a supported language",
-    needs: "nothing",
-    found: "nothing to set up",
-}];
+pub static PACKS: &[PackSpec] = &[
+    PackSpec {
+        name: CORE,
+        purpose: "any code in a supported language",
+        needs: "nothing",
+        found: "nothing to set up",
+    },
+    PackSpec {
+        name: LAYERS,
+        purpose: "a repository that names its layers",
+        needs: "[layers]",
+        // The count of what a draft finds comes with `proctor layers draft`
+        // (docs/design/layers.md, "The `layers` pack").
+        found: "not counted yet",
+    },
+];
 
 /// The words of a finding for a coding agent (the `agent` format). They give the
 /// fact and the fix, and never say how to switch a rule off or allow a finding:
@@ -147,11 +169,28 @@ pub struct AgentWords {
     pub fix: &'static str,
 }
 
+/// The words of one case of a rule, in place of the rule's own `message`, `fix` and `agent`
+/// words: L1 says one thing of an import of another layer and another of an import of a file
+/// in no layer. The case lives in the rule's `rule.rs`, beside the rule's own words.
+#[derive(Debug, Clone, Copy)]
+pub struct CaseWords {
+    /// What is wrong at the place of the finding.
+    pub message: &'static str,
+    /// What to do about it.
+    pub fix: &'static str,
+    /// What the `agent` format says instead.
+    pub agent: AgentWords,
+}
+
 /// How a rule finds its findings. More kinds come with later designs.
 #[derive(Debug)]
 pub enum RuleKind {
     /// A shape in the syntax tree, with one pattern for each language.
     Pattern(&'static [LanguagePattern]),
+    /// A rule about where code is: its code judges the imports of the checked files in a
+    /// layer against the layer map (docs/design/layers.md, "The words this design uses"). It has no
+    /// pattern.
+    Boundary(crate::boundary::Judge),
     /// A rule about the `allow` comments themselves (`crate::allow`). The engine
     /// reads the comments, so it has no pattern. A repository cannot turn it on
     /// or off, so [`REGISTRY`] never holds one.
@@ -166,6 +205,7 @@ pub static REGISTRY: &[RuleSpec] = &[
     no_flag_argument::rule::RULE,
     no_call_without_timeout::rule::RULE,
     no_catch_all::rule::RULE,
+    no_undeclared_layer_import::rule::RULE,
 ];
 
 /// Every rule that a finding can name: the rules a repository can turn on, then
@@ -287,7 +327,8 @@ mod tests {
     }
 
     #[test]
-    fn the_registry_holds_the_six_rules_of_core_at_the_editions_and_levels_of_their_designs() {
+    fn the_registry_holds_the_rules_of_core_and_layers_at_the_editions_and_levels_of_their_designs()
+    {
         let facts: Vec<(&str, &str, u32, &str)> = REGISTRY
             .iter()
             .map(|rule| {
@@ -310,6 +351,7 @@ mod tests {
                 ("no-flag-argument", "core", 1, "flagged"),
                 ("no-call-without-timeout", "core", 1, "required"),
                 ("no-catch-all", "core", 2, "report-only"),
+                ("no-undeclared-layer-import", "layers", 1, "required"),
             ]
         );
     }

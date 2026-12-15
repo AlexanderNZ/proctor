@@ -17,8 +17,9 @@ use assert_fs::prelude::*;
 /// The block of `core`, up to its `here` line. The `found` line and the closing line follow.
 const CORE_HEAD: &str = "core (edition 2): any code in a supported language\n  needs: nothing\n";
 
-/// The `found` line of `core`, and the closing line of the output, as the design gives them.
-const CORE_TAIL: &str = "  found: nothing to set up\n\nA maintainer switches a pack on in .proctor/config.toml. proctor never does. An agent shows this list to the maintainer.\n";
+/// The `found` line of `core`, the block of `layers` when it is off, and the closing line of the
+/// output, as the designs give them (docs/design/layers.md, "The `layers` pack").
+const CORE_TAIL: &str = "  found: nothing to set up\n\nlayers (edition 1): a repository that names its layers\n  needs: [layers]\n  here: off\n  found: not counted yet\n\nA maintainer switches a pack on in .proctor/config.toml. proctor never does. An agent shows this list to the maintainer.\n";
 
 /// The whole output of `proctor packs` when the `here` line of `core` is `here`.
 fn core_output(here: &str) -> String {
@@ -136,11 +137,38 @@ core (edition 2): any code in a supported language
   here: on, level required, reviewed 1; on trial: no-catch-all
   found: nothing to set up
 
+layers (edition 1): a repository that names its layers
+  needs: [layers]
+  here: off
+  found: not counted yet
+
 A maintainer switches a pack on in .proctor/config.toml. proctor never does. An agent shows this list to the maintainer.
 ";
 
     assert_eq!(
         packs_with("[packs]\ncore = { level = \"required\", reviewed = 1 }\n"),
+        expected
+    );
+}
+
+#[test]
+fn the_layers_block_comes_after_core_with_its_here_line_and_the_fixed_found_line() {
+    let expected = "\
+core (edition 2): any code in a supported language
+  needs: nothing
+  here: off
+  found: nothing to set up
+
+layers (edition 1): a repository that names its layers
+  needs: [layers]
+  here: on, level flagged, reviewed 1
+  found: not counted yet
+
+A maintainer switches a pack on in .proctor/config.toml. proctor never does. An agent shows this list to the maintainer.
+";
+
+    assert_eq!(
+        packs_with("[packs]\nlayers = { level = \"flagged\", reviewed = 1 }\n"),
         expected
     );
 }

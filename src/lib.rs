@@ -5,6 +5,7 @@
 //! It is not a published API.
 
 pub mod allow;
+pub mod boundary;
 pub mod check;
 pub mod cli;
 pub mod config;

@@ -157,11 +157,13 @@ fn large_file(language: Language) -> (String, String) {
     (path, text)
 }
 
-/// The languages that `rule` has a pattern in. A rule of another kind has none.
+/// The languages that `rule` has a pattern in. A rule of another kind has none: a boundary
+/// rule needs a layer map, and its budget is measured on the benchmark repository of
+/// docs/design/layers.md, "Speed".
 fn languages_of(rule: &RuleSpec) -> Vec<Language> {
     match rule.kind {
         RuleKind::Pattern(patterns) => patterns.iter().map(|pattern| pattern.language).collect(),
-        RuleKind::Allow => Vec::new(),
+        RuleKind::Boundary(_) | RuleKind::Allow => Vec::new(),
     }
 }
 

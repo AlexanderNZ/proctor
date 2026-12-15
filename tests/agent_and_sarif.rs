@@ -8,7 +8,7 @@
 )]
 
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command as Process, Output};
 
 use assert_cmd::Command;
@@ -534,6 +534,21 @@ fn first_bad_example(folder: &str) -> (String, &'static str) {
     .unwrap()
 }
 
+/// The example repository of the first language that the boundary rule in `folder` has one
+/// for: a folder with a `config.toml` that holds its layer map. `None` for a pattern rule.
+fn first_example_repository(folder: &str) -> Option<PathBuf> {
+    ["rust", "typescript"]
+        .into_iter()
+        .map(|language| {
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("src/rules")
+                .join(folder)
+                .join("examples")
+                .join(language)
+        })
+        .find(|example| example.join("config.toml").exists())
+}
+
 #[test]
 fn the_agent_format_never_says_how_to_switch_off_or_allow_a_rule_for_any_rule() {
     let slugs = rule_slugs();
@@ -543,9 +558,19 @@ fn the_agent_format_never_says_how_to_switch_off_or_allow_a_rule_for_any_rule() 
     let mut texts: Vec<(String, String)> = Vec::new();
     for slug in &slugs {
         let folder = slug.replace('-', "_");
-        let (bad, extension) = first_bad_example(&folder);
         let repo = Repo::with_rules(&format!("{slug} = \"required\""));
-        repo.track(&format!("src/{folder}.{extension}"), &example(&bad));
+        if let Some(example) = first_example_repository(&folder) {
+            // A boundary rule: a copy of its example repository, with its layer map.
+            repo.dir.copy_from(&example, &["**/*"]).unwrap();
+            fs::rename(
+                repo.dir.child("config.toml").path(),
+                repo.dir.child(".proctor/config.toml").path(),
+            )
+            .unwrap();
+        } else {
+            let (bad, extension) = first_bad_example(&folder);
+            repo.track(&format!("src/{folder}.{extension}"), &example(&bad));
+        }
         let output = repo.check(&["--format", "agent"]);
         assert_eq!(output.status.code(), Some(1), "{slug}");
         texts.push((slug.clone(), stdout(&output)));
@@ -707,6 +732,16 @@ const ONE_FINDING_SARIF: &str = r#"{
               "id": "no-catch-all",
               "shortDescription": {
                 "text": "a `catch` takes every error, so a bug gets the same handling as the failure the code expected"
+              }
+            },
+            {
+              "help": {
+                "markdown": "@explain:no-undeclared-layer-import@",
+                "text": "@explain:no-undeclared-layer-import@"
+              },
+              "id": "no-undeclared-layer-import",
+              "shortDescription": {
+                "text": "a layer imports a layer that its `may-import` list doesn't name, or a file that is in no layer"
               }
             },
             {
