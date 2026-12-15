@@ -1,5 +1,7 @@
-//! The Rust import reader of rules L1 and L2 (docs/design/layers.md, "What 'depends on'
-//! means", the Rust row).
+//! The Rust readers of the layer rules: the import reader of L1 and L2 ([`rust_imports`]) and
+//! the package path reader of L3 ([`rust_package_paths`]). Both walk the tree in one way and
+//! differ in which paths they keep (docs/design/layers.md, "What 'depends on' means" and
+//! "L3 `no-banned-package-import`", the Rust rows).
 
 use std::collections::BTreeSet;
 use std::ops::Bound;
@@ -55,16 +57,74 @@ pub fn rust_imports(path: &str, source: &str, files: &BTreeSet<String>) -> Vec<R
     let tree = Language::Rust.grammar().ast_grep(source);
     let root = tree.root();
     let mut reader = Reader {
+        purpose: Purpose::Imports,
         location: location.as_ref(),
         files,
         modules: vec![Scope {
-            declared: declared_modules(root.children()),
+            declared: declared_modules(root.children(), Purpose::Imports),
         }],
         names: Vec::new(),
         imports: Vec::new(),
+        packages: Vec::new(),
     };
     reader.walk(root);
     reader.imports
+}
+
+/// One package path that [`rust_package_paths`] read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RustPackagePath {
+    /// The path as written, with each part of a `use` group written out, and with no leading
+    /// `::`: `tokio::sync::mpsc` for the item `sync::mpsc` of `use ::tokio::{sync::mpsc}`.
+    pub path: String,
+    /// The line where the path is written, counted from 1. For a path that starts with `::`,
+    /// it is the line of the `::`.
+    pub line: usize,
+    /// The column where the path is written, counted from 1 in characters. For a path that
+    /// starts with `::`, it is the column of the `::`.
+    pub column: usize,
+}
+
+/// Reads every package path of the Rust file whose text is `source`, in source order.
+///
+/// A package path is one of these: a path in a `use` line (any number of parts); a path of two
+/// or more parts in the rest of the code, which includes the path of an attribute
+/// (`#[tokio::main]`) and the path of a macro (`sqlx::query!(..)`); the name in
+/// `extern crate x;`. A leading `::` is dropped. A path that starts with `crate`, `super` or
+/// `self`, or with a module that the file declares with `mod name;` or `mod name { … }`, is
+/// not read, and neither is the extern crate `self`. The arguments of an attribute and the
+/// body of a macro call are not read, and a name of one part outside a `use` line is never
+/// read (docs/design/layers.md, "L3 `no-banned-package-import`", the Rust row).
+///
+/// The tree is walked once, as for [`rust_imports`], so the cost grows with the size of
+/// `source`.
+#[must_use]
+pub fn rust_package_paths(source: &str) -> Vec<RustPackagePath> {
+    let tree = Language::Rust.grammar().ast_grep(source);
+    let root = tree.root();
+    let no_files = BTreeSet::new();
+    let mut reader = Reader {
+        purpose: Purpose::Packages,
+        location: None,
+        files: &no_files,
+        modules: vec![Scope {
+            declared: declared_modules(root.children(), Purpose::Packages),
+        }],
+        names: Vec::new(),
+        imports: Vec::new(),
+        packages: Vec::new(),
+    };
+    reader.walk(root);
+    reader.packages
+}
+
+/// What a walk of the tree is for. The two purposes share the walk and keep different paths.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Purpose {
+    /// The imports of L1 and L2: the paths that lead to a file of the crate.
+    Imports,
+    /// The package paths of L3: the paths that name something outside the file.
+    Packages,
 }
 
 /// Where a file is in its crate: the `src/` folder and the modules from the crate root down
@@ -150,14 +210,22 @@ impl CrateLocation {
 
 /// A module whose body the walk is in: the file itself, or a `mod name { … }` block.
 struct Scope {
-    /// The names that `mod name;` declares directly in the module.
+    /// The names of the modules that the module declares directly: `mod name;` only for the
+    /// imports, which follow a file, and `mod name { … }` also for the package paths, which
+    /// skip any module of the file.
     declared: Vec<String>,
 }
 
-/// The names that `mod name;` declares among `children`.
-fn declared_modules<'r>(children: impl Iterator<Item = RustNode<'r>>) -> Vec<String> {
+/// The names of the modules that `children` declare, for `purpose`.
+fn declared_modules<'r>(
+    children: impl Iterator<Item = RustNode<'r>>,
+    purpose: Purpose,
+) -> Vec<String> {
     children
-        .filter(|child| child.kind() == "mod_item" && child.field("body").is_none())
+        .filter(|child| {
+            child.kind() == "mod_item"
+                && (purpose == Purpose::Packages || child.field("body").is_none())
+        })
         .filter_map(|module| module.field("name"))
         .map(|name| name.text().into_owned())
         .collect()
@@ -181,13 +249,17 @@ enum Start<'p> {
 }
 
 struct Reader<'a> {
+    purpose: Purpose,
     location: Option<&'a CrateLocation>,
     files: &'a BTreeSet<String>,
     /// The modules that hold the node under the walk, the file's own module first.
     modules: Vec<Scope>,
     /// The names of the inline modules among `modules`, outermost first.
     names: Vec<String>,
+    /// The imports read, when `purpose` is [`Purpose::Imports`].
     imports: Vec<RustImport>,
+    /// The package paths read, when `purpose` is [`Purpose::Packages`].
+    packages: Vec<RustPackagePath>,
 }
 
 impl<'r> Reader<'_> {
@@ -211,9 +283,17 @@ impl<'r> Reader<'_> {
                 if let Some(argument) = node.field("argument") {
                     self.read_use_tree(&argument);
                 }
+            } else if kind == "extern_crate_declaration" {
+                // An import reader has no use for it and drops the package path.
+                if let Some(name) = node.field("name") {
+                    self.add_extern_crate(&name);
+                }
             } else if SCOPED_KINDS.contains(&kind) {
-                if let Some(parts) = path_parts(&node) {
-                    self.add(&node, &parts);
+                if let Some(parts) = path_parts(&node, self.is_for_packages()) {
+                    // A path of one part is a leading `::` and a name. It is no path in code.
+                    if parts.len() >= 2 {
+                        self.add(&node, &parts);
+                    }
                 } else {
                     // A path that starts with a generic or a qualified type. The paths
                     // inside its head are read on their own. The walk goes down the chain
@@ -229,7 +309,7 @@ impl<'r> Reader<'_> {
                 if let (Some(name), Some(body)) = (node.field("name"), node.field("body")) {
                     let children: Vec<RustNode<'r>> = body.children().collect();
                     self.modules.push(Scope {
-                        declared: declared_modules(children.iter().cloned()),
+                        declared: declared_modules(children.iter().cloned(), self.purpose),
                     });
                     self.names.push(name.text().into_owned());
                     steps.push(Step::Leave);
@@ -244,6 +324,7 @@ impl<'r> Reader<'_> {
     /// Reads the paths of one `use` argument: a path, an `as` clause, a wildcard, or a group
     /// that holds more of them.
     fn read_use_tree(&mut self, argument: &RustNode<'r>) {
+        let packages = self.is_for_packages();
         let mut pending = vec![(argument.clone(), Vec::<String>::new())];
         while let Some((node, prefix)) = pending.pop() {
             let kind = node.kind();
@@ -251,7 +332,7 @@ impl<'r> Reader<'_> {
                 "scoped_use_list" => {
                     let mut inner = prefix;
                     if let Some(path) = node.field("path") {
-                        let Some(parts) = path_parts(&path) else {
+                        let Some(parts) = path_parts(&path, packages) else {
                             continue;
                         };
                         inner.extend(parts);
@@ -267,17 +348,20 @@ impl<'r> Reader<'_> {
                     pending.extend(items.into_iter().rev().map(|item| (item, prefix.clone())));
                 }
                 "use_as_clause" => {
-                    if let Some(parts) = node.field("path").as_ref().and_then(path_parts) {
+                    let path = node.field("path");
+                    if let Some(parts) = path.and_then(|path| path_parts(&path, packages)) {
                         self.add_use_path(&node, prefix, parts);
                     }
                 }
                 "use_wildcard" => {
                     let path = node.children().find(RustNode::is_named);
-                    let parts = path.as_ref().and_then(path_parts).unwrap_or_default();
+                    let parts = path
+                        .and_then(|path| path_parts(&path, packages))
+                        .unwrap_or_default();
                     self.add_use_path(&node, prefix, parts);
                 }
                 _ => {
-                    if let Some(parts) = path_parts(&node) {
+                    if let Some(parts) = path_parts(&node, packages) {
                         self.add_use_path(&node, prefix, parts);
                     }
                 }
@@ -296,9 +380,47 @@ impl<'r> Reader<'_> {
         self.add(at, &all);
     }
 
+    fn is_for_packages(&self) -> bool {
+        self.purpose == Purpose::Packages
+    }
+
     /// Adds the path `parts`, written at `at`, when it starts with a name that the reader
-    /// follows.
+    /// keeps.
     fn add(&mut self, at: &RustNode<'r>, parts: &[String]) {
+        match self.purpose {
+            Purpose::Imports => self.add_import(at, parts),
+            Purpose::Packages => self.add_package(at, parts),
+        }
+    }
+
+    /// Adds the package path `parts`, written at `at`, unless it starts with `crate`, `self`,
+    /// `super` or the name of a module that the file declares.
+    fn add_package(&mut self, at: &RustNode<'r>, parts: &[String]) {
+        let Some(first) = parts.first() else {
+            return;
+        };
+        if matches!(first.as_str(), "crate" | "self" | "super")
+            || self.declaring_scope(first).is_some()
+        {
+            return;
+        }
+        let position = at.start_pos();
+        self.packages.push(RustPackagePath {
+            path: parts.join("::"),
+            line: position.line() + 1,
+            column: position.column(at) + 1,
+        });
+    }
+
+    /// Adds the crate that `extern crate name;` names. `extern crate self;` names no package.
+    fn add_extern_crate(&mut self, name: &RustNode<'r>) {
+        let parts = [name.text().into_owned()];
+        self.add_package(name, &parts);
+    }
+
+    /// Adds the import `parts`, written at `at`, when it starts with a name that the reader
+    /// follows.
+    fn add_import(&mut self, at: &RustNode<'r>, parts: &[String]) {
         let target = match self.start_of(parts) {
             None => return,
             Some(Start::Nowhere) => None,
@@ -381,15 +503,23 @@ fn path_head<'r>(node: &RustNode<'r>) -> RustNode<'r> {
 }
 
 /// The parts of a path made of names and `::`, as `["crate", "a", "b"]`. `None` for any other
-/// node, and for a path that starts with `::` or with a generic or qualified type.
-fn path_parts(node: &RustNode<'_>) -> Option<Vec<String>> {
+/// node, for a path that starts with a generic or qualified type, and, unless `leading_colons`
+/// is true, for a path that starts with `::`. With `leading_colons` true that `::` is dropped.
+fn path_parts(node: &RustNode<'_>, leading_colons: bool) -> Option<Vec<String>> {
     let mut parts = Vec::new();
     let mut current = node.clone();
     loop {
         let kind = current.kind();
         if SCOPED_KINDS.contains(&&*kind) {
             parts.push(current.field("name")?.text().into_owned());
-            current = current.field("path")?;
+            if let Some(next) = current.field("path") {
+                current = next;
+            } else if leading_colons {
+                parts.reverse();
+                return Some(parts);
+            } else {
+                return None;
+            }
         } else if matches!(
             &*kind,
             "identifier" | "type_identifier" | "crate" | "self" | "super"
@@ -1045,5 +1175,211 @@ macro_rules! m { () => { crate::a::W } }
                 lead("crate::c::Tr", Some("src/c.rs")),
             ]
         );
+    }
+
+    /// What a test checks of each package path: path, line and column.
+    type Package = (String, usize, usize);
+
+    fn packages(source: &str) -> Vec<Package> {
+        rust_package_paths(source)
+            .into_iter()
+            .map(|found| (found.path, found.line, found.column))
+            .collect()
+    }
+
+    fn package(path: &str, line: usize, column: usize) -> Package {
+        (path.to_owned(), line, column)
+    }
+
+    /// The paths only, for a test about which paths the reader takes.
+    fn package_names(source: &str) -> Vec<String> {
+        packages(source)
+            .into_iter()
+            .map(|(path, _, _)| path)
+            .collect()
+    }
+
+    #[test]
+    fn every_path_of_a_use_line_is_read_with_the_parts_of_its_groups() {
+        let source = "use sqlx::Pool;\nuse tokio::{io, sync::mpsc};\nuse serde as s;\nuse rand::*;\nuse reqwest::{self};\nuse anyhow;\npub use clap::Parser;\n";
+
+        assert_eq!(
+            packages(source),
+            [
+                package("sqlx::Pool", 1, 5),
+                package("tokio::io", 2, 13),
+                package("tokio::sync::mpsc", 2, 17),
+                package("serde", 3, 5),
+                package("rand", 4, 5),
+                package("reqwest", 5, 15),
+                package("anyhow", 6, 5),
+                package("clap::Parser", 7, 9),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_path_of_two_parts_in_code_is_read_in_a_call_a_type_a_pattern_and_an_attribute() {
+        let source = "\
+fn f(x: sqlx::Pool) -> tokio::Handle {
+    let y = serde::make();
+    match x {
+        rand::E::V => {}
+        _ => {}
+    }
+    let z = clap::S { n: 1 };
+    y
+}
+#[tokio::main]
+struct W;
+";
+
+        assert_eq!(
+            packages(source),
+            [
+                package("sqlx::Pool", 1, 9),
+                package("tokio::Handle", 1, 24),
+                package("serde::make", 2, 13),
+                package("rand::E::V", 4, 9),
+                package("clap::S", 7, 13),
+                package("tokio::main", 10, 3),
+            ]
+        );
+    }
+
+    #[test]
+    fn the_path_of_a_macro_is_read_and_the_body_of_the_call_is_not() {
+        let source = "\
+fn f() {
+    sqlx::query!(\"select 1\", other::X);
+    println!(\"{}\", rand::Y);
+    vec![rand::Z];
+}
+macro_rules! m { () => { rand::W } }
+";
+
+        assert_eq!(packages(source), [package("sqlx::query", 2, 5)]);
+    }
+
+    #[test]
+    fn the_arguments_of_an_attribute_are_not_read() {
+        let source = "#[derive(sqlx::FromRow, Debug)]\nstruct S;\n#[serde(with = \"x::y\")]\nstruct T;\n#[cfg_attr(test, tokio::test)]\nfn f() {}\n";
+
+        assert_eq!(packages(source), []);
+    }
+
+    #[test]
+    fn a_name_of_one_part_outside_a_use_line_is_never_read() {
+        let source =
+            "fn f(sqlx: u8) { let tokio = 1; sqlx; tokio(); rand!(); }\nstruct S { serde: u8 }\n";
+
+        assert_eq!(packages(source), []);
+    }
+
+    #[test]
+    fn the_name_in_extern_crate_is_read_and_self_is_not() {
+        let source =
+            "extern crate sqlx;\nextern crate tokio_util as tu;\nextern crate self as me;\n";
+
+        assert_eq!(
+            packages(source),
+            [package("sqlx", 1, 14), package("tokio_util", 2, 14)]
+        );
+    }
+
+    #[test]
+    fn a_leading_double_colon_is_dropped() {
+        let source = "use ::sqlx::Foo;\nuse ::{a, b::c};\nuse ::tokio;\nfn f() { ::rand::run(); let t: ::clap::T; }\n";
+
+        assert_eq!(
+            package_names(source),
+            ["sqlx::Foo", "a", "b::c", "tokio", "rand::run", "clap::T"]
+        );
+    }
+
+    #[test]
+    fn a_leading_double_colon_with_one_name_in_code_is_not_a_path_of_two_parts() {
+        assert_eq!(packages("fn f() { let t: ::sqlx; }\n"), []);
+    }
+
+    #[test]
+    fn a_path_that_starts_with_crate_super_or_self_is_not_read() {
+        let source = "use crate::a::X;\nuse super::b;\nuse self::c;\nuse crate::{d, e::f};\nuse super::*;\nfn f() { crate::a::g(); super::h(); self::i(); }\n";
+
+        assert_eq!(packages(source), []);
+    }
+
+    #[test]
+    fn a_path_that_starts_with_a_module_the_file_declares_is_not_read() {
+        let source = "mod web;\nmod http { pub fn get() {} }\nuse web::Session;\nuse http::get;\nfn f() { web::open(); http::get(); other::run(); }\n";
+
+        assert_eq!(packages(source), [package("other::run", 5, 36)]);
+    }
+
+    #[test]
+    fn a_mod_declaration_after_the_path_still_counts_for_packages() {
+        assert_eq!(
+            packages("use web::Session;\nmod web;\nuse http::get;\nmod http {}\n"),
+            []
+        );
+    }
+
+    #[test]
+    fn a_module_that_a_nested_module_declares_does_not_hide_a_path_outside_it() {
+        let source = "mod outer { mod inner; mod deep { fn f() { inner::x(); } } fn g() { inner::y(); } }\nfn h() { inner::z(); }\n";
+
+        assert_eq!(package_names(source), ["inner::z"]);
+    }
+
+    #[test]
+    fn a_name_that_a_mod_with_a_body_declares_in_one_module_hides_a_path_in_it_only() {
+        let source = "mod outer { mod http {} fn f() { http::get(); } }\nfn g() { http::put(); }\n";
+
+        assert_eq!(package_names(source), ["http::put"]);
+    }
+
+    #[test]
+    fn a_path_with_generic_arguments_is_read_once_for_each_path_in_it_for_packages() {
+        let source =
+            "fn f() { let v = sqlx::Wrap::<tokio::T>::new(); <rand::U as clap::Tr>::e(); }\n";
+
+        assert_eq!(
+            package_names(source),
+            ["sqlx::Wrap", "tokio::T", "rand::U", "clap::Tr"]
+        );
+    }
+
+    #[test]
+    fn a_path_in_a_comment_or_a_string_is_not_a_package_path() {
+        let source = "// use sqlx::X;\n/// tokio::Y\nconst S: &str = \"rand::Z\";\n";
+
+        assert_eq!(packages(source), []);
+    }
+
+    #[test]
+    fn a_package_path_after_wide_characters_has_its_column_in_characters() {
+        assert_eq!(
+            packages("fn f() { let é = \"ü\"; sqlx::query(); }\n"),
+            [package("sqlx::query", 1, 23)]
+        );
+    }
+
+    #[test]
+    fn a_package_path_in_a_very_deep_file_is_read_without_overflowing_the_stack() {
+        let depth = 5_000;
+        let source = format!(
+            "fn f() {{ let x = {}sqlx::g(){}; }}\n",
+            "(".repeat(depth),
+            ")".repeat(depth)
+        );
+
+        assert_eq!(package_names(&source), ["sqlx::g"]);
+    }
+
+    #[test]
+    fn a_path_inside_a_module_with_a_body_is_read_for_packages() {
+        let source = "mod outer { use sqlx::Pool; mod inner { fn f() { tokio::run(); } } }\n";
+
+        assert_eq!(package_names(source), ["sqlx::Pool", "tokio::run"]);
     }
 }
