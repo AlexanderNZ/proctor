@@ -244,6 +244,8 @@
             pkgs.cargo-mutants
             pkgs.cargo-deny
             pkgs.cargo-audit
+            # The timing tool of the speed budgets (docs/design/pattern-rules.md, docs/design/layers.md § Speed).
+            pkgs.hyperfine
             (pkgs.python3.withPackages (ps: [
               ps.pytest
               ps.pyyaml
