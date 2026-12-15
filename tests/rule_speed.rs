@@ -109,7 +109,7 @@ fn java_unit(index: usize, flagged: bool) -> String {
     if flagged {
         write!(
             text,
-            "class Flagged{index} {{\n    void run(Path path, URI uri) throws InterruptedException {{\n        Thread.sleep(10);\n        TimeUnit.SECONDS.sleep(1);\n        try {{\n            Files.delete(path);\n        }} catch (IOException e) {{}}\n        while (true) {{\n            poll();\n        }}\n        HttpRequest.newBuilder(uri).build();\n    }}\n\n    public void save(boolean overwrite) {{\n        if (overwrite) {{\n            writeOver();\n        }} else {{\n            writeNew();\n        }}\n    }}\n}}\n\n"
+            "class Flagged{index} {{\n    void run(Path path, URI uri) throws InterruptedException {{\n        Thread.sleep(10);\n        TimeUnit.SECONDS.sleep(1);\n        try {{\n            Files.delete(path);\n        }} catch (IOException e) {{}}\n        try {{\n            Files.delete(path);\n        }} catch (Exception e) {{\n            fallback();\n        }}\n        while (true) {{\n            poll();\n        }}\n        HttpRequest.newBuilder(uri).build();\n    }}\n\n    public void save(boolean overwrite) {{\n        if (overwrite) {{\n            writeOver();\n        }} else {{\n            writeNew();\n        }}\n    }}\n}}\n\n"
         )
         .unwrap();
     }
@@ -124,7 +124,7 @@ fn typescript_unit(index: usize, flagged: bool, jsx: bool) -> String {
     if flagged {
         write!(
             text,
-            "export async function flagged{index}(path: string, page: Page) {{\n  await sleep(10);\n  await page.waitForTimeout(10);\n  try {{\n    await remove(path);\n  }} catch (error) {{}}\n  while (true) {{\n    poll();\n  }}\n  await axios.get(path);\n}}\n\nexport function save{index}(overwrite: boolean) {{\n  if (overwrite) {{\n    writeOver();\n  }} else {{\n    writeNew();\n  }}\n}}\n\n"
+            "export async function flagged{index}(path: string, page: Page) {{\n  await sleep(10);\n  await page.waitForTimeout(10);\n  try {{\n    await remove(path);\n  }} catch (error) {{}}\n  try {{\n    await remove(path);\n  }} catch {{\n    fallback();\n  }}\n  while (true) {{\n    poll();\n  }}\n  await axios.get(path);\n}}\n\nexport function save{index}(overwrite: boolean) {{\n  if (overwrite) {{\n    writeOver();\n  }} else {{\n    writeNew();\n  }}\n}}\n\n"
         )
         .unwrap();
     }
@@ -138,7 +138,7 @@ fn csharp_unit(index: usize, flagged: bool) -> String {
     if flagged {
         write!(
             text,
-            "class Flagged{index}\n{{\n    void Run(string path)\n    {{\n        Thread.Sleep(10);\n        try\n        {{\n            File.Delete(path);\n        }}\n        catch (IOException)\n        {{\n        }}\n        while (true)\n        {{\n            Poll();\n        }}\n    }}\n\n    public void Save(bool overwrite)\n    {{\n        if (overwrite)\n        {{\n            WriteOver();\n        }}\n        else\n        {{\n            WriteNew();\n        }}\n    }}\n}}\n\n"
+            "class Flagged{index}\n{{\n    void Run(string path)\n    {{\n        Thread.Sleep(10);\n        try\n        {{\n            File.Delete(path);\n        }}\n        catch (IOException)\n        {{\n        }}\n        try\n        {{\n            File.Delete(path);\n        }}\n        catch (Exception)\n        {{\n            Fallback();\n        }}\n        while (true)\n        {{\n            Poll();\n        }}\n    }}\n\n    public void Save(bool overwrite)\n    {{\n        if (overwrite)\n        {{\n            WriteOver();\n        }}\n        else\n        {{\n            WriteNew();\n        }}\n    }}\n}}\n\n"
         )
         .unwrap();
     }

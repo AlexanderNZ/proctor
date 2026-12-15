@@ -513,6 +513,27 @@ fn rule_slugs() -> Vec<String> {
     slugs
 }
 
+/// The `bad` example of the first language that the rule in `folder` has one for, and its file
+/// extension. Rust comes first, but a rule can have no Rust pattern (C1).
+fn first_bad_example(folder: &str) -> (String, &'static str) {
+    [
+        ("rust", "rs"),
+        ("java", "java"),
+        ("typescript", "ts"),
+        ("tsx", "tsx"),
+        ("csharp", "cs"),
+    ]
+    .into_iter()
+    .map(|(language, extension)| {
+        (
+            format!("src/rules/{folder}/examples/{language}/bad.{extension}"),
+            extension,
+        )
+    })
+    .find(|(bad, _)| Path::new(env!("CARGO_MANIFEST_DIR")).join(bad).exists())
+    .unwrap()
+}
+
 #[test]
 fn the_agent_format_never_says_how_to_switch_off_or_allow_a_rule_for_any_rule() {
     let slugs = rule_slugs();
@@ -522,9 +543,9 @@ fn the_agent_format_never_says_how_to_switch_off_or_allow_a_rule_for_any_rule() 
     let mut texts: Vec<(String, String)> = Vec::new();
     for slug in &slugs {
         let folder = slug.replace('-', "_");
-        let bad = format!("src/rules/{folder}/examples/rust/bad.rs");
+        let (bad, extension) = first_bad_example(&folder);
         let repo = Repo::with_rules(&format!("{slug} = \"required\""));
-        repo.track(&format!("src/{folder}.rs"), &example(&bad));
+        repo.track(&format!("src/{folder}.{extension}"), &example(&bad));
         let output = repo.check(&["--format", "agent"]);
         assert_eq!(output.status.code(), Some(1), "{slug}");
         texts.push((slug.clone(), stdout(&output)));
@@ -676,6 +697,16 @@ const ONE_FINDING_SARIF: &str = r#"{
               "id": "no-call-without-timeout",
               "shortDescription": {
                 "text": "an HTTP client or call has no timeout, and its library waits for a reply forever"
+              }
+            },
+            {
+              "help": {
+                "markdown": "@explain:no-catch-all@",
+                "text": "@explain:no-catch-all@"
+              },
+              "id": "no-catch-all",
+              "shortDescription": {
+                "text": "a `catch` takes every error, so a bug gets the same handling as the failure the code expected"
               }
             },
             {

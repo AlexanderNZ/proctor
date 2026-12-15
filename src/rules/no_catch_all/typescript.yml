@@ -1,0 +1,22 @@
+# C1 no-catch-all, in TypeScript and TSX: a bare `catch`, with no name for the
+# error, that rethrows none. TypeScript and TSX read this one file: the
+# grammars give the same node kinds for what it matches. The words of a finding
+# are in rule.rs. The examples are the tests.
+#
+# A `catch (e)` and a promise `.catch(..)` are not here: the design does not
+# flag them (docs/design/catch-all.md, "Why a bare `catch` in TypeScript").
+rule:
+  kind: catch_clause
+  all:
+    # No name for the error.
+    - not:
+        has:
+          field: parameter
+          regex: '.'
+    # No `throw` anywhere in the body.
+    - not:
+        has:
+          field: body
+          has:
+            kind: throw_statement
+            stopBy: end
