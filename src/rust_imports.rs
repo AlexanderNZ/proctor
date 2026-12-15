@@ -227,10 +227,9 @@ impl<'r> Reader<'_> {
                     }
                 }
                 "use_list" => {
-                    let items: Vec<RustNode<'r>> = node
-                        .children()
-                        .filter(|item| item.is_named() && !item.kind().ends_with("comment"))
-                        .collect();
+                    // The braces, the commas and the comments of the group are no path, and the
+                    // arm below drops them.
+                    let items: Vec<RustNode<'r>> = node.children().collect();
                     pending.extend(items.into_iter().rev().map(|item| (item, prefix.clone())));
                 }
                 "use_as_clause" => {
@@ -455,6 +454,20 @@ mod tests {
                 lead("crate::a::b", Some("src/a/b.rs")),
                 lead("crate::d", Some("src/d.rs")),
                 lead("crate::f", Some("src/f.rs")),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_comment_in_a_use_group_is_not_a_path() {
+        let source = "use crate::{\n    a, // crate::z::X\n    /* crate::y::Y */ b,\n};\n";
+        let found = leads("src/lib.rs", source, &["src/a.rs", "src/b.rs"]);
+
+        assert_eq!(
+            found,
+            [
+                lead("crate::a", Some("src/a.rs")),
+                lead("crate::b", Some("src/b.rs"))
             ]
         );
     }
