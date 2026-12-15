@@ -14,14 +14,21 @@ A change is proven by these commands, run from the repository root:
 nix develop -c cargo fmt --check
 nix develop -c cargo clippy --all-targets -- -D warnings
 nix develop -c cargo nextest run
-nix flake check
 ```
 
-All four must pass. The specialist runs them before it reports. The coordinator runs them again after a rebase.
+All three must pass. The specialist runs them before it reports. The coordinator runs them again after a rebase. CI runs them again, and the two gates below, on each pull request, and a pull request merges only when CI is green.
 
-- `nix flake check` builds the package and runs the clippy, fmt, nextest, doc, cargo-deny and cargo-audit checks. It only sees files that git tracks: `git add` each new file before it runs, or the build misses the file and still passes.
-- Mutation testing is a gate for a change to `src/`, run once per pull request, not per ticket: the `mutants` job of CI runs `cargo mutants --in-diff` on the pull request's diff, split across four runners (`--shard`), three mutants at a time on each. A delegate run sends its run branch to a pull request and waits for that job before the merge. To run it locally, `nix develop -c scripts/mutants-in-diff <base-ref> [extra cargo-mutants flags]`, with the branch the change starts from as `<base-ref>`; it passes when nothing under `src/` changed. Keep `--jobs` at 1 or 2 on a laptop. A mutant that survives in the changed code fails the change. Kill it with a test, or list it in the report with a reason; a maintainer decides.
+- `nix flake check` is a gate of each pull request, run by the `nix` job of CI, not by an agent (maintainer, 2026-12-16). It builds the package from scratch in the Nix sandbox and runs the clippy, fmt, nextest, doc, cargo-deny and cargo-audit checks: in delegate run 6 it took 45 of the 75 minutes of gates, and it repeats what CI checks. A coordinator who changes `flake.nix` runs it before the pull request. It only sees files that git tracks: `git add` each new file before it runs, or the build misses the file and still passes.
+- Mutation testing is a gate for a change to `src/`, run once per pull request, not per ticket: the `mutants` job of CI runs `cargo mutants --in-diff` on the pull request's diff, split across four runners (`--shard`), three mutants at a time on each. A delegate run sends its run branch to a pull request and waits for that job before the merge. No agent runs it: each mutant is a build and a test run, and agents ran it 39 times in delegate run 6. A maintainer can run it locally with `nix develop -c scripts/mutants-in-diff <base-ref> [extra cargo-mutants flags]`, with the branch the change starts from as `<base-ref>`; it passes when nothing under `src/` changed. Keep `--jobs` at 1 or 2 on a laptop. A mutant that survives in the changed code fails the change. Kill it with a test, or list it in the report with a reason; a maintainer decides.
 - The neutrality test scans for personal terms only when `PROCTOR_NEUTRALITY_DENYLIST` names a denylist file. Without it the test passes and prints that it skipped.
+
+## Delegate runs: keep the CPU low
+
+A delegate run on the maintainer's Mac shares its CPU with the maintainer. In run 6 the agents ran `cargo nextest` about 190 times and `cargo mutants` 39 times, and each fresh verifier copy builds every dependency from the start. So:
+
+- **Economy mode.** A run's workflow sets `mode = "economy"`: the gates run once on the tip of each chain, and one verifier checks the whole chain, not one for each ticket. A ticket that the others build on, or that holds a measurement, gets `tier = "strong"`. The mode is fixed when a run starts: a resume cannot change it, and economy mode needs no `ticket-start` line.
+- **Background priority.** Start a run with `taskpolicy -b delegate run --detach <workflow>`, and resume it the same way. The run and each agent and gate under it then run in the background band of macOS (priority 4, not 31), so they give way to the maintainer's work. Builds of the Nix daemon, which is not a child of the run, keep their own priority.
+- **The verifier guard permits only the three gates above.** `cargo mutants`, `scripts/mutants-in-diff` and `nix flake check` are not in the declaration of the agent pair, so a verifier cannot run them.
 
 ## Test quality bar
 
