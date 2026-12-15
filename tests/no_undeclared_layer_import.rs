@@ -209,12 +209,12 @@ fn assert_flags_exactly_the_marked_lines(language: &str, marks: usize) {
 
 #[test]
 fn the_rust_example_repository_flags_exactly_its_marked_lines() {
-    assert_flags_exactly_the_marked_lines("rust", 11);
+    assert_flags_exactly_the_marked_lines("rust", 12);
 }
 
 #[test]
 fn the_typescript_example_repository_flags_exactly_its_marked_lines() {
-    assert_flags_exactly_the_marked_lines("typescript", 13);
+    assert_flags_exactly_the_marked_lines("typescript", 14);
 }
 
 /// What `--format concise` prints for the Rust example repository. Each line was read against
@@ -239,6 +239,7 @@ fn rust_example_concise() -> String {
         concise("src/domain/order.rs:33:5", &another_layer("domain", "web")),
         concise("src/lib.rs:11:9", &another_layer("root", "web")),
         concise("src/lib.rs:12:5", &another_layer("root", "web")),
+        concise("src/main.rs:2:5", &no_layer("wiring", "src/bridge.rs")),
         concise("src/web/handlers.rs:5:5", &no_layer("web", "src/bridge.rs")),
         concise(
             "tools/src/report.rs:2:5",
@@ -253,6 +254,10 @@ fn rust_example_concise() -> String {
 fn typescript_example_concise() -> String {
     let web = another_layer("domain", "web");
     [
+        concise(
+            "src/app/main.ts:2:25",
+            &no_layer("app", "src/bridge/session.ts"),
+        ),
         concise("src/domain/order.ts:13:26", &web),
         concise("src/domain/order.ts:14:9", &web),
         concise("src/domain/order.ts:15:23", &web),
@@ -671,6 +676,120 @@ layers (edition 1): a repository that names its layers
 
 rules:
   L1 no-undeclared-layer-import: recommended level required, edition 1
+"
+    );
+}
+
+// The fingerprint and the place of a finding.
+
+/// The `fingerprint` and the `column` of each finding of a `jsonl` output, in order.
+fn fingerprints(output: &Output) -> Vec<(String, u64)> {
+    stdout(output)
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap())
+        .map(|finding| {
+            (
+                finding["fingerprint"].as_str().unwrap().to_owned(),
+                finding["column"].as_u64().unwrap(),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn the_fingerprint_of_a_rust_import_in_a_function_holds_the_name_of_the_function() {
+    let repo = one_finding_repo();
+    repo.write(
+        "src/domain/order.rs",
+        "//! Orders.\n\nfn run() {\n    let _ = crate::web::Session;\n}\n",
+    );
+
+    let output = repo.check(&["--format", "jsonl"]);
+
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    assert_eq!(
+        fingerprints(&output),
+        [(
+            // printf 'no-undeclared-layer-import\0src/domain/order.rs\0run\0crate::web::Session' | shasum -a 256
+            "a285755bafee52a2c2a8cc5b88d3fc0be45ca7f7a58dd8c64fad1de0d3a1818a".to_owned(),
+            13
+        )]
+    );
+}
+
+/// A repository of two TypeScript layers: `domain`, which may import nothing, and `web`.
+fn typescript_repo(order: &str) -> Repo {
+    let repo = Repo::with_config(
+        "[packs]\nlayers = { level = \"required\", reviewed = 1 }\n\n[layers.domain]\npaths = [\"src/domain/**\"]\nmay-import = []\n\n[layers.web]\npaths = [\"src/web/**\"]\nmay-import = []\n",
+    );
+    repo.write("src/domain/order.ts", order);
+    repo.write("src/web/session.ts", "export class Session {}\n");
+    repo
+}
+
+#[test]
+fn the_fingerprint_of_a_typescript_import_in_a_function_holds_the_name_of_the_function() {
+    let repo = typescript_repo("function load() {\n  return import(\"../web/session\");\n}\n");
+
+    let output = repo.check(&["--format", "jsonl"]);
+
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    assert_eq!(
+        fingerprints(&output),
+        [(
+            // printf 'no-undeclared-layer-import\0src/domain/order.ts\0load\0../web/session' | shasum -a 256
+            "41df4a310886a5a4aaf1645c51aa1b3799bb7831a38765ba16d223cbe0eb7c93".to_owned(),
+            18
+        )]
+    );
+}
+
+#[test]
+fn the_full_format_underlines_the_string_of_a_typescript_import() {
+    let repo = typescript_repo("import { Session } from \"../web/session\";\n");
+
+    let output = repo.check(&["--format", "full", "--no-color"]);
+
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    assert_eq!(
+        stdout(&output),
+        "\
+error[L1]: layer `domain` imports layer `web`, which isn't in its `may-import` list
+ --> src/domain/order.ts:1:26
+  |
+1 | import { Session } from \"../web/session\";
+  |                          ^^^^^^^^^^^^^^
+  |
+help: remove the dependency, or have `web` call `domain`
+see: proctor explain no-undeclared-layer-import
+
+"
+    );
+}
+
+#[test]
+fn the_full_format_underlines_the_item_of_a_use_group_and_not_the_whole_group() {
+    let repo = one_finding_repo();
+    repo.write(
+        "src/domain/order.rs",
+        "//! Orders.\n\nuse crate::{web::Session, domain::order};\n",
+    );
+
+    let output = repo.check(&["--format", "full", "--no-color"]);
+
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    assert_eq!(
+        stdout(&output),
+        "\
+error[L1]: layer `domain` imports layer `web`, which isn't in its `may-import` list
+ --> src/domain/order.rs:3:13
+  |
+3 | use crate::{web::Session, domain::order};
+  |             ^^^^^^^^^^^^
+  |
+help: remove the dependency, or have `web` call `domain`
+see: proctor explain no-undeclared-layer-import
+
 "
     );
 }
