@@ -449,6 +449,54 @@ fn with_l1_off_in_rules_a_tsconfig_with_paths_exits_0_and_no_line_is_printed() {
     assert!(!stderr(&output).contains("Java and C#"));
 }
 
+/// A `tsconfig.json` over a layer file, with a mode that lets no one read it, or `None` when
+/// the user of the test can read it anyway (the user `root`).
+#[cfg(unix)]
+fn unreadable_tsconfig_repo(rules: &str) -> Option<TempDir> {
+    use std::os::unix::fs::PermissionsExt;
+
+    let repo = typescript_repo();
+    write(
+        &repo,
+        ".proctor/config.toml",
+        &format!("{PACK}{APP_LAYERS}{rules}"),
+    );
+    write(&repo, "app/tsconfig.json", "{}\n");
+    let path = repo.path().join("app/tsconfig.json");
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o000)).unwrap();
+    std::fs::read(&path).is_err().then_some(repo)
+}
+
+#[cfg(unix)]
+#[test]
+fn an_unreadable_tsconfig_over_a_layer_file_exits_2_when_l1_runs() {
+    let Some(repo) = unreadable_tsconfig_repo("") else {
+        return;
+    };
+
+    let output = check_in(repo.path(), &[]);
+
+    assert_eq!(output.status.code(), Some(2), "{}", stderr(&output));
+    assert!(
+        stderr(&output).contains("app/tsconfig.json: cannot read the file"),
+        "{}",
+        stderr(&output)
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn with_l1_off_in_rules_no_tsconfig_is_read() {
+    let Some(repo) = unreadable_tsconfig_repo("\n[rules]\nno-undeclared-layer-import = \"off\"\n")
+    else {
+        return;
+    };
+
+    let output = check_in(repo.path(), &[]);
+
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+}
+
 #[test]
 fn with_l1_off_in_rules_a_map_where_no_import_leads_to_a_file_exits_0() {
     let repo = repo_with(&format!(
@@ -486,11 +534,12 @@ fn the_import_count_line_gives_the_four_counts_in_the_words_of_the_design() {
         "use crate::domain::b::B;\nuse crate::Error;\n",
     );
     write(&repo, "src/domain/b.rs", "pub struct B;\n");
-    // To another layer: 1. To no layer: 2, both of them on the same file.
+    // To another layer: 2, so that a swap of the two counts shows. To no layer: 2, both of them
+    // on the same file.
     write(
         &repo,
         "src/web/w.rs",
-        "use crate::domain::a::A;\nuse crate::bridge::X;\nuse crate::bridge::Y;\n",
+        "use crate::domain::a::A;\nuse crate::domain::b::B;\nuse crate::bridge::X;\nuse crate::bridge::Y;\n",
     );
     write(&repo, "src/bridge.rs", "pub struct X;\npub struct Y;\n");
 
@@ -504,7 +553,7 @@ fn the_import_count_line_gives_the_four_counts_in_the_words_of_the_design() {
             .filter(|line| line.contains(RUST_COUNT_LINE_WORDS))
             .collect::<Vec<_>>(),
         [
-            "proctor: 5 imports: 1 to another layer, 1 inside one layer, 2 to no layer, 1 not followed"
+            "proctor: 6 imports: 2 to another layer, 1 inside one layer, 2 to no layer, 1 not followed"
         ]
     );
     // The count comes before the summary, the last line.
