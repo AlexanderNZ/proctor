@@ -1,12 +1,8 @@
 # proctor checks proctor (docs/design/check-engine.md, "Proctor checks proctor").
-# A rule is turned on here the moment it supports Rust.
+# The core pack turns on every rule at its recommended level (docs/design/packs.md).
 
-[rules]
-no-swallowed-error = "required"
-no-sleep-to-wait = "flagged"
-no-endless-loop = "flagged"
-no-flag-argument = "flagged"
-no-call-without-timeout = "required"
+[packs]
+core = { level = "required", reviewed = 1 }
 
 [check]
 # The example files of each rule are the rule's tests: `bad` files break the
