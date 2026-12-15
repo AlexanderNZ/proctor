@@ -216,9 +216,9 @@ That isn't proof through the binary, so this design makes a rule of it: **the ti
 - a rule on trial isn't printed, is in the log, and leaves the exit code at 0; the note names the rule, both editions and `--include-report-only`; moving `reviewed` on makes the rule run at its level;
 - a `[rules]` line beats the pack for a rule on trial, and the note stops listing it.
 
-Today that ticket is expected to be L2 in [layers](layers.md). Two more hand-overs work the same way:
+Today that ticket is C1 `no-catch-all`, `core` edition 2 ([a catch of every error](catch-all.md)). C1 is `report-only`, so moving `reviewed` on doesn't change its level: L2's ticket in [layers](layers.md) proves that a rule rises to its level, whichever of the two lands first. Two more hand-overs work the same way:
 
-- **The first ticket in which `proctor packs` can show a real rule on trial proves `; on trial:`** and the rule's slug in the `here` line. That needs the pack's block in `proctor packs`, so it's expected to be a later ticket of layers than L2's.
+- **The first ticket in which `proctor packs` can show a real rule on trial proves `; on trial:`** and the rule's slug in the `here` line. That's C1's ticket, in the `core` block.
 - **The first ticket that adds a rule whose design gives it a "waiting" line builds the line and proves it through `proctor check`**: the rule doesn't run, the run isn't an error, and the line says what it needs. A design may also say that a rule on trial with an unmet need simply doesn't run, and prints nothing.
 
 ## Turning it on
