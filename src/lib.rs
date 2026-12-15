@@ -15,6 +15,7 @@ pub mod harness;
 pub mod hash;
 pub mod hook;
 pub mod language;
+pub mod layers;
 pub mod log;
 pub mod marker;
 pub mod output;

@@ -1,0 +1,192 @@
+//! The layer map: the `[layers]` table of the repository file (docs/design/layers.md,
+//! "The layer map"). This module reads the map and checks every row of "The map itself"
+//! that needs no list of files. No rule reads the map yet.
+
+use globset::GlobSet;
+
+use crate::config::word_list;
+use crate::paths::compile_globs;
+
+/// The top-level key of the table that holds the layers.
+pub const LAYERS_KEY: &str = "layers";
+
+/// The key of a layer that lists the files in it.
+const PATHS_KEY: &str = "paths";
+
+/// The key of a layer that lists the files that are not in it.
+const EXCEPT_KEY: &str = "except";
+
+/// The key of a layer that says which layers it may import.
+const MAY_IMPORT_KEY: &str = "may-import";
+
+/// The keys that a layer holds. This is the one list: the check and the message of an
+/// unknown key both read it.
+const LAYER_KEYS: &[&str] = &[PATHS_KEY, EXCEPT_KEY, MAY_IMPORT_KEY];
+
+/// The word of `may-import` that means every layer. No layer may have this name.
+const ANY: &str = "any";
+
+/// What a layer's files may import, besides the layer itself.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MayImport {
+    /// Every layer: `may-import = "any"`.
+    Any,
+    /// The layers on the list, each one the name of a layer of the map.
+    Layers(Vec<String>),
+}
+
+/// One layer: its files and what they may import.
+#[derive(Debug, Clone)]
+pub struct Layer {
+    pub name: String,
+    /// The globs of the files in the layer.
+    pub paths: GlobSet,
+    /// The globs of the files that `paths` matches and that are not in the layer.
+    pub except: GlobSet,
+    pub may_import: MayImport,
+}
+
+/// The `[layers]` table, with every row of "The map itself" that needs no list of files
+/// checked: a value of this type has valid globs and layer names, and each `may-import`
+/// entry names a layer of the map.
+#[derive(Debug, Clone)]
+pub struct LayerMap {
+    /// The layers, in the order of their names.
+    pub layers: Vec<Layer>,
+}
+
+impl LayerMap {
+    /// Read the value of the top-level key `layers`.
+    ///
+    /// # Errors
+    ///
+    /// A message that names the key at fault, when the value is not a table; when a layer
+    /// is not a table, has a name that is `any` or holds a character besides ASCII letters,
+    /// digits, `-` and `_`, holds a key besides `paths`, `except` and `may-import`, has no
+    /// `paths` or an empty list of them, has a glob that is not valid, is absolute, holds
+    /// `..` or is empty (in `paths` or in `except`), has no `may-import`, or has one that
+    /// is not a list of layer names or the word `any`; or when a `may-import` entry names
+    /// no layer.
+    pub fn from_value(value: &toml::Value) -> Result<Self, String> {
+        let Some(table) = value.as_table() else {
+            return Err(format!(
+                "`{LAYERS_KEY}` must be a table: write `[{LAYERS_KEY}.<name>]` for each layer"
+            ));
+        };
+        let layers = table
+            .iter()
+            .map(|(name, layer)| read_layer(name, layer))
+            .collect::<Result<Vec<_>, _>>()?;
+        let names: Vec<&str> = layers.iter().map(|layer| layer.name.as_str()).collect();
+        for layer in &layers {
+            let MayImport::Layers(listed) = &layer.may_import else {
+                continue;
+            };
+            if let Some(unknown) = listed.iter().find(|entry| !names.contains(&entry.as_str())) {
+                return Err(unknown_layer_message(&layer.name, unknown, &names));
+            }
+        }
+        Ok(Self { layers })
+    }
+}
+
+/// The message for a `may-import` entry that names no layer. The word `any` inside a list
+/// gets the way to write it.
+fn unknown_layer_message(layer: &str, entry: &str, names: &[&str]) -> String {
+    let key = format!("{LAYERS_KEY}.{layer}.{MAY_IMPORT_KEY}");
+    if entry == ANY {
+        return format!(
+            "{key}: `{ANY}` is not a layer; to allow every layer, write {MAY_IMPORT_KEY} = \"{ANY}\" with no list"
+        );
+    }
+    format!(
+        "{key}: `{entry}` is not a layer; the layers are {}",
+        names.join(", ")
+    )
+}
+
+/// One layer of the table, from its name and value.
+fn read_layer(name: &str, value: &toml::Value) -> Result<Layer, String> {
+    let at = format!("{LAYERS_KEY}.{name}");
+    if name == ANY {
+        return Err(format!(
+            "{at}: `{ANY}` is not a layer name; it is the word that `{MAY_IMPORT_KEY}` takes for every layer"
+        ));
+    }
+    if name.is_empty()
+        || !name
+            .chars()
+            .all(|character| character.is_ascii_alphanumeric() || matches!(character, '-' | '_'))
+    {
+        return Err(format!(
+            "{at}: a layer name holds only ASCII letters, digits, `-` and `_`"
+        ));
+    }
+    let Some(table) = value.as_table() else {
+        return Err(format!(
+            "{at}: must be a table: write `[{LAYERS_KEY}.{name}]`"
+        ));
+    };
+    if let Some(key) = table.keys().find(|key| !LAYER_KEYS.contains(&key.as_str())) {
+        let keys: Vec<String> = LAYER_KEYS.iter().map(|key| format!("`{key}`")).collect();
+        return Err(format!(
+            "{at}.{key}: unknown key; the layer holds {}",
+            word_list(&keys)
+        ));
+    }
+    let paths = globs(&at, PATHS_KEY, table.get(PATHS_KEY))?.ok_or_else(|| {
+        format!("{at}.{PATHS_KEY}: missing; write the globs of the layer's files")
+    })?;
+    let except = globs(&at, EXCEPT_KEY, table.get(EXCEPT_KEY))?.unwrap_or_default();
+    let may_import = may_import(&at, table.get(MAY_IMPORT_KEY))?;
+    Ok(Layer {
+        name: name.to_owned(),
+        paths,
+        except,
+        may_import,
+    })
+}
+
+/// The globs of one key of a layer, or `None` when the layer lacks the key. `paths` must
+/// hold at least one glob.
+fn globs(at: &str, key: &str, value: Option<&toml::Value>) -> Result<Option<GlobSet>, String> {
+    let Some(value) = value else {
+        return Ok(None);
+    };
+    let field = format!("{at}.{key}");
+    let written: Option<Vec<String>> = value.as_array().and_then(|globs| {
+        globs
+            .iter()
+            .map(|glob| glob.as_str().map(str::to_owned))
+            .collect()
+    });
+    let Some(written) = written else {
+        return Err(format!("{field}: must be a list of globs, each one text"));
+    };
+    if key == PATHS_KEY && written.is_empty() {
+        return Err(format!("{field}: must hold at least one glob"));
+    }
+    compile_globs(&field, &written).map(Some)
+}
+
+/// The `may-import` of a layer: a list of layer names, or the word `any`.
+fn may_import(at: &str, value: Option<&toml::Value>) -> Result<MayImport, String> {
+    let field = format!("{at}.{MAY_IMPORT_KEY}");
+    let Some(value) = value else {
+        return Err(format!(
+            "{field}: missing; write a list of layer names, or \"{ANY}\" for every layer"
+        ));
+    };
+    if value.as_str() == Some(ANY) {
+        return Ok(MayImport::Any);
+    }
+    let names: Option<Vec<String>> = value.as_array().and_then(|names| {
+        names
+            .iter()
+            .map(|name| name.as_str().map(str::to_owned))
+            .collect()
+    });
+    names.map(MayImport::Layers).ok_or_else(|| {
+        format!("{field}: must be a list of layer names, each one text, or the word \"{ANY}\"")
+    })
+}

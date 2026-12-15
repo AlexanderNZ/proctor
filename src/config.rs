@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 
 use crate::finding::Level;
 use crate::gate::{ActionClass, BrokenGate, Condition, Gate, GateId, Gates, Opener};
+use crate::layers::{LAYERS_KEY, LayerMap};
 use crate::paths::ExcludedPaths;
 use crate::rules::{PACKS, PackSpec, REGISTRY, RuleSpec};
 
@@ -145,7 +146,7 @@ const PACK_REVIEWED_KEY: &str = "reviewed";
 /// The top-level keys of the repository file besides `gate`, which this reader
 /// does not own. This is the one list of them: the check and the message of an
 /// unknown key both read it.
-const REPOSITORY_KEYS: &[&str] = &[RULES_KEY, CHECK_KEY, PACKS_KEY];
+const REPOSITORY_KEYS: &[&str] = &[RULES_KEY, CHECK_KEY, PACKS_KEY, LAYERS_KEY];
 
 /// Read the gates of one file. `other_keys` are top-level keys, besides `gate`,
 /// that the file may hold: another reader owns them.
@@ -212,7 +213,7 @@ fn unknown_key_message(key: &str, other_keys: &[&str]) -> String {
 }
 
 /// The words as a list for a message: `a`, `a and b`, `a, b and c`.
-fn word_list(words: &[String]) -> String {
+pub(crate) fn word_list(words: &[String]) -> String {
     match words {
         [] => String::new(),
         [only] => only.clone(),
@@ -304,9 +305,11 @@ pub struct CheckConfig {
     pub notes: Vec<String>,
     /// The files that `check` skips.
     pub exclude: ExcludedPaths,
+    /// The layer map, or `None` when the file has no `[layers]` table. No rule reads it yet.
+    pub layers: Option<LayerMap>,
 }
 
-/// A repository file whose `[packs]`, `[rules]` or `[check]` table proctor cannot use.
+/// A repository file whose `[packs]`, `[rules]`, `[check]` or `[layers]` table proctor cannot use.
 /// The message names the file, and the key when one is at fault.
 #[derive(Debug, PartialEq, Eq)]
 pub struct CheckConfigError(String);
@@ -319,7 +322,7 @@ impl fmt::Display for CheckConfigError {
 
 impl std::error::Error for CheckConfigError {}
 
-/// Read the `[packs]`, `[rules]` and `[check]` tables of the repository file. A rule
+/// Read the `[packs]`, `[rules]`, `[check]` and `[layers]` tables of the repository file. A rule
 /// that does not run is not in the result: one that no `[rules]` line and no pack
 /// that is on turns on, or that a `[rules]` line names as `off`. A missing file turns
 /// nothing on. Every name and level is checked, so a typo never switches a rule off.
@@ -327,13 +330,14 @@ impl std::error::Error for CheckConfigError {}
 /// # Errors
 ///
 /// A [`CheckConfigError`] when the file cannot be read or is not TOML, when it
-/// holds a top-level key besides `gate`, `rules`, `check` and `packs`, when `rules`
+/// holds a top-level key besides `gate`, `rules`, `check`, `packs` and `layers`, when `rules`
 /// or `packs` is not a table, when a key of `rules` is not a rule, when a level of
 /// `rules` is not `required`, `flagged`, `report-only` or `off`, when a key of
 /// `packs` is not a pack, when a pack line has another key than `level` and
 /// `reviewed`, lacks one of them, has a level that is not `required`, `flagged` or
 /// `report-only`, or has a `reviewed` that is not a whole number of 1 or more, or
-/// when `check` holds a key or a value that proctor does not know.
+/// when `check` holds a key or a value that proctor does not know, or when `layers` holds
+/// a map that [`LayerMap::from_value`] refuses.
 pub fn check_config(repository_file: &Path) -> Result<CheckConfig, CheckConfigError> {
     let error = |message: String| config_error(repository_file, &message);
     let Some(table) = read_table(repository_file)? else {
@@ -342,6 +346,7 @@ pub fn check_config(repository_file: &Path) -> Result<CheckConfig, CheckConfigEr
             packs: Vec::new(),
             notes: Vec::new(),
             exclude: ExcludedPaths::none(),
+            layers: None,
         });
     };
     if let Some(key) = unknown_top_level_key(&table, REPOSITORY_KEYS) {
@@ -351,6 +356,11 @@ pub fn check_config(repository_file: &Path) -> Result<CheckConfig, CheckConfigEr
     let exclude = excluded_paths(table.get(CHECK_KEY)).map_err(error)?;
     let named = named_rules(table.get(RULES_KEY)).map_err(error)?;
     let packs = pack_switches(table.get(PACKS_KEY)).map_err(error)?;
+    let layers = table
+        .get(LAYERS_KEY)
+        .map(LayerMap::from_value)
+        .transpose()
+        .map_err(error)?;
     let rules = REGISTRY
         .iter()
         .filter_map(|rule| level_of(rule, &named, &packs).map(|level| EnabledRule { rule, level }))
@@ -361,6 +371,7 @@ pub fn check_config(repository_file: &Path) -> Result<CheckConfig, CheckConfigEr
         packs,
         notes,
         exclude,
+        layers,
     })
 }
 
