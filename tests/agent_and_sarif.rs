@@ -748,6 +748,16 @@ const ONE_FINDING_SARIF: &str = r#"{
             },
             {
               "help": {
+                "markdown": "@explain:no-layer-cycle@",
+                "text": "@explain:no-layer-cycle@"
+              },
+              "id": "no-layer-cycle",
+              "shortDescription": {
+                "text": "layers import each other in a circle"
+              }
+            },
+            {
+              "help": {
                 "markdown": "@explain:allow-needs-reason@",
                 "text": "@explain:allow-needs-reason@"
               },
