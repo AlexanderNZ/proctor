@@ -129,6 +129,22 @@ impl Fingerprint {
         ]))
     }
 
+    /// The fingerprint of a finding of the rule `rule_id` about the arrow from the layer `from`
+    /// to the layer `to` (docs/design/layers.md, "How a boundary finding reads"). It is made
+    /// from the rule and the two names alone, so the finding keeps its id when its import
+    /// moves to another line or file.
+    #[must_use]
+    pub fn of_arrow(rule_id: &str, from: &str, to: &str) -> Self {
+        // A zero byte cannot be part of a slug or a layer name, so the parts cannot run together.
+        Self(sha256_hex(&[
+            rule_id.as_bytes(),
+            &[0],
+            from.as_bytes(),
+            &[0],
+            to.as_bytes(),
+        ]))
+    }
+
     /// The 64 hex digits of the hash.
     #[must_use]
     pub fn as_str(&self) -> &str {

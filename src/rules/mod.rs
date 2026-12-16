@@ -47,6 +47,11 @@ pub mod no_undeclared_layer_import {
     pub mod rule;
 }
 
+pub mod no_layer_cycle {
+    //! L2 `no-layer-cycle`.
+    pub mod rule;
+}
+
 /// One rule: its permanent slug, its display code, its words and its check.
 #[derive(Debug)]
 pub struct RuleSpec {
@@ -206,6 +211,7 @@ pub static REGISTRY: &[RuleSpec] = &[
     no_call_without_timeout::rule::RULE,
     no_catch_all::rule::RULE,
     no_undeclared_layer_import::rule::RULE,
+    no_layer_cycle::rule::RULE,
 ];
 
 /// Every rule that a finding can name: the rules a repository can turn on, then
@@ -352,6 +358,7 @@ mod tests {
                 ("no-call-without-timeout", "core", 1, "required"),
                 ("no-catch-all", "core", 2, "report-only"),
                 ("no-undeclared-layer-import", "layers", 1, "required"),
+                ("no-layer-cycle", "layers", 2, "required"),
             ]
         );
     }

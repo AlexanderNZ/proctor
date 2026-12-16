@@ -279,6 +279,11 @@ fn gate_from(entry: &toml::Value) -> Result<Gate, String> {
 pub struct EnabledRule {
     pub rule: &'static RuleSpec,
     pub level: Level,
+    /// True when the rule runs on trial: its pack is on, and the rule joined the pack after
+    /// the edition that the repository reviewed (docs/design/packs.md, "A rule that arrives
+    /// later"). A rule on trial never stops the run (docs/design/layers.md, "A rule that would
+    /// see nothing").
+    pub on_trial: bool,
 }
 
 /// A pack that the repository switched on: one line of the `[packs]` table.
@@ -296,7 +301,7 @@ pub struct PackSwitch {
 #[derive(Debug)]
 pub struct CheckConfig {
     /// The rules that run, in the order of the registry: the rules that a `[rules]` line
-    /// or a pack that is on turns on, each at the level that `level_of` gives it.
+    /// or a pack that is on turns on, each at the level that `standing` gives it.
     pub rules: Vec<EnabledRule>,
     /// The packs that the repository switched on, in the order of [`PACKS`].
     pub packs: Vec<PackSwitch>,
@@ -364,7 +369,14 @@ pub fn check_config(repository_file: &Path) -> Result<CheckConfig, CheckConfigEr
         .map_err(error)?;
     let rules = REGISTRY
         .iter()
-        .filter_map(|rule| level_of(rule, &named, &packs).map(|level| EnabledRule { rule, level }))
+        .filter_map(|rule| {
+            let standing = standing(rule, &named, &packs);
+            standing.level.map(|level| EnabledRule {
+                rule,
+                level,
+                on_trial: standing.on_trial,
+            })
+        })
         .collect();
     let notes = pack_notes(REGISTRY, &named, &packs);
     Ok(CheckConfig {
@@ -681,11 +693,6 @@ fn standing(rule: &RuleSpec, named: &[RuleLine], packs: &[PackSwitch]) -> Standi
         level: Some(switch.level.lower(membership.recommended)),
         on_trial: false,
     }
-}
-
-/// The level that `rule` runs at, or `None` when it does not run.
-fn level_of(rule: &RuleSpec, named: &[RuleLine], packs: &[PackSwitch]) -> Option<Level> {
-    standing(rule, named, packs).level
 }
 
 /// The notes for stderr about the packs that are on, one line for each pack that needs one,
