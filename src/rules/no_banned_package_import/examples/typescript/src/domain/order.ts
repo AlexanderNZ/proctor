@@ -18,3 +18,4 @@ const sub = require("react/sub"); // proctor: expect
 const lazy = import("react"); // proctor: expect
 const text = 'import x from "react"';
 const computed = import(text);
+import { up } from "..";

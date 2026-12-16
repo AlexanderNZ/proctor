@@ -871,7 +871,9 @@ fn a_rules_line_beats_the_pack_for_a_rule_on_trial_and_the_note_stops_listing_it
             .collect();
         assert_eq!(
             notes,
-            ["proctor: layers is at edition 3 and you reviewed edition 1. On trial, running report-only: no-banned-package-import. See its findings with `proctor check --include-report-only`, then set packs.layers.reviewed = 3"],
+            [
+                "proctor: layers is at edition 3 and you reviewed edition 1. On trial, running report-only: no-banned-package-import. See its findings with `proctor check --include-report-only`, then set packs.layers.reviewed = 3"
+            ],
             "{word}"
         );
     }
