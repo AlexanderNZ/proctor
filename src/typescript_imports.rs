@@ -178,13 +178,19 @@ fn has_type_word(statement: &TypeScriptNode<'_>) -> bool {
     })
 }
 
+/// True when the import `specifier` is relative: `.`, `..`, or a path that starts with `./` or
+/// `../`. A relative import names a file of the repository. Any other specifier names a package
+/// or an alias (docs/design/layers.md, "What 'depends on' means" and "L3
+/// `no-banned-package-import`").
+#[must_use]
+pub fn is_relative(specifier: &str) -> bool {
+    matches!(specifier, "." | "..") || specifier.starts_with("./") || specifier.starts_with("../")
+}
+
 /// The file that the import `specifier` of the file `importer` names, or `None` for a
 /// specifier that is not relative and for one that names no file in `files`.
 fn target(importer: &str, specifier: &str, files: &BTreeSet<String>) -> Option<String> {
-    let is_relative = matches!(specifier, "." | "..")
-        || specifier.starts_with("./")
-        || specifier.starts_with("../");
-    if !is_relative {
+    if !is_relative(specifier) {
         return None;
     }
     let base = join(importer, specifier)?;

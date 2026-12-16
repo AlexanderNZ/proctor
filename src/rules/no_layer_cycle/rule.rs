@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use crate::boundary::{FileImports, Import, Notes};
 use crate::config::EnabledRule;
 use crate::finding::{Finding, Fingerprint, Level};
-use crate::rules::{AgentWords, LAYERS, Membership, RuleKind, RuleSpec};
+use crate::rules::{AgentWords, Boundary, LAYERS, Membership, Reads, RuleKind, RuleSpec};
 use crate::words::{FilledWords, GapError};
 
 /// The rule. Its words fill three gaps: `{layer}` is the layer of the file, `{other}` the layer
@@ -29,7 +29,10 @@ pub const RULE: RuleSpec = RuleSpec {
         edition: 2,
         recommended: Level::Required,
     }),
-    kind: RuleKind::Boundary(judge),
+    kind: RuleKind::Boundary(Boundary {
+        reads: Reads::Imports,
+        judge,
+    }),
 };
 
 /// An arrow of the graph of layers: the layer of the file, and the layer that its import leads

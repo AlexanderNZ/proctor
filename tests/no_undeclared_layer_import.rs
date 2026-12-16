@@ -674,12 +674,13 @@ fn explain_layers_prints_the_pack_with_its_rule() {
     assert_eq!(
         stdout(&output),
         "\
-layers (edition 2): a repository that names its layers
+layers (edition 3): a repository that names its layers
   needs: [layers]
 
 rules:
   L1 no-undeclared-layer-import: recommended level required, edition 1
   L2 no-layer-cycle: recommended level required, edition 2
+  L3 no-banned-package-import: recommended level required, edition 3
 "
     );
 }

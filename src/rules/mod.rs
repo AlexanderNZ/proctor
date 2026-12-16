@@ -52,6 +52,11 @@ pub mod no_layer_cycle {
     pub mod rule;
 }
 
+pub mod no_banned_package_import {
+    //! L3 `no-banned-package-import`.
+    pub mod rule;
+}
+
 /// One rule: its permanent slug, its display code, its words and its check.
 #[derive(Debug)]
 pub struct RuleSpec {
@@ -187,6 +192,25 @@ pub struct CaseWords {
     pub agent: AgentWords,
 }
 
+/// What a boundary rule reads, which decides the rows of "A rule that would see nothing" that
+/// apply to it (docs/design/layers.md).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Reads {
+    /// Each import of a Rust or TypeScript file, followed to the file that it names (L1, L2).
+    /// The rule needs a map of two layers, and imports that lead to files.
+    Imports,
+    /// The name that each import is written with, in all four languages, which is never
+    /// followed to a file (L3). The rule needs a `banned-packages` list.
+    PackageNames,
+}
+
+/// A boundary rule: what it reads, and the code that judges what it read.
+#[derive(Debug, Clone, Copy)]
+pub struct Boundary {
+    pub reads: Reads,
+    pub judge: crate::boundary::Judge,
+}
+
 /// How a rule finds its findings. More kinds come with later designs.
 #[derive(Debug)]
 pub enum RuleKind {
@@ -195,7 +219,7 @@ pub enum RuleKind {
     /// A rule about where code is: its code judges the imports of the checked files in a
     /// layer against the layer map (docs/design/layers.md, "The words this design uses"). It
     /// has no pattern.
-    Boundary(crate::boundary::Judge),
+    Boundary(Boundary),
     /// A rule about the `allow` comments themselves (`crate::allow`). The engine
     /// reads the comments, so it has no pattern. A repository cannot turn it on
     /// or off, so [`REGISTRY`] never holds one.
@@ -212,6 +236,7 @@ pub static REGISTRY: &[RuleSpec] = &[
     no_catch_all::rule::RULE,
     no_undeclared_layer_import::rule::RULE,
     no_layer_cycle::rule::RULE,
+    no_banned_package_import::rule::RULE,
 ];
 
 /// Every rule that a finding can name: the rules a repository can turn on, then
@@ -359,6 +384,7 @@ mod tests {
                 ("no-catch-all", "core", 2, "report-only"),
                 ("no-undeclared-layer-import", "layers", 1, "required"),
                 ("no-layer-cycle", "layers", 2, "required"),
+                ("no-banned-package-import", "layers", 3, "required"),
             ]
         );
     }

@@ -1,0 +1,22 @@
+# The layer map of the C# example repository of L3 `no-banned-package-import`
+# (docs/design/layers.md, "How boundary rules are tested"). The example test copies it to
+# `.proctor/config.toml`.
+#
+# Only L3 runs: L1 and L2 don't read C# imports. The entry `Microsoft.AspNetCore.Mvc` is longer
+# than the entry `Microsoft.AspNetCore`, so a using under both is named by the longer one.
+
+[rules]
+no-banned-package-import = "required"
+
+[check]
+exclude = ["src/Orders/Domain/Generated.cs"]
+
+[layers.domain]
+paths = ["src/Orders/Domain/**"]
+may-import = []
+banned-packages = ["Microsoft.AspNetCore", "Microsoft.AspNetCore.Mvc", "Microsoft.EntityFrameworkCore"]
+
+[layers.web]
+paths = ["src/Orders/Web/**"]
+may-import = []
+banned-packages = ["System.Web"]

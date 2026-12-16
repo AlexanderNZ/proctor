@@ -90,6 +90,11 @@ pub struct RustPackagePath {
     /// The column where the path is written, counted from 1 in characters. For a path that
     /// starts with `::`, it is the column of the `::`.
     pub column: usize,
+    /// How many characters of its first line the written path covers, at least 1.
+    pub width: usize,
+    /// The name of the innermost function that holds the path, or `None` when no function
+    /// holds it.
+    pub function: Option<String>,
 }
 
 /// Reads every package path of the Rust file whose text is `source`, in source order.
@@ -426,6 +431,8 @@ impl<'r> Reader<'_> {
             path: parts.join("::"),
             line: position.line() + 1,
             column: position.column(at) + 1,
+            width: first_line_width(&at.text()),
+            function: Language::Rust.enclosing_function(at),
         });
     }
 

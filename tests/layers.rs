@@ -292,17 +292,34 @@ fn an_unknown_key_in_a_layer_exits_2_and_names_it_and_the_keys_a_layer_holds() {
         &[
             "layers.domain.may-imports",
             "unknown key",
-            "`paths`, `except` and `may-import`",
+            "`paths`, `except`, `may-import` and `banned-packages`",
         ],
     );
 }
 
 #[test]
-fn banned_packages_is_an_unknown_key_until_the_rule_that_reads_it_exists() {
-    assert_map_error(
-        "[layers.domain]\npaths = [\"src/domain/**\"]\nmay-import = []\nbanned-packages = [\"sqlx\"]\n",
-        &["layers.domain.banned-packages", "unknown key"],
-    );
+fn a_layer_with_a_banned_packages_list_is_a_valid_map_and_exits_0_when_no_rule_reads_it() {
+    let repo = repo_with(&two_layers_with_domain(
+        "banned-packages = [\"sqlx\", \"org.springframework\"]\n",
+    ));
+    write_files(&repo, &["src/domain/a.rs", "src/web/b.rs"]);
+
+    let output = check_in(repo.path());
+
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+}
+
+#[test]
+fn a_banned_packages_value_that_is_not_a_list_of_text_exits_2_and_names_the_key() {
+    for value in ["\"sqlx\"", "[1, 2]", "[\"sqlx\", 3]", "{ a = 1 }"] {
+        assert_map_error(
+            &two_layers_with_domain(&format!("banned-packages = {value}\n")),
+            &[
+                "layers.domain.banned-packages",
+                "must be a list of package names, each one text",
+            ],
+        );
+    }
 }
 
 #[test]

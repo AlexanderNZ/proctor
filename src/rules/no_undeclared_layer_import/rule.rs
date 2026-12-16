@@ -5,7 +5,7 @@
 use crate::boundary::Notes;
 use crate::config::EnabledRule;
 use crate::finding::{Finding, Level};
-use crate::rules::{AgentWords, CaseWords, LAYERS, Membership, RuleKind, RuleSpec};
+use crate::rules::{AgentWords, Boundary, CaseWords, LAYERS, Membership, Reads, RuleKind, RuleSpec};
 use crate::words::{FilledWords, GapError};
 
 /// The rule. Its own words are for a target in another layer: `{layer}` is the layer of the
@@ -26,7 +26,10 @@ pub const RULE: RuleSpec = RuleSpec {
         edition: 1,
         recommended: Level::Required,
     }),
-    kind: RuleKind::Boundary(judge),
+    kind: RuleKind::Boundary(Boundary {
+        reads: Reads::Imports,
+        judge,
+    }),
 };
 
 /// The words of a finding whose target is in no layer: `{layer}` is the layer of the file,
