@@ -331,7 +331,8 @@ fn with_each_marked_statement_deleted_the_examples_report_nothing_and_exit_0() {
 }
 
 #[test]
-fn the_example_circles_are_found_with_l1_on_too_and_l1_flags_only_what_is_not_on_a_list_or_in_no_layer() {
+fn the_example_circles_are_found_with_l1_on_too_and_l1_flags_only_what_is_not_on_a_list_or_in_no_layer()
+ {
     let repo = Repo::example("rust");
     let config = repo
         .read(".proctor/config.toml")
@@ -446,10 +447,12 @@ fn the_way_back_is_the_shortest_and_the_first_by_layer_name_when_two_are_as_shor
         ("d", &["a"]),
         ("e", &["c"]),
     ] {
-        let imports: String = targets
-            .iter()
-            .map(|target| format!("use crate::{target}::T;\n"))
-            .collect();
+        let mut imports = String::new();
+        for target in targets {
+            imports.push_str("use crate::");
+            imports.push_str(target);
+            imports.push_str("::T;\n");
+        }
         repo.write(&format!("src/{layer}/mod.rs"), &imports);
     }
 
@@ -459,34 +462,13 @@ fn the_way_back_is_the_shortest_and_the_first_by_layer_name_when_two_are_as_shor
     assert_eq!(
         stdout(&output),
         [
-            concise(
-                "src/a/mod.rs:1:5",
-                &arrow("a", "b", "a → b → c → a")
-            ),
-            concise(
-                "src/b/mod.rs:1:5",
-                &arrow("b", "c", "b → c → a → b")
-            ),
-            concise(
-                "src/b/mod.rs:2:5",
-                &arrow("b", "d", "b → d → a → b")
-            ),
-            concise(
-                "src/b/mod.rs:3:5",
-                &arrow("b", "e", "b → e → c → a → b")
-            ),
-            concise(
-                "src/c/mod.rs:1:5",
-                &arrow("c", "a", "c → a → b → c")
-            ),
-            concise(
-                "src/d/mod.rs:1:5",
-                &arrow("d", "a", "d → a → b → d")
-            ),
-            concise(
-                "src/e/mod.rs:1:5",
-                &arrow("e", "c", "e → c → a → b → e")
-            ),
+            concise("src/a/mod.rs:1:5", &arrow("a", "b", "a → b → c → a")),
+            concise("src/b/mod.rs:1:5", &arrow("b", "c", "b → c → a → b")),
+            concise("src/b/mod.rs:2:5", &arrow("b", "d", "b → d → a → b")),
+            concise("src/b/mod.rs:3:5", &arrow("b", "e", "b → e → c → a → b")),
+            concise("src/c/mod.rs:1:5", &arrow("c", "a", "c → a → b → c")),
+            concise("src/d/mod.rs:1:5", &arrow("d", "a", "d → a → b → d")),
+            concise("src/e/mod.rs:1:5", &arrow("e", "c", "e → c → a → b → e")),
         ]
         .concat()
     );
@@ -578,11 +560,7 @@ fn each_of_the_two_findings_needs_its_own_allow() {
             .map(str::to_owned)
             .to_vec()
     );
-    assert!(
-        stderr(&both).contains(", 3 allowed, "),
-        "{}",
-        stderr(&both)
-    );
+    assert!(stderr(&both).contains(", 3 allowed, "), "{}", stderr(&both));
 }
 
 // One L2 finding in each output format.
@@ -801,10 +779,9 @@ fn explain_prints_the_pack_edition_and_recommended_level_of_the_rule() {
 /// The Rust example repository with the pack reviewed at `reviewed`.
 fn example_reviewed(reviewed: u32) -> Repo {
     let repo = Repo::example("rust");
-    let config = repo.read(".proctor/config.toml").replace(
-        "reviewed = 2",
-        &format!("reviewed = {reviewed}"),
-    );
+    let config = repo
+        .read(".proctor/config.toml")
+        .replace("reviewed = 2", &format!("reviewed = {reviewed}"));
     repo.write(".proctor/config.toml", &config);
     repo
 }
@@ -874,7 +851,12 @@ fn a_rules_line_beats_the_pack_for_a_rule_on_trial_and_the_note_stops_listing_it
 
         let output = repo.check(&["--format", "concise"]);
 
-        assert_eq!(output.status.code(), Some(code), "{word}: {}", stderr(&output));
+        assert_eq!(
+            output.status.code(),
+            Some(code),
+            "{word}: {}",
+            stderr(&output)
+        );
         assert_eq!(stdout(&output).lines().count(), printed, "{word}");
         assert_eq!(
             lines_naming_the_rule(&output),
@@ -1021,9 +1003,7 @@ fn when_reviewed_reaches_2_with_l1_off_and_no_layers_table_the_row_stops_the_run
 
 #[test]
 fn a_rules_line_with_report_only_is_not_a_trial_so_a_row_stops_the_run() {
-    let repo = Repo::with_config(
-        "[rules]\nno-layer-cycle = \"report-only\"\n",
-    );
+    let repo = Repo::with_config("[rules]\nno-layer-cycle = \"report-only\"\n");
     repo.write("src/a.rs", "pub struct A;\n");
 
     let output = repo.check(&[]);
