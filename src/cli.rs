@@ -14,7 +14,7 @@ use clap::{Parser, Subcommand};
 
 use crate::config::Environment;
 use crate::output::Format;
-use crate::{check, explain, hook, packs};
+use crate::{check, draft, explain, hook, packs};
 
 /// Programming rules as deterministic checks for code that coding agents and
 /// people write.
@@ -80,6 +80,31 @@ enum Command {
     /// The output is the same for a person and for an agent. A maintainer switches a pack on in
     /// `.proctor/config.toml`, and proctor never does.
     Packs,
+    /// Commands about the layers of a repository: `draft`.
+    Layers {
+        #[command(subcommand)]
+        layers: Layers,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum Layers {
+    /// Print a first `[layers]` table, from the code as it is.
+    ///
+    /// One layer for each folder of Rust and TypeScript source, and in each layer a `may-import`
+    /// list of exactly the imports that exist today. Reads the files that git would commit and
+    /// never writes a file. It works in a repository that has no `.proctor/` folder, and it prints
+    /// the same text for the same repository.
+    ///
+    /// The one thing it takes from `.proctor/config.toml` is `check.exclude`. It exits 0, and 2
+    /// outside a git repository, with a file that is not TOML, with a `[check]` table that
+    /// `proctor check` refuses, and with a source file that it cannot read. A wrong `[layers]`
+    /// table does not stop it: it does not read that table.
+    ///
+    /// The draft describes and a person decides. A maintainer saves it as the `[layers]` table
+    /// and deletes the imports that must not exist. proctor never saves it. An agent shows it to
+    /// the maintainer.
+    Draft,
 }
 
 #[derive(Debug, Subcommand)]
@@ -143,6 +168,11 @@ where
         Ok(Cli {
             command: Command::Packs,
         }) => run_packs(),
+        Ok(Cli {
+            command: Command::Layers {
+                layers: Layers::Draft,
+            },
+        }) => run_draft(),
         Err(error) => {
             // A failed write to a closed stream leaves the exit code as the only signal.
             let _ = error.print();
@@ -191,6 +221,17 @@ fn run_explain(name: &str) -> ExitCode {
 fn run_packs() -> ExitCode {
     let report = match std::env::current_dir() {
         Ok(cwd) => packs::run(&cwd),
+        Err(error) => check::Report::failed(&format!("cannot find the current folder: {error}")),
+    };
+    // A closed stream leaves the exit code as the only signal.
+    let _ = std::io::stdout().write_all(report.stdout.as_bytes());
+    let _ = std::io::stderr().write_all(report.stderr.as_bytes());
+    ExitCode::from(report.exit_code)
+}
+
+fn run_draft() -> ExitCode {
+    let report = match std::env::current_dir() {
+        Ok(cwd) => draft::run(&cwd),
         Err(error) => check::Report::failed(&format!("cannot find the current folder: {error}")),
     };
     // A closed stream leaves the exit code as the only signal.

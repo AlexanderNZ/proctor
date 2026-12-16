@@ -1,0 +1,1073 @@
+//! Black-box tests of `proctor layers draft` (docs/design/layers.md, "Bootstrapping a
+//! repository" and "How we'll know it works"). The command prints a first `[layers]` table from
+//! the code as it is. The expected texts are written out by hand from the design: none of them
+//! is made with the code that the command runs.
+
+#![expect(
+    clippy::unwrap_used,
+    reason = "test code: a panic reports the failure; allow-*-in-tests covers #[test] functions only"
+)]
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Command as Process, Output};
+
+use assert_cmd::Command;
+use assert_fs::TempDir;
+use assert_fs::prelude::*;
+
+/// The three fixed lines at the top of every draft, after the number of layers.
+const FIXED_LINES: &str = "# A draft for a maintainer to review. An agent shows it to the maintainer and doesn't add it to .proctor/config.toml.\n# To forbid an import, delete its line from a may-import list. Each use of it is then an L1 finding to fix.\n";
+
+/// A throwaway git repository.
+struct Repo {
+    dir: TempDir,
+}
+
+impl Repo {
+    fn new() -> Self {
+        let dir = TempDir::new().unwrap();
+        let output = Process::new("git")
+            .args(["init", "--quiet"])
+            .current_dir(dir.path())
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "git init failed: {output:?}");
+        Self { dir }
+    }
+
+    /// A repository whose `.proctor/config.toml` holds `config`.
+    fn with_config(config: &str) -> Self {
+        let repo = Self::new();
+        repo.write(".proctor/config.toml", config);
+        repo
+    }
+
+    /// A repository that holds each file of `files`, a path and its text. A file that git does
+    /// not ignore is one that git would commit, with no `git add`.
+    fn with_files(files: &[(&str, &str)]) -> Self {
+        let repo = Self::new();
+        for (path, text) in files {
+            repo.write(path, text);
+        }
+        repo
+    }
+
+    fn write(&self, path: &str, text: &str) {
+        self.dir.child(path).write_str(text).unwrap();
+    }
+
+    fn path(&self) -> &Path {
+        self.dir.path()
+    }
+
+    fn draft(&self) -> Output {
+        run_in(self.path(), &["layers", "draft"])
+    }
+
+    fn check(&self) -> Output {
+        run_in(self.path(), &["check", "--format", "concise"])
+    }
+
+    /// The text of a draft that exited 0.
+    fn draft_text(&self) -> String {
+        let output = self.draft();
+        assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+        assert_eq!(stderr(&output), "");
+        stdout(&output)
+    }
+}
+
+/// Run `proctor <args>` in `directory`, with a state folder inside it that no run needs.
+fn run_in(directory: &Path, args: &[&str]) -> Output {
+    Command::cargo_bin("proctor")
+        .unwrap()
+        .args(args)
+        .env_remove("NO_COLOR")
+        .env_remove("CLICOLOR")
+        .env_remove("CLICOLOR_FORCE")
+        .env("XDG_STATE_HOME", directory.join("no-state-here"))
+        .current_dir(directory)
+        .output()
+        .unwrap()
+}
+
+fn stdout(output: &Output) -> String {
+    String::from_utf8(output.stdout.clone()).unwrap()
+}
+
+fn stderr(output: &Output) -> String {
+    String::from_utf8(output.stderr.clone()).unwrap()
+}
+
+/// Every file under `root` with its bytes, sorted by path, and every folder as an empty entry.
+fn snapshot(root: &Path) -> Vec<(PathBuf, Option<Vec<u8>>)> {
+    fn walk(directory: &Path, found: &mut Vec<(PathBuf, Option<Vec<u8>>)>) {
+        for entry in fs::read_dir(directory).unwrap() {
+            let path = entry.unwrap().path();
+            if path.file_name().is_some_and(|name| name == ".git") {
+                continue;
+            }
+            if path.is_dir() {
+                found.push((path.clone(), None));
+                walk(&path, found);
+            } else {
+                let bytes = fs::read(&path).unwrap();
+                found.push((path, Some(bytes)));
+            }
+        }
+    }
+    let mut found = Vec::new();
+    walk(root, &mut found);
+    found.sort();
+    found
+}
+
+/// The tree of proctor itself: `src/` with flat files and two folders, and `tests/`. The imports
+/// are the ones the worked case of the design shows: `root` and `output` import each other,
+/// `rules` imports `root`, and `tests` imports the library by its name, which no reader follows.
+const PROCTOR_SHAPED: &[(&str, &str)] = &[
+    (
+        "src/lib.rs",
+        "use crate::output::render;\nuse crate::rules::REGISTRY;\n",
+    ),
+    ("src/check.rs", "use crate::rules::REGISTRY;\n"),
+    ("src/finding.rs", "pub struct Level;\n"),
+    (
+        "src/output/mod.rs",
+        "use crate::finding::Level;\nuse crate::rules::RuleSpec;\n",
+    ),
+    ("src/output/agent.rs", "use crate::rules::RuleSpec;\n"),
+    ("src/rules/mod.rs", "use crate::finding::Level;\n"),
+    ("tests/check.rs", "use proctor::check::run;\n"),
+];
+
+/// What the draft of [`PROCTOR_SHAPED`] must print.
+const PROCTOR_SHAPED_DRAFT: &str = r#"# proctor layers draft: 4 layers, with the imports as they are today.
+# A draft for a maintainer to review. An agent shows it to the maintainer and doesn't add it to .proctor/config.toml.
+# To forbid an import, delete its line from a may-import list. Each use of it is then an L1 finding to fix.
+# review: 3 files sit directly in src/ and are one layer, root.
+
+[layers.output]
+paths = ["src/output/**"]
+may-import = [
+  "root",
+  "rules",
+]
+
+[layers.root]
+paths = ["src/*"]
+may-import = [
+  "output",
+  "rules",
+]
+
+[layers.rules]
+paths = ["src/rules/**"]
+may-import = [
+  "root",
+]
+
+[layers.tests]
+paths = ["tests/**"]
+may-import = []
+"#;
+
+// Test 1.
+
+#[test]
+fn run_twice_it_prints_the_same_bytes_and_creates_or_changes_no_file() {
+    let repo = Repo::with_files(PROCTOR_SHAPED);
+    let before = snapshot(repo.path());
+
+    let first = repo.draft();
+    let second = repo.draft();
+
+    assert_eq!(first.status.code(), Some(0), "{}", stderr(&first));
+    assert_eq!(stdout(&first), PROCTOR_SHAPED_DRAFT);
+    assert_eq!(first.stdout, second.stdout);
+    assert_eq!(snapshot(repo.path()), before);
+    // A repository with no `.proctor/` folder still has none, and no state folder is made.
+    assert!(!repo.path().join(".proctor").exists());
+    assert!(!repo.path().join("no-state-here").exists());
+}
+
+#[test]
+fn the_same_repository_in_another_folder_gives_the_same_bytes() {
+    let one = Repo::with_files(PROCTOR_SHAPED);
+    let other = Repo::with_files(PROCTOR_SHAPED);
+
+    assert_eq!(one.draft().stdout, other.draft().stdout);
+}
+
+#[test]
+fn it_draws_from_a_subfolder_of_the_repository_as_from_its_top() {
+    let repo = Repo::with_files(PROCTOR_SHAPED);
+
+    let output = run_in(&repo.path().join("src/output"), &["layers", "draft"]);
+
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    assert_eq!(stdout(&output), PROCTOR_SHAPED_DRAFT);
+}
+
+#[test]
+fn outside_a_git_repository_it_exits_2_with_the_error_that_check_gives() {
+    let directory = TempDir::new().unwrap();
+
+    let draft = run_in(directory.path(), &["layers", "draft"]);
+    let check = run_in(directory.path(), &["check"]);
+
+    assert_eq!(draft.status.code(), Some(2));
+    assert_eq!(stdout(&draft), "");
+    assert_eq!(stderr(&draft), stderr(&check));
+    assert!(stderr(&draft).contains("not inside a git repository"));
+}
+
+#[test]
+fn a_config_file_that_is_not_toml_exits_2_with_the_error_that_check_gives() {
+    let repo = Repo::with_config("[check\nexclude = 1\n");
+    repo.write("src/a.rs", "");
+
+    let draft = repo.draft();
+    let check = repo.check();
+
+    assert_eq!(draft.status.code(), Some(2));
+    assert_eq!(stdout(&draft), "");
+    assert_eq!(stderr(&draft), stderr(&check));
+    assert!(stderr(&draft).contains("config.toml"), "{}", stderr(&draft));
+}
+
+#[test]
+fn a_bad_check_exclude_exits_2_with_the_error_that_check_gives() {
+    for config in [
+        "[check]\nexclude = [\"/src/**\"]\n",
+        "[check]\nexclude = \"src/**\"\n",
+        "[check]\nexclude = [\"src/[\"]\n",
+        "[check]\nother = 1\n",
+    ] {
+        let repo = Repo::with_config(config);
+        repo.write("src/a.rs", "");
+
+        let draft = repo.draft();
+        let check = repo.check();
+
+        assert_eq!(draft.status.code(), Some(2), "{config}");
+        assert_eq!(stdout(&draft), "", "{config}");
+        assert_eq!(stderr(&draft), stderr(&check), "{config}");
+        assert!(stderr(&draft).contains("check"), "{config}");
+    }
+}
+
+#[test]
+fn a_wrong_layers_table_does_not_stop_it_and_changes_nothing_in_the_draft() {
+    let without = Repo::with_files(PROCTOR_SHAPED);
+    let with = Repo::with_files(PROCTOR_SHAPED);
+    // No `may-import`, a glob that matches nothing, a layer named `any` and an unknown key.
+    with.write(
+        ".proctor/config.toml",
+        "[layers.web]\npaths = [\"nowhere/**\"]\n[layers.any]\nbogus = 1\n",
+    );
+
+    let output = with.draft();
+
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    assert_eq!(stdout(&output), without.draft_text());
+}
+
+#[test]
+fn an_unknown_top_level_key_does_not_stop_it() {
+    let repo = Repo::with_files(PROCTOR_SHAPED);
+    repo.write(".proctor/config.toml", "[bogus]\nkey = 1\n");
+
+    let output = repo.draft();
+
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    assert_eq!(stdout(&output), PROCTOR_SHAPED_DRAFT);
+}
+
+#[test]
+fn it_runs_in_a_repository_with_a_config_file_that_holds_only_other_tables() {
+    let repo = Repo::with_files(PROCTOR_SHAPED);
+    repo.write(
+        ".proctor/config.toml",
+        "[packs]\ncore = { level = \"required\", reviewed = 2 }\n[rules]\nno-endless-loop = \"flagged\"\n",
+    );
+
+    assert_eq!(repo.draft_text(), PROCTOR_SHAPED_DRAFT);
+}
+
+// Test 4 and test 6: the snapshot of the worked case.
+
+#[test]
+fn a_tree_laid_out_as_proctor_gives_the_four_layers_of_the_worked_case_and_none_is_named_src() {
+    let repo = Repo::with_files(PROCTOR_SHAPED);
+
+    let text = repo.draft_text();
+
+    assert_eq!(text, PROCTOR_SHAPED_DRAFT);
+    assert!(!text.contains("[layers.src]"));
+}
+
+// Test 2 (its L1 half) and test 6: the draft, saved as the map, passes.
+
+/// The draft of `repo` saved as its `[layers]` table, with the L1 rule on.
+fn save_draft_as_the_map(repo: &Repo) {
+    let draft = repo.draft_text();
+    repo.write(
+        ".proctor/config.toml",
+        &format!("[rules]\nno-undeclared-layer-import = \"required\"\n\n{draft}"),
+    );
+}
+
+#[test]
+fn the_draft_of_the_worked_case_saved_as_the_map_gives_no_error_and_no_l1_finding() {
+    let repo = Repo::with_files(PROCTOR_SHAPED);
+
+    save_draft_as_the_map(&repo);
+    let output = repo.check();
+
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    assert_eq!(stdout(&output), "");
+}
+
+// Test 3.
+
+#[test]
+fn deleting_a_line_from_a_may_import_list_makes_each_import_behind_it_an_l1_finding() {
+    let repo = Repo::with_files(PROCTOR_SHAPED);
+    save_draft_as_the_map(&repo);
+    let saved = fs::read_to_string(repo.path().join(".proctor/config.toml")).unwrap();
+    // The first `"rules",` line is the one of `output`: the layers are in the order of names.
+    let edited = saved.replacen("  \"rules\",\n", "", 1);
+    assert_ne!(saved, edited);
+    repo.write(".proctor/config.toml", &edited);
+
+    let output = repo.check();
+
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    let text = stdout(&output);
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!(lines.len(), 2, "{text}");
+    assert!(
+        lines[0].starts_with(
+            "src/output/agent.rs:1:5: required L1[no-undeclared-layer-import] layer `output` imports layer `rules`"
+        ),
+        "{text}"
+    );
+    assert!(
+        lines[1].starts_with(
+            "src/output/mod.rs:2:5: required L1[no-undeclared-layer-import] layer `output` imports layer `rules`"
+        ),
+        "{text}"
+    );
+}
+
+// Test 5: a Rust module's first file.
+
+#[test]
+fn a_rust_modules_first_file_is_in_its_layers_paths_and_under_the_except_of_root() {
+    let repo = Repo::with_files(&[
+        ("src/lib.rs", "use crate::web::Session;\n"),
+        ("src/web.rs", "pub struct Session;\n"),
+        ("src/web/handler.rs", "use crate::web::Session;\n"),
+        ("src/store/mod.rs", "use crate::web::Session;\n"),
+    ]);
+
+    let text = repo.draft_text();
+
+    assert_eq!(
+        text,
+        format!(
+            r#"# proctor layers draft: 3 layers, with the imports as they are today.
+{FIXED_LINES}# review: 1 file sits directly in src/ and is one layer, root.
+
+[layers.root]
+paths = ["src/*"]
+except = ["src/web.rs"]
+may-import = [
+  "web",
+]
+
+[layers.store]
+paths = ["src/store/**"]
+may-import = [
+  "web",
+]
+
+[layers.web]
+paths = ["src/web.rs", "src/web/**"]
+may-import = []
+"#
+        )
+    );
+}
+
+#[test]
+fn a_first_file_that_check_exclude_skips_is_still_in_its_layer() {
+    let repo = Repo::with_config("[check]\nexclude = [\"src/web.rs\"]\n");
+    repo.write("src/lib.rs", "");
+    repo.write("src/web.rs", "");
+    repo.write("src/web/handler.rs", "");
+
+    let text = repo.draft_text();
+
+    assert!(
+        text.contains("[layers.web]\npaths = [\"src/web.rs\", \"src/web/**\"]\n"),
+        "{text}"
+    );
+    assert!(text.contains("except = [\"src/web.rs\"]\n"), "{text}");
+}
+
+#[test]
+fn a_first_file_beside_a_typescript_folder_is_not_special() {
+    let repo = Repo::with_files(&[
+        ("src/web.ts", ""),
+        ("src/web/handler.ts", ""),
+        ("src/index.ts", ""),
+    ]);
+
+    let text = repo.draft_text();
+
+    assert!(
+        text.contains("[layers.root]\npaths = [\"src/*\"]\nmay-import = []\n"),
+        "{text}"
+    );
+    assert!(
+        text.contains("[layers.web]\npaths = [\"src/web/**\"]\n"),
+        "{text}"
+    );
+}
+
+#[test]
+fn the_draft_with_a_first_file_saved_as_the_map_gives_no_configuration_error() {
+    let repo = Repo::with_files(&[
+        ("src/lib.rs", "use crate::web::Session;\n"),
+        ("src/web.rs", "pub struct Session;\n"),
+        ("src/web/handler.rs", "use crate::web::Session;\n"),
+        ("src/store/mod.rs", "use crate::web::Session;\n"),
+    ]);
+
+    save_draft_as_the_map(&repo);
+    let output = repo.check();
+
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    assert_eq!(stdout(&output), "");
+}
+
+// What counts as a file of the draft.
+
+#[test]
+fn a_file_under_check_exclude_makes_no_layer_unless_a_checked_file_imports_it() {
+    let repo = Repo::with_config("[check]\nexclude = [\"src/generated/**\", \"src/skipped/**\"]\n");
+    repo.write("src/lib.rs", "use crate::generated::table;\n");
+    repo.write("src/generated/table.rs", "");
+    repo.write("src/skipped/other.rs", "");
+    repo.write("src/web/page.rs", "");
+
+    let text = repo.draft_text();
+
+    assert_eq!(
+        text,
+        format!(
+            r#"# proctor layers draft: 3 layers, with the imports as they are today.
+{FIXED_LINES}# review: 1 file sits directly in src/ and is one layer, root.
+
+[layers.generated]
+paths = ["src/generated/**"]
+may-import = []
+
+[layers.root]
+paths = ["src/*"]
+may-import = [
+  "generated",
+]
+
+[layers.web]
+paths = ["src/web/**"]
+may-import = []
+"#
+        )
+    );
+}
+
+#[test]
+fn a_javascript_file_that_a_typescript_file_imports_is_in_the_layer_of_its_folder() {
+    let repo = Repo::with_files(&[
+        (
+            "src/web/page.ts",
+            "import { help } from \"../util/help.js\";\n",
+        ),
+        ("src/util/help.js", "export const help = 1;\n"),
+        ("src/util/unused.js", "export const unused = 1;\n"),
+        ("src/ignored/only.js", "export const only = 1;\n"),
+    ]);
+
+    let text = repo.draft_text();
+
+    assert_eq!(
+        text,
+        format!(
+            r#"# proctor layers draft: 2 layers, with the imports as they are today.
+{FIXED_LINES}
+[layers.util]
+paths = ["src/util/**"]
+may-import = []
+
+[layers.web]
+paths = ["src/web/**"]
+may-import = [
+  "util",
+]
+"#
+        )
+    );
+}
+
+#[test]
+fn a_type_only_typescript_import_is_an_import_that_exists() {
+    let repo = Repo::with_files(&[
+        (
+            "src/web/page.ts",
+            "import type { Order } from \"../domain/order\";\n",
+        ),
+        ("src/domain/order.ts", "export type Order = {};\n"),
+    ]);
+
+    let text = repo.draft_text();
+
+    assert!(
+        text.contains("[layers.web]\npaths = [\"src/web/**\"]\nmay-import = [\n  \"domain\",\n]\n"),
+        "{text}"
+    );
+}
+
+#[test]
+fn an_import_inside_one_layer_and_a_library_import_are_in_no_list() {
+    let repo = Repo::with_files(&[
+        (
+            "src/web/page.ts",
+            "import { a } from \"./other\";\nimport { b } from \"react\";\n",
+        ),
+        ("src/web/other.ts", ""),
+        ("src/domain/order.ts", ""),
+    ]);
+
+    let text = repo.draft_text();
+
+    assert!(
+        text.contains("[layers.web]\npaths = [\"src/web/**\"]\nmay-import = []\n"),
+        "{text}"
+    );
+}
+
+#[test]
+fn java_and_csharp_files_make_no_layer() {
+    let repo = Repo::with_files(&[
+        ("src/web/page.ts", ""),
+        ("src/main/java/com/example/Order.java", ""),
+        ("src/Domain/Order.cs", ""),
+    ]);
+
+    let text = repo.draft_text();
+
+    assert!(!text.contains("java"), "{text}");
+    assert!(!text.contains("Domain"), "{text}");
+    assert!(text.contains("# proctor layers draft: 1 layer,"), "{text}");
+}
+
+#[test]
+fn a_file_with_text_that_is_not_utf8_stops_the_draft_as_it_stops_check() {
+    let repo = Repo::with_files(&[("src/a.rs", "")]);
+    fs::write(repo.path().join("src/b.rs"), [0xFF, 0xFE, 0xFD]).unwrap();
+
+    let draft = repo.draft();
+
+    assert_eq!(draft.status.code(), Some(2));
+    assert_eq!(stdout(&draft), "");
+    assert!(stderr(&draft).contains("src/b.rs"), "{}", stderr(&draft));
+}
+
+// Test 7: names.
+
+#[test]
+fn two_roots_with_a_folder_of_one_name_get_the_label_of_their_roots() {
+    let repo = Repo::with_files(&[
+        ("packages/orders/src/domain/order.ts", ""),
+        ("packages/billing/src/domain/invoice.ts", ""),
+    ]);
+
+    let text = repo.draft_text();
+
+    assert_eq!(
+        text,
+        format!(
+            r#"# proctor layers draft: 2 layers, with the imports as they are today.
+{FIXED_LINES}
+[layers.billing-domain]
+paths = ["packages/billing/src/domain/**"]
+may-import = []
+
+[layers.orders-domain]
+paths = ["packages/orders/src/domain/**"]
+may-import = []
+"#
+        )
+    );
+}
+
+#[test]
+fn a_src_folder_at_the_top_is_labelled_src_and_the_top_is_labelled_top() {
+    let repo = Repo::with_files(&[
+        ("src/domain/a.ts", ""),
+        ("domain/b.ts", ""),
+        ("lib/src/domain/c.ts", ""),
+    ]);
+
+    let text = repo.draft_text();
+
+    assert!(text.contains("[layers.lib-domain]\n"), "{text}");
+    assert!(text.contains("[layers.src-domain]\n"), "{text}");
+    assert!(text.contains("[layers.top-domain]\n"), "{text}");
+    assert!(!text.contains("[layers.domain]"), "{text}");
+}
+
+#[test]
+fn a_folder_named_root_beside_the_root_layer_is_root_2_and_the_root_layer_keeps_its_name() {
+    let repo = Repo::with_files(&[("src/main.rs", ""), ("src/root/a.rs", "")]);
+
+    let text = repo.draft_text();
+
+    assert!(
+        text.contains("[layers.root]\npaths = [\"src/*\"]\n"),
+        "{text}"
+    );
+    assert!(
+        text.contains("[layers.root-2]\npaths = [\"src/root/**\"]\n"),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_folder_named_any_is_the_layer_any_folder() {
+    let repo = Repo::with_files(&[("src/any/a.rs", ""), ("src/web/b.rs", "")]);
+
+    let text = repo.draft_text();
+
+    assert!(
+        text.contains("[layers.any-folder]\npaths = [\"src/any/**\"]\n"),
+        "{text}"
+    );
+    assert!(!text.contains("[layers.any]"), "{text}");
+}
+
+#[test]
+fn a_character_that_a_name_cannot_hold_becomes_a_hyphen() {
+    let repo = Repo::with_files(&[
+        ("src/my.folder/a.rs", ""),
+        ("src/under_score-ok/b.rs", ""),
+        ("src/Mixed9@case/c.rs", ""),
+    ]);
+
+    let text = repo.draft_text();
+
+    assert!(
+        text.contains("[layers.my-folder]\npaths = [\"src/my.folder/**\"]\n"),
+        "{text}"
+    );
+    assert!(
+        text.contains("[layers.under_score-ok]\npaths = [\"src/under_score-ok/**\"]\n"),
+        "{text}"
+    );
+    assert!(
+        text.contains("[layers.Mixed9-case]\npaths = [\"src/Mixed9@case/**\"]\n"),
+        "{text}"
+    );
+}
+
+#[test]
+fn layers_of_one_root_that_share_a_name_get_numbers_in_the_byte_order_of_their_first_glob() {
+    let repo = Repo::with_files(&[
+        ("src/a-b/y.rs", ""),
+        ("src/a b/x.rs", ""),
+        ("src/a+b/z.rs", ""),
+    ]);
+
+    let text = repo.draft_text();
+
+    // The space comes first, then `+`, then `-`: the order of the folders, not of the names.
+    assert!(
+        text.contains("[layers.a-b]\npaths = [\"src/a b/**\"]\n"),
+        "{text}"
+    );
+    assert!(
+        text.contains("[layers.a-b-2]\npaths = [\"src/a+b/**\"]\n"),
+        "{text}"
+    );
+    assert!(
+        text.contains("[layers.a-b-3]\npaths = [\"src/a-b/**\"]\n"),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_name_that_clashes_after_the_label_gets_a_number_after_the_label() {
+    let repo = Repo::with_files(&[
+        ("one/src/a b/x.rs", ""),
+        ("one/src/a-b/y.rs", ""),
+        ("two/src/a-b/z.rs", ""),
+    ]);
+
+    let text = repo.draft_text();
+
+    assert!(
+        text.contains("[layers.one-a-b]\npaths = [\"one/src/a b/**\"]\n"),
+        "{text}"
+    );
+    assert!(
+        text.contains("[layers.one-a-b-2]\npaths = [\"one/src/a-b/**\"]\n"),
+        "{text}"
+    );
+    assert!(
+        text.contains("[layers.two-a-b]\npaths = [\"two/src/a-b/**\"]\n"),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_numbered_name_never_takes_the_name_of_another_layer() {
+    let repo = Repo::with_files(&[
+        ("src/main.rs", ""),
+        ("src/root/a.rs", ""),
+        ("src/root-2/b.rs", ""),
+    ]);
+
+    let text = repo.draft_text();
+
+    // `root-2` is a folder of its own, so the folder `root` takes the next number.
+    assert!(
+        text.contains("[layers.root-2]\npaths = [\"src/root-2/**\"]\n"),
+        "{text}"
+    );
+    assert!(
+        text.contains("[layers.root-3]\npaths = [\"src/root/**\"]\n"),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_top_level_typescript_file_beside_a_nested_src_is_the_root_layer_of_the_top() {
+    let repo = Repo::with_files(&[
+        ("index.ts", ""),
+        ("packages/orders/src/domain/order.ts", ""),
+    ]);
+
+    let text = repo.draft_text();
+
+    assert_eq!(
+        text,
+        format!(
+            r#"# proctor layers draft: 2 layers, with the imports as they are today.
+{FIXED_LINES}# review: 1 file sits directly in the top of the repository and is one layer, root.
+
+[layers.domain]
+paths = ["packages/orders/src/domain/**"]
+may-import = []
+
+[layers.root]
+paths = ["*"]
+may-import = []
+"#
+        )
+    );
+    assert!(!text.contains("packages/**"));
+    assert!(!text.contains("[layers.packages]"));
+}
+
+#[test]
+fn the_files_directly_in_two_roots_are_two_root_layers_with_their_labels_and_two_review_lines() {
+    let repo = Repo::with_files(&[
+        ("index.ts", ""),
+        ("lib.ts", ""),
+        ("packages/orders/src/main.ts", ""),
+    ]);
+
+    let text = repo.draft_text();
+
+    assert_eq!(
+        text,
+        format!(
+            r#"# proctor layers draft: 2 layers, with the imports as they are today.
+{FIXED_LINES}# review: 1 file sits directly in packages/orders/src/ and is one layer, orders-root.
+# review: 2 files sit directly in the top of the repository and are one layer, top-root.
+
+[layers.orders-root]
+paths = ["packages/orders/src/*"]
+may-import = []
+
+[layers.top-root]
+paths = ["*"]
+may-import = []
+"#
+        )
+    );
+}
+
+#[test]
+fn a_glob_character_in_a_folder_name_is_written_so_that_it_matches_the_folder_only() {
+    let repo = Repo::with_files(&[
+        (
+            "src/[id]/page.ts",
+            "import { page } from \"../web/page\";\n",
+        ),
+        ("src/web/page.ts", ""),
+    ]);
+
+    let text = repo.draft_text();
+
+    assert!(text.contains("[layers.-id-]\n"), "{text}");
+    assert!(text.contains("paths = [\"src/[[]id]/**\"]\n"), "{text}");
+    // The saved map has to find the folder: no error for a glob that matches no file.
+    save_draft_as_the_map(&repo);
+    let output = repo.check();
+    assert_ne!(output.status.code(), Some(2), "{}", stderr(&output));
+}
+
+#[test]
+fn the_except_of_root_lists_the_first_files_of_its_own_root_in_byte_order() {
+    let repo = Repo::with_files(&[
+        ("src/lib.rs", ""),
+        ("src/web.rs", ""),
+        ("src/web/a.rs", ""),
+        ("src/store.rs", ""),
+        ("src/store/b.rs", ""),
+        ("lib/src/main.rs", ""),
+        ("lib/src/ui.rs", ""),
+        ("lib/src/ui/c.rs", ""),
+    ]);
+
+    let text = repo.draft_text();
+
+    assert!(
+        text.contains(
+            "[layers.src-root]\npaths = [\"src/*\"]\nexcept = [\"src/store.rs\", \"src/web.rs\"]\n"
+        ),
+        "{text}"
+    );
+    assert!(
+        text.contains("[layers.lib-root]\npaths = [\"lib/src/*\"]\nexcept = [\"lib/src/ui.rs\"]\n"),
+        "{text}"
+    );
+    assert!(
+        text.contains("[layers.ui]\npaths = [\"lib/src/ui.rs\", \"lib/src/ui/**\"]\n"),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_tsx_file_is_drafted_and_a_java_file_that_is_not_utf8_is_never_read() {
+    let repo = Repo::with_files(&[("src/web/page.tsx", ""), ("src/lib.ts", "")]);
+    fs::create_dir_all(repo.path().join("src/main/java")).unwrap();
+    fs::write(repo.path().join("src/main/java/A.java"), [0xFF, 0xFE]).unwrap();
+
+    let text = repo.draft_text();
+
+    assert!(
+        text.contains("[layers.web]\npaths = [\"src/web/**\"]\n"),
+        "{text}"
+    );
+}
+
+// Test 8: the lines at the top.
+
+#[test]
+fn a_repository_with_no_rust_or_typescript_file_has_nothing_to_draft_and_exits_0() {
+    let repo = Repo::with_files(&[("README.md", ""), ("src/main/java/com/example/A.java", "")]);
+
+    let output = repo.draft();
+
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    assert_eq!(stderr(&output), "");
+    assert_eq!(
+        stdout(&output),
+        format!(
+            "# proctor layers draft: 0 layers, with the imports as they are today.\n{FIXED_LINES}# review: no Rust or TypeScript files, so there is nothing to draft.\n"
+        )
+    );
+}
+
+#[test]
+fn a_repository_whose_only_source_is_under_check_exclude_has_nothing_to_draft() {
+    let repo = Repo::with_config("[check]\nexclude = [\"src/**\"]\n");
+    repo.write("src/a.rs", "");
+
+    assert!(
+        repo.draft_text()
+            .ends_with("# review: no Rust or TypeScript files, so there is nothing to draft.\n")
+    );
+}
+
+#[test]
+fn an_empty_repository_has_nothing_to_draft_and_exits_0() {
+    let repo = Repo::new();
+
+    let output = repo.draft();
+
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    assert_eq!(
+        stdout(&output),
+        format!(
+            "# proctor layers draft: 0 layers, with the imports as they are today.\n{FIXED_LINES}# review: no Rust or TypeScript files, so there is nothing to draft.\n"
+        )
+    );
+}
+
+#[test]
+fn one_folder_gives_one_layer_and_the_one_layer_only_line_and_exits_0() {
+    let repo = Repo::with_files(&[("src/web/a.rs", ""), ("src/web/b.rs", "")]);
+
+    let output = repo.draft();
+
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    assert_eq!(
+        stdout(&output),
+        format!(
+            r#"# proctor layers draft: 1 layer, with the imports as they are today.
+{FIXED_LINES}# review: one layer only. A map needs two, and proctor doesn't invent folders.
+
+[layers.web]
+paths = ["src/web/**"]
+may-import = []
+"#
+        )
+    );
+}
+
+#[test]
+fn no_folder_gives_the_root_layer_alone_with_both_lines_and_exits_0() {
+    let repo = Repo::with_files(&[("src/main.rs", ""), ("src/lib.rs", "")]);
+
+    let output = repo.draft();
+
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    assert_eq!(
+        stdout(&output),
+        format!(
+            r#"# proctor layers draft: 1 layer, with the imports as they are today.
+{FIXED_LINES}# review: one layer only. A map needs two, and proctor doesn't invent folders.
+# review: 2 files sit directly in src/ and are one layer, root.
+
+[layers.root]
+paths = ["src/*"]
+may-import = []
+"#
+        )
+    );
+}
+
+#[test]
+fn two_layers_have_no_one_layer_only_line() {
+    let repo = Repo::with_files(&[("src/web/a.rs", ""), ("src/store/b.rs", "")]);
+
+    let text = repo.draft_text();
+
+    assert!(!text.contains("one layer only"), "{text}");
+    assert!(!text.contains("nothing to draft"), "{text}");
+    assert!(text.contains("# proctor layers draft: 2 layers,"), "{text}");
+}
+
+#[test]
+fn a_root_with_no_file_directly_in_it_has_no_root_layer_and_no_line() {
+    let repo = Repo::with_files(&[("src/web/a.rs", ""), ("src/store/b.rs", "")]);
+
+    let text = repo.draft_text();
+
+    assert!(!text.contains("root"), "{text}");
+    assert!(!text.contains("review:"), "{text}");
+}
+
+#[test]
+fn the_files_line_says_one_file_sits_or_n_files_sit() {
+    let one = Repo::with_files(&[("src/main.rs", ""), ("src/web/a.rs", "")]);
+    let many = Repo::with_files(&[
+        ("src/main.rs", ""),
+        ("src/lib.rs", ""),
+        ("src/util.rs", ""),
+        ("src/web/a.rs", ""),
+    ]);
+
+    assert!(
+        one.draft_text()
+            .contains("\n# review: 1 file sits directly in src/ and is one layer, root.\n")
+    );
+    assert!(
+        many.draft_text()
+            .contains("\n# review: 3 files sit directly in src/ and are one layer, root.\n")
+    );
+}
+
+#[test]
+fn the_files_line_of_the_top_of_the_repository_reads_the_top_of_the_repository() {
+    let repo = Repo::with_files(&[("build.rs", ""), ("tests/a.rs", "")]);
+
+    let text = repo.draft_text();
+
+    assert!(
+        text.contains(
+            "\n# review: 1 file sits directly in the top of the repository and is one layer, root.\n"
+        ),
+        "{text}"
+    );
+    assert!(text.contains("[layers.root]\npaths = [\"*\"]\n"), "{text}");
+}
+
+#[test]
+fn a_first_file_is_not_counted_among_the_files_of_the_root_layer() {
+    let repo = Repo::with_files(&[("src/lib.rs", ""), ("src/web.rs", ""), ("src/web/a.rs", "")]);
+
+    assert!(
+        repo.draft_text()
+            .contains("\n# review: 1 file sits directly in src/ and is one layer, root.\n")
+    );
+}
+
+// The command in the help.
+
+#[test]
+fn help_lists_the_layers_command_and_layers_help_lists_draft() {
+    let top = Command::cargo_bin("proctor")
+        .unwrap()
+        .arg("--help")
+        .output()
+        .unwrap();
+    let layers = Command::cargo_bin("proctor")
+        .unwrap()
+        .args(["layers", "--help"])
+        .output()
+        .unwrap();
+    let draft = Command::cargo_bin("proctor")
+        .unwrap()
+        .args(["layers", "draft", "--help"])
+        .output()
+        .unwrap();
+
+    assert_eq!(top.status.code(), Some(0));
+    assert!(
+        stdout(&top)
+            .lines()
+            .any(|line| line.trim_start().starts_with("layers ")),
+        "{}",
+        stdout(&top)
+    );
+    assert_eq!(layers.status.code(), Some(0));
+    assert!(
+        stdout(&layers)
+            .lines()
+            .any(|line| line.trim_start().starts_with("draft ")),
+        "{}",
+        stdout(&layers)
+    );
+    assert_eq!(draft.status.code(), Some(0));
+    let help = stdout(&draft);
+    assert!(help.contains("never writes a file"), "{help}");
+    assert!(help.contains("`check.exclude`"), "{help}");
+}
