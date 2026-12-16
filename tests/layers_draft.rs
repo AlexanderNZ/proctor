@@ -1693,10 +1693,9 @@ fn entry(to: &str, mark: Option<&str>) -> String {
 
 /// The `may-import` list of `layer` in `text`, as the lines between its brackets.
 fn list_of(text: &str, layer: &str) -> String {
-    let table = text
-        .split(&format!("[layers.{layer}]\n"))
-        .nth(1)
-        .unwrap_or_else(|| panic!("no layer {layer} in {text}"));
+    let header = format!("[layers.{layer}]\n");
+    assert!(text.contains(&header), "no layer {layer} in {text}");
+    let table = text.split(&header).nth(1).unwrap();
     let after = table.split("may-import = [\n").nth(1).unwrap_or("");
     after.split("]\n").next().unwrap_or("").to_owned()
 }
@@ -1709,10 +1708,12 @@ fn each_pair_of_the_fixed_list_gets_the_naming_mark_and_no_other_pair_does() {
         files.push((format!("src/{outer}/mod.rs"), String::new()));
     }
     for inner in INNER_FOLDERS {
-        let uses: String = OUTER_FOLDERS
-            .iter()
-            .map(|outer| format!("use crate::{outer}::x;\n"))
-            .collect();
+        let mut uses = String::new();
+        for outer in OUTER_FOLDERS {
+            uses.push_str("use crate::");
+            uses.push_str(outer);
+            uses.push_str("::x;\n");
+        }
         files.push((format!("src/{inner}/mod.rs"), uses));
     }
     let listed: Vec<(&str, &str)> = files
@@ -1972,7 +1973,7 @@ fn assert_saved_draft_gives_the_marked_arrows(repo: &Repo) -> usize {
     assert_eq!(found, marked, "{}", stdout(&output));
     let text = stdout(&output);
     assert!(!text.contains("L1["), "{text}");
-    let expected_exit = if marked.is_empty() { 0 } else { 1 };
+    let expected_exit = i32::from(!marked.is_empty());
     assert_eq!(
         output.status.code(),
         Some(expected_exit),
