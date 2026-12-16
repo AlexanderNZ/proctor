@@ -136,6 +136,9 @@ pub struct Import<'a> {
     pub width: usize,
     /// The name of the innermost function that holds the import, or `None`.
     pub function: Option<String>,
+    /// True for a TypeScript `import type …` and `export type … from`, which make no arrow for
+    /// L2. A line that mixes types and values is not type-only. It is false for Rust.
+    pub type_only: bool,
     /// The file that the import names, or `None` when proctor cannot follow it.
     pub target: Option<Target<'a>>,
 }
@@ -161,22 +164,36 @@ impl<'a> FileImports<'a> {
         import: &Import<'a>,
         words: FilledWords,
     ) -> Finding<'a> {
-        let path = self.source.path.as_str();
+        let fingerprint = Fingerprint::of(
+            entry.rule.id,
+            &self.source.path,
+            import.function.as_deref(),
+            &import.code,
+        );
+        self.finding_with(entry, import, words, fingerprint)
+    }
+
+    /// As [`Self::finding`], with a fingerprint that the rule made. L2 makes its own, because
+    /// its finding sits on an import that moves (docs/design/layers.md, "How a boundary
+    /// finding reads").
+    #[must_use]
+    pub fn finding_with(
+        &self,
+        entry: EnabledRule,
+        import: &Import<'a>,
+        words: FilledWords,
+        fingerprint: Fingerprint,
+    ) -> Finding<'a> {
         Finding {
             rule: entry.rule,
             level: entry.level,
             words,
-            path,
+            path: self.source.path.as_str(),
             line: import.line,
             column: import.column,
             width: import.width,
             line_text: self.source.line(import.line),
-            fingerprint: Fingerprint::of(
-                entry.rule.id,
-                path,
-                import.function.as_deref(),
-                &import.code,
-            ),
+            fingerprint,
             allow_reason: None,
         }
     }
@@ -313,18 +330,35 @@ pub fn find<'a>(
             RuleKind::Pattern(_) | RuleKind::Allow => None,
         })
         .collect();
-    let rules: Vec<&str> = judges.iter().map(|(entry, _)| entry.rule.id).collect();
-    let map = map_of_two_layers(map, &rules.join(", "))?;
+    // A rule on trial never stops the run: where a row of "A rule that would see nothing" would
+    // stop the rules that the repository asked for, the rules on trial just do not run, and
+    // they say nothing. When no such rule runs, nothing is left to stop.
+    let asked: Vec<&str> = judges
+        .iter()
+        .filter(|(entry, _)| !entry.on_trial)
+        .map(|(entry, _)| entry.rule.id)
+        .collect();
+    let rules = asked.join(", ");
+    let halt = |stop: Stop| {
+        if asked.is_empty() {
+            Ok(Found::default())
+        } else {
+            Err(stop)
+        }
+    };
+    let map = match map_of_two_layers(map, &rules) {
+        Ok(map) => map,
+        Err(stop) => return halt(stop),
+    };
     if let Some(config) = aliased.first() {
-        return Err(Stop::Blind(alias_message(config, map)));
+        return halt(Stop::Blind(alias_message(config, map)));
     }
     let notes = collect(sources, map, files);
     let counts = notes.counts();
     if counts.followed() == 0 {
-        return Err(Stop::Blind(format!(
-            "{LAYERS_KEY}: across all the layers, no import of a Rust or TypeScript file leads to a file ({} read, none followed), so {} would see nothing; proctor follows `crate::`, `super::` and `self::` paths in Rust and relative imports in TypeScript, and it does not follow Java and C# imports. Put files whose imports name files in the layers",
+        return halt(Stop::Blind(format!(
+            "{LAYERS_KEY}: across all the layers, no import of a Rust or TypeScript file leads to a file ({} read, none followed), so {rules} would see nothing; proctor follows `crate::`, `super::` and `self::` paths in Rust and relative imports in TypeScript, and it does not follow Java and C# imports. Put files whose imports name files in the layers",
             counts.total(),
-            rules.join(", ")
         )));
     }
     let mut findings = Vec::new();
@@ -387,6 +421,7 @@ fn collect<'a>(sources: &'a [Source], map: &'a LayerMap, files: &[String]) -> No
                 column: read.column,
                 width: read.width,
                 function: read.function,
+                type_only: read.type_only,
             })
             .collect();
         noted.push(FileImports {
@@ -405,6 +440,7 @@ struct ReadImport {
     column: usize,
     width: usize,
     function: Option<String>,
+    type_only: bool,
     target: Option<String>,
 }
 
@@ -421,6 +457,7 @@ fn read_imports(source: &Source, files: &BTreeSet<String>) -> Vec<ReadImport> {
                 column: import.column,
                 width: import.width,
                 function: import.function,
+                type_only: false,
                 target: import.target,
             })
             .collect(),
@@ -433,6 +470,7 @@ fn read_imports(source: &Source, files: &BTreeSet<String>) -> Vec<ReadImport> {
                     column: import.column,
                     width: import.width,
                     function: import.function,
+                    type_only: import.type_only,
                     target: import.target,
                 })
                 .collect()

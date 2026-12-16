@@ -1,0 +1,52 @@
+# The layer map of the Rust example repository of L2 `no-layer-cycle`
+# (docs/design/layers.md, "How boundary rules are tested"). The example test copies it to
+# `.proctor/config.toml`.
+#
+# L1 is off, so a cycle is judged by L2 alone: L2 doesn't read the `may-import` lists. The
+# circle `api`, `service`, `store` has every arrow on a list. In the circle `billing`, `pricing`,
+# `pricing` doesn't list `billing`, which L1 would flag if it ran.
+
+[packs]
+layers = { level = "required", reviewed = 2 }
+
+[rules]
+no-undeclared-layer-import = "off"
+
+[check]
+exclude = ["src/audit/generated.rs"]
+
+[layers.api]
+paths = ["src/api/**"]
+may-import = ["service", "util"]
+
+[layers.audit]
+paths = ["src/audit/**"]
+may-import = []
+
+[layers.billing]
+paths = ["src/billing/**"]
+may-import = ["pricing"]
+
+[layers.ledger]
+paths = ["src/ledger/**"]
+may-import = ["audit"]
+
+[layers.pricing]
+paths = ["src/pricing/**"]
+may-import = []
+
+[layers.report]
+paths = ["src/report/**"]
+may-import = ["util"]
+
+[layers.service]
+paths = ["src/service/**"]
+may-import = ["store", "util"]
+
+[layers.store]
+paths = ["src/store/**"]
+may-import = ["api"]
+
+[layers.util]
+paths = ["src/util/**"]
+may-import = []

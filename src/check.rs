@@ -510,10 +510,12 @@ mod tests {
             EnabledRule {
                 rule: &REGISTRY[0],
                 level: Level::Required,
+                on_trial: false,
             },
             EnabledRule {
                 rule: &EARLIER_RULE,
                 level: Level::Required,
+                on_trial: false,
             },
         ];
 
@@ -544,10 +546,12 @@ mod tests {
             EnabledRule {
                 rule: &REGISTRY[0],
                 level: Level::Required,
+                on_trial: false,
             },
             EnabledRule {
                 rule: &EARLIER_RULE,
                 level: Level::Flagged,
+                on_trial: false,
             },
         ];
 
