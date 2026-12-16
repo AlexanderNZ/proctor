@@ -10,7 +10,8 @@ An entry starts with the subsection `### Consumer impact` when the release needs
 
 - **Install this release everywhere first** (every machine, CI, and where your harness hooks run) before a repository adds a `[layers]` table. On a `[layers]` table, an older `proctor check` stops with exit code 2, and its hooks call the file broken and refuse agents' searches and edits in that repository.
 - **A new note on stderr, for each repository that uses `core`.** `core` is now at edition 2, and its new rule C1 `no-catch-all` runs on trial in a repository that reviewed `core` at edition 1. Each `proctor check` there prints: `proctor: core is at edition 2 and you reviewed edition 1. On trial, running report-only: no-catch-all. See its findings with ...`. C1 is `report-only`, so it prints no finding, reaches no agent and fails no build. Read its findings with `proctor check --include-report-only`, then set `packs.core.reviewed = 2` to end the note. A `[rules]` line for `no-catch-all` (`"off"` too) also ends it. A script that reads stderr of `proctor check` sees the new line.
-- **`proctor packs` prints a second block, `layers`, after `core`.** Its `found` line is `not counted yet`. A script that reads the output of `proctor packs` sees the new block.
+- **`proctor packs` prints a second block, `layers`, after `core`.** Its `found` line counts what `proctor layers draft` finds: ``found: 143 Rust and TypeScript files; a draft has 5 layers; 2 arrows on a cycle today. See `proctor layers draft` ``, or `found: nothing found` when there is nothing to draft. A script that reads the output of `proctor packs` sees the new block.
+- **`proctor packs` now exits 2 on a `[check]` table that `proctor check` refuses, and on a source file that cannot be read.** The `found` line of `layers` counts the checked files, so a bad `check.exclude` stops the command, as it stops `proctor layers draft`.
 
 ### Notes
 

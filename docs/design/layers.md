@@ -107,7 +107,7 @@ The editions are numbered within this pack, as packs.md says: the pack is create
 Two things this pack adds to commands that packs.md defines:
 
 - **`proctor explain layers`** also prints the list of folder names behind the draft's naming mark (§ Bootstrapping a repository).
-- **`proctor packs`** gets this pack's block, with its own `found` line: the number of files a draft covers, the draft's number of layers, and its number of arrows on a cycle. With nothing to draft, it says `nothing found`. The line counts checked files, so from the ticket that adds this block, a bad `check.exclude` stops `proctor packs` with exit code 2, as it stops the draft. The block itself comes earlier. `proctor packs` prints a block for every pack proctor holds, so the ticket that creates the pack (ticket 2) gives it one. Until ticket 6, that block's `found` line is the fixed `not counted yet`.
+- **`proctor packs`** gets this pack's block, with its own `found` line: the number of files a draft covers, the draft's number of layers, and its number of arrows on a cycle. With nothing to draft, it says `nothing found`. The line counts checked files, so from the ticket that adds this block, a bad `check.exclude` stops `proctor packs` with exit code 2, as it stops the draft. The block itself comes earlier. `proctor packs` prints a block for every pack proctor holds, so the ticket that creates the pack (ticket 2) gives it one. Until ticket 6, that block's `found` line was the fixed `not counted yet`.
 
   ```
   layers (edition 3): a repository that names its layers

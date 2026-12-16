@@ -72,10 +72,11 @@ enum Command {
     },
     /// Show what this repository could switch on: each pack, what it needs, and whether it is on here.
     ///
-    /// Reads the `[packs]` and `[rules]` tables of `.proctor/config.toml`, and never writes a
-    /// file. It works in a repository that has no `.proctor/` folder. Prints the list on stdout
-    /// and exits 0. It exits 2 outside a git repository, and when the `[packs]` or `[rules]`
-    /// table is one that `proctor check` refuses.
+    /// Reads the `[packs]`, `[rules]` and `[check]` tables of `.proctor/config.toml` and the
+    /// checked source files, and never writes a file. It works in a repository that has no
+    /// `.proctor/` folder. Prints the list on stdout and exits 0. It exits 2 outside a git
+    /// repository, when the `[packs]`, `[rules]` or `[check]` table is one that `proctor check`
+    /// refuses, and when a source file cannot be read.
     ///
     /// The output is the same for a person and for an agent. A maintainer switches a pack on in
     /// `.proctor/config.toml`, and proctor never does.
