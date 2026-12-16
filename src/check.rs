@@ -239,8 +239,7 @@ fn aliased_tsconfigs(
                 )));
             }
         };
-        let key = boundary::ALIAS_KEY_TEXT.as_bytes();
-        if bytes.windows(key.len()).any(|window| window == key) {
+        if boundary::sets_paths(&bytes) {
             aliased.push(tsconfig);
         }
     }

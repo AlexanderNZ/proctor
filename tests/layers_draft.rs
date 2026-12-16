@@ -949,7 +949,7 @@ fn a_repository_with_no_rust_or_typescript_file_has_nothing_to_draft_and_exits_0
     assert_eq!(
         stdout(&output),
         format!(
-            "# proctor layers draft: 0 layers, with the imports as they are today.\n{FIXED_LINES}# review: no Rust or TypeScript files, so there is nothing to draft.\n"
+            "# proctor layers draft: 0 layers, with the imports as they are today.\n{FIXED_LINES}# review: no Rust or TypeScript files, so there is nothing to draft.\n# review: 1 Java or C# file isn't in this draft. Its layer is written by hand.\n"
         )
     );
 }
@@ -1087,6 +1087,528 @@ fn a_first_file_is_not_counted_among_the_files_of_the_root_layer() {
         repo.draft_text()
             .contains("\n# review: 1 file sits directly in src/ and is one layer, root.\n")
     );
+}
+
+// Test 7 (the rest): a source root inside a layer's folder.
+
+#[test]
+fn a_source_root_inside_a_layers_folder_is_under_that_layers_except() {
+    let repo = Repo::with_files(&[
+        ("src/domain/order.ts", ""),
+        ("src/web/page.ts", ""),
+        ("src/web/src/inner.ts", ""),
+    ]);
+
+    let text = repo.draft_text();
+
+    assert_eq!(
+        text,
+        format!(
+            r#"# proctor layers draft: 3 layers, with the imports as they are today.
+{FIXED_LINES}# review: 1 file sits directly in src/web/src/ and is one layer, root.
+
+[layers.domain]
+paths = ["src/domain/**"]
+may-import = []
+
+[layers.root]
+paths = ["src/web/src/*"]
+may-import = []
+
+[layers.web]
+paths = ["src/web/**"]
+except = ["src/web/src/**"]
+may-import = []
+"#
+        )
+    );
+}
+
+#[test]
+fn a_packages_folder_over_a_nested_root_has_that_root_under_its_except() {
+    let repo = Repo::with_files(&[
+        ("index.ts", ""),
+        ("packages/shared.ts", ""),
+        ("packages/orders/src/domain/order.ts", ""),
+        ("packages/orders/src/web/page.ts", ""),
+    ]);
+
+    let text = repo.draft_text();
+
+    assert_eq!(
+        text,
+        format!(
+            r#"# proctor layers draft: 4 layers, with the imports as they are today.
+{FIXED_LINES}# review: 1 file sits directly in the top of the repository and is one layer, root.
+
+[layers.domain]
+paths = ["packages/orders/src/domain/**"]
+may-import = []
+
+[layers.packages]
+paths = ["packages/**"]
+except = ["packages/orders/src/**"]
+may-import = []
+
+[layers.root]
+paths = ["*"]
+may-import = []
+
+[layers.web]
+paths = ["packages/orders/src/web/**"]
+may-import = []
+"#
+        )
+    );
+}
+
+#[test]
+fn only_the_outermost_nested_root_is_under_the_except() {
+    let repo = Repo::with_files(&[
+        ("src/domain/order.ts", ""),
+        ("src/web/page.ts", ""),
+        ("src/web/src/inner.ts", ""),
+        ("src/web/src/deep/src/core.ts", ""),
+    ]);
+
+    let text = repo.draft_text();
+
+    assert!(
+        text.contains("[layers.web]\npaths = [\"src/web/**\"]\nexcept = [\"src/web/src/**\"]\n"),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_nested_root_is_not_under_the_except_of_the_layer_of_the_files_directly_in_the_outer_root() {
+    let repo = Repo::with_files(&[
+        ("src/lib.ts", ""),
+        ("src/web/page.ts", ""),
+        ("src/web/src/inner.ts", ""),
+    ]);
+
+    let text = repo.draft_text();
+
+    assert!(
+        text.contains("[layers.src-root]\npaths = [\"src/*\"]\nmay-import = []\n"),
+        "{text}"
+    );
+    assert!(
+        text.contains("[layers.web]\npaths = [\"src/web/**\"]\nexcept = [\"src/web/src/**\"]\n"),
+        "{text}"
+    );
+}
+
+#[test]
+fn an_aliased_file_inside_a_nested_root_is_taken_out_by_the_nested_root_and_by_its_own_layer() {
+    let repo = Repo::with_files(&[
+        ("tsconfig.json", WITH_PATHS),
+        ("src/domain/order.rs", ""),
+        ("src/web/page.rs", ""),
+        ("src/web/src/inner.rs", ""),
+        ("src/web/src/inner.ts", ""),
+    ]);
+
+    let text = repo.draft_text();
+
+    assert!(
+        text.contains("[layers.web]\npaths = [\"src/web/**\"]\nexcept = [\"src/web/src/**\"]\n"),
+        "{text}"
+    );
+    assert!(
+        text.contains(
+            "[layers.root]\npaths = [\"src/web/src/*\"]\nexcept = [\"src/web/src/**/*.ts\"]\n"
+        ),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_nested_root_makes_a_draft_that_saved_as_the_map_gives_no_error_and_no_finding() {
+    let repo = Repo::with_files(&[
+        ("index.ts", ""),
+        ("packages/shared.ts", ""),
+        ("packages/orders/src/domain/order.ts", ""),
+        ("packages/orders/src/web/page.ts", ""),
+        ("src/domain/order.ts", ""),
+        (
+            "src/web/page.ts",
+            "import { order } from \"../domain/order\";\n",
+        ),
+        ("src/web/src/inner.ts", "import \"../page\";\n"),
+    ]);
+
+    save_draft_as_the_map(&repo);
+    let output = repo.check();
+
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    assert_eq!(stdout(&output), "");
+}
+
+// Test 9, and the TypeScript rows of "The lines at the top": a `tsconfig` that sets `"paths"`.
+
+const WITH_PATHS: &str = "{ \"compilerOptions\": { \"paths\": { \"@/*\": [\"src/*\"] } } }\n";
+const WITHOUT_PATHS: &str = "{ \"compilerOptions\": { \"strict\": true } }\n";
+
+#[test]
+fn a_repository_whose_one_tsconfig_sets_paths_gets_the_fixed_lines_that_review_line_and_no_table() {
+    let repo = Repo::with_files(&[
+        ("tsconfig.json", WITH_PATHS),
+        ("src/a.ts", ""),
+        ("src/web/b.tsx", ""),
+    ]);
+
+    let output = repo.draft();
+
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    assert_eq!(stderr(&output), "");
+    assert_eq!(
+        stdout(&output),
+        format!(
+            "# proctor layers draft: 0 layers, with the imports as they are today.\n{FIXED_LINES}# review: tsconfig.json sets \"paths\", so the 2 TypeScript files under the top of the repository aren't in this draft. proctor can't follow path aliases yet.\n"
+        )
+    );
+}
+
+#[test]
+fn a_tsconfig_over_one_typescript_file_uses_the_singular_words() {
+    let repo = Repo::with_files(&[("src/web/tsconfig.json", WITH_PATHS), ("src/web/a.ts", "")]);
+
+    assert_eq!(
+        repo.draft_text(),
+        format!(
+            "# proctor layers draft: 0 layers, with the imports as they are today.\n{FIXED_LINES}# review: src/web/tsconfig.json sets \"paths\", so the 1 TypeScript file under src/web/ isn't in this draft. proctor can't follow path aliases yet.\n"
+        )
+    );
+}
+
+#[test]
+fn a_tsconfig_without_paths_changes_nothing() {
+    let repo = Repo::with_files(&[
+        ("tsconfig.json", WITHOUT_PATHS),
+        ("src/web/a.ts", ""),
+        ("src/domain/b.ts", ""),
+    ]);
+
+    let text = repo.draft_text();
+
+    assert!(!text.contains("tsconfig"), "{text}");
+    assert!(!text.contains("except"), "{text}");
+    assert!(text.contains("# proctor layers draft: 2 layers,"), "{text}");
+}
+
+#[test]
+fn a_tsconfig_with_paths_over_no_typescript_file_gives_no_line() {
+    let repo = Repo::with_files(&[
+        ("tools/tsconfig.json", WITH_PATHS),
+        ("src/web/a.rs", ""),
+        ("src/domain/b.rs", ""),
+    ]);
+
+    let text = repo.draft_text();
+
+    assert!(!text.contains("tsconfig"), "{text}");
+    assert!(!text.contains("except"), "{text}");
+}
+
+#[test]
+fn a_folder_that_holds_typescript_beside_other_files_gets_one_except_for_each_ending() {
+    let repo = Repo::with_files(&[
+        ("src/web/tsconfig.json", WITH_PATHS),
+        ("src/web/a.ts", ""),
+        ("src/web/forms/b.tsx", ""),
+        ("src/web/forms/c.tsx", ""),
+        ("src/web/handler.rs", ""),
+        ("src/domain/order.rs", ""),
+    ]);
+
+    let text = repo.draft_text();
+
+    assert_eq!(
+        text,
+        format!(
+            r#"# proctor layers draft: 2 layers, with the imports as they are today.
+{FIXED_LINES}# review: src/web/tsconfig.json sets "paths", so the 3 TypeScript files under src/web/ aren't in this draft. proctor can't follow path aliases yet.
+
+[layers.domain]
+paths = ["src/domain/**"]
+may-import = []
+
+[layers.web]
+paths = ["src/web/**"]
+except = ["src/web/**/*.ts", "src/web/**/*.tsx"]
+may-import = []
+"#
+        )
+    );
+}
+
+#[test]
+fn a_tsconfig_above_the_layers_folder_puts_the_except_at_the_layers_folder() {
+    let repo = Repo::with_files(&[
+        ("tsconfig.json", WITH_PATHS),
+        ("src/web/a.ts", ""),
+        ("src/web/handler.rs", ""),
+        ("src/domain/b.mts", ""),
+        ("src/domain/order.rs", ""),
+    ]);
+
+    let text = repo.draft_text();
+
+    assert_eq!(
+        text,
+        format!(
+            r#"# proctor layers draft: 2 layers, with the imports as they are today.
+{FIXED_LINES}# review: tsconfig.json sets "paths", so the 2 TypeScript files under the top of the repository aren't in this draft. proctor can't follow path aliases yet.
+
+[layers.domain]
+paths = ["src/domain/**"]
+except = ["src/domain/**/*.mts"]
+may-import = []
+
+[layers.web]
+paths = ["src/web/**"]
+except = ["src/web/**/*.ts"]
+may-import = []
+"#
+        )
+    );
+}
+
+#[test]
+fn a_tsconfig_inside_the_layers_folder_puts_the_except_at_the_tsconfigs_folder() {
+    let repo = Repo::with_files(&[
+        ("src/web/forms/tsconfig.json", WITH_PATHS),
+        ("src/web/forms/f.ts", ""),
+        ("src/web/g.ts", ""),
+        ("src/domain/order.rs", ""),
+    ]);
+
+    let text = repo.draft_text();
+
+    assert_eq!(
+        text,
+        format!(
+            r#"# proctor layers draft: 2 layers, with the imports as they are today.
+{FIXED_LINES}# review: src/web/forms/tsconfig.json sets "paths", so the 1 TypeScript file under src/web/forms/ isn't in this draft. proctor can't follow path aliases yet.
+
+[layers.domain]
+paths = ["src/domain/**"]
+may-import = []
+
+[layers.web]
+paths = ["src/web/**"]
+except = ["src/web/forms/**/*.ts"]
+may-import = []
+"#
+        )
+    );
+}
+
+#[test]
+fn a_folder_whose_only_typescript_files_are_aliased_makes_no_layer() {
+    let repo = Repo::with_files(&[
+        ("src/web/tsconfig.json", WITH_PATHS),
+        ("src/web/a.ts", ""),
+        ("src/domain/order.rs", ""),
+        ("src/data/store.rs", ""),
+    ]);
+
+    let text = repo.draft_text();
+
+    assert!(text.contains("# proctor layers draft: 2 layers,"), "{text}");
+    assert!(!text.contains("[layers.web]"), "{text}");
+}
+
+#[test]
+fn the_files_directly_in_a_root_that_a_tsconfig_covers_are_left_out_of_its_root_layer() {
+    let repo = Repo::with_files(&[
+        ("tsconfig.json", WITH_PATHS),
+        ("src/index.ts", ""),
+        ("src/main.rs", ""),
+        ("src/web/handler.rs", ""),
+        ("src/domain/order.rs", ""),
+    ]);
+
+    let text = repo.draft_text();
+
+    assert!(
+        text.contains("# review: 1 file sits directly in src/ and is one layer, root.\n"),
+        "{text}"
+    );
+    assert!(
+        text.contains("[layers.root]\npaths = [\"src/*\"]\nexcept = [\"src/**/*.ts\"]\n"),
+        "{text}"
+    );
+}
+
+#[test]
+fn each_tsconfig_with_paths_gets_its_line_in_the_byte_order_of_its_path() {
+    let repo = Repo::with_files(&[
+        ("tsconfig.json", WITH_PATHS),
+        ("tsconfig.app.json", WITH_PATHS),
+        ("tsconfig.build.json", WITHOUT_PATHS),
+        ("apps/web/tsconfig.json", WITH_PATHS),
+        ("apps/web/index.ts", ""),
+    ]);
+
+    let text = repo.draft_text();
+
+    let lines: Vec<&str> = text
+        .lines()
+        .filter(|line| line.contains("sets \"paths\""))
+        .collect();
+    assert_eq!(
+        lines,
+        [
+            "# review: apps/web/tsconfig.json sets \"paths\", so the 1 TypeScript file under apps/web/ isn't in this draft. proctor can't follow path aliases yet.",
+            "# review: tsconfig.app.json sets \"paths\", so the 1 TypeScript file under the top of the repository isn't in this draft. proctor can't follow path aliases yet.",
+            "# review: tsconfig.json sets \"paths\", so the 1 TypeScript file under the top of the repository isn't in this draft. proctor can't follow path aliases yet.",
+        ]
+    );
+}
+
+#[test]
+fn the_tsconfig_lines_come_after_the_root_lines_and_the_java_line() {
+    let repo = Repo::with_files(&[
+        ("src/web/tsconfig.json", WITH_PATHS),
+        ("src/web/a.ts", ""),
+        ("src/web/handler.rs", ""),
+        ("src/lib.rs", ""),
+        ("src/Order.java", ""),
+    ]);
+
+    let text = repo.draft_text();
+
+    let review: Vec<&str> = text
+        .lines()
+        .filter(|line| line.starts_with("# review:"))
+        .map(|line| line.split_once(',').map_or(line, |(head, _)| head))
+        .collect();
+    assert_eq!(
+        review,
+        [
+            "# review: 1 file sits directly in src/ and is one layer",
+            "# review: 1 Java or C# file isn't in this draft. Its layer is written by hand.",
+            "# review: src/web/tsconfig.json sets \"paths\"",
+        ]
+    );
+}
+
+#[test]
+fn the_draft_with_aliased_typescript_saved_as_the_map_gives_no_error_and_no_finding() {
+    let repo = Repo::with_files(&[
+        ("tsconfig.json", WITH_PATHS),
+        ("src/web/a.ts", ""),
+        ("src/web/handler.rs", "use crate::domain::order::Order;\n"),
+        ("src/web/forms/tsconfig.app.json", WITH_PATHS),
+        ("src/web/forms/f.tsx", ""),
+        ("src/domain/order.rs", ""),
+        ("src/domain/b.mts", ""),
+        ("src/index.ts", ""),
+        ("src/lib.rs", "mod domain;\nuse crate::web::handler;\n"),
+    ]);
+
+    save_draft_as_the_map(&repo);
+    let output = repo.check();
+
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    assert_eq!(stdout(&output), "");
+}
+
+#[test]
+fn the_one_l1_finding_of_the_saved_draft_is_a_relative_import_of_a_left_out_typescript_file() {
+    let repo = Repo::with_files(&[
+        ("src/web/tsconfig.json", WITH_PATHS),
+        ("src/web/a.ts", ""),
+        ("src/web/handler.rs", ""),
+        (
+            "src/domain/order.ts",
+            "import \"./extra\";\nimport \"../web/a\";\n",
+        ),
+        ("src/domain/extra.ts", ""),
+    ]);
+
+    save_draft_as_the_map(&repo);
+    let output = repo.check();
+
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    let found = stdout(&output);
+    assert_eq!(found.lines().count(), 1, "{found}");
+    assert!(found.starts_with("src/domain/order.ts:2:"), "{found}");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_tsconfig_that_cannot_be_read_stops_the_draft_as_it_stops_check() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let repo = Repo::with_files(&[("tsconfig.json", WITH_PATHS), ("src/a.ts", "")]);
+    let path = repo.path().join("tsconfig.json");
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o000)).unwrap();
+    if fs::read(&path).is_ok() {
+        // The user can read any file (the super-user): the test cannot make the file unreadable.
+        return;
+    }
+
+    let draft = repo.draft();
+
+    assert_eq!(draft.status.code(), Some(2));
+    assert_eq!(stdout(&draft), "");
+    assert!(
+        stderr(&draft).contains("tsconfig.json: cannot read the file"),
+        "{}",
+        stderr(&draft)
+    );
+}
+
+// The Java and C# line.
+
+#[test]
+fn java_and_csharp_files_get_one_line_with_their_count() {
+    let repo = Repo::with_files(&[
+        ("src/web/a.rs", ""),
+        ("src/domain/b.rs", ""),
+        ("src/main/java/com/example/Order.java", ""),
+        ("src/main/java/com/example/Item.java", ""),
+        ("Orders/Order.cs", ""),
+    ]);
+
+    let text = repo.draft_text();
+
+    assert!(
+        text.contains(
+            "\n# review: 3 Java and C# files aren't in this draft. Their layers are written by hand.\n"
+        ),
+        "{text}"
+    );
+}
+
+#[test]
+fn one_java_file_uses_the_singular_line_and_a_file_that_check_exclude_skips_is_not_counted() {
+    let repo = Repo::with_config("[check]\nexclude = [\"generated/**\"]\n");
+    repo.write("src/web/a.rs", "");
+    repo.write("src/domain/b.rs", "");
+    repo.write("src/Order.java", "");
+    repo.write("generated/Item.cs", "");
+
+    let text = repo.draft_text();
+
+    assert!(
+        text.contains(
+            "\n# review: 1 Java or C# file isn't in this draft. Its layer is written by hand.\n"
+        ),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_repository_with_no_java_or_csharp_file_has_no_such_line() {
+    let repo = Repo::with_files(&[("src/web/a.rs", ""), ("src/domain/b.rs", "")]);
+
+    let text = repo.draft_text();
+
+    assert!(!text.contains("Java"), "{text}");
 }
 
 // The command in the help.
