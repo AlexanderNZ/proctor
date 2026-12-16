@@ -110,17 +110,18 @@ impl Input {
             .map_err(|error| error.to_string())?;
         // A file in a hidden folder is never part of the draft: it is dropped here, once, so that
         // it counts for no layer, no root, no arrow, no `tsconfig` and no review line. The folder
-        // is kept, because a layer above it takes it out with an `except` glob.
-        let (hidden, files): (Vec<String>, Vec<String>) = check::committable_files(top_level)
-            .map_err(|error| error.to_string())?
-            .into_iter()
-            .partition(|file| is_in_hidden_folder(file));
-        let hidden_folders: Vec<String> = hidden
-            .iter()
-            .filter_map(|file| outermost_hidden_folder(file))
-            .collect::<BTreeSet<String>>()
-            .into_iter()
-            .collect();
+        // is kept, because a folder layer above it takes it out with an `except` glob, unless a
+        // nested root above it does.
+        let mut files = Vec::new();
+        let mut hidden_folders = BTreeSet::new();
+        for file in check::committable_files(top_level).map_err(|error| error.to_string())? {
+            match outermost_hidden_folder(&file) {
+                Some(folder) => {
+                    let _ = hidden_folders.insert(folder);
+                }
+                None => files.push(file),
+            }
+        }
         // Java and C# files are not drafted, so they are not read.
         let drafted: Vec<String> = files
             .iter()
@@ -149,7 +150,7 @@ impl Input {
             sources,
             java_and_csharp,
             tsconfigs,
-            hidden_folders,
+            hidden_folders: hidden_folders.into_iter().collect(),
         })
     }
 
@@ -186,16 +187,10 @@ fn tsconfigs_with_paths(top_level: &Path, files: &[String]) -> Result<Vec<String
     Ok(found)
 }
 
-/// True when a folder in the path of `file` has a name that starts with `.`: `.claude/a.ts`,
-/// `app/.cache/b.ts`. The name of the file itself does not count.
-fn is_in_hidden_folder(file: &str) -> bool {
-    folder_of(file)
-        .split('/')
-        .any(|folder| folder.starts_with('.'))
-}
-
 /// The first hidden folder in the path of `file`, from the top of the repository: `app/.cache`
-/// for `app/.cache/x/b.ts`. `None` when no folder of the path is hidden.
+/// for `app/.cache/x/b.ts`. A folder is hidden when its name starts with `.`. The name of the
+/// file itself does not count. `None` when no folder of the path is hidden, and then the file is
+/// part of the draft.
 fn outermost_hidden_folder(file: &str) -> Option<String> {
     let folder = folder_of(file);
     let mut end = 0;
@@ -291,7 +286,8 @@ impl AliasedFile {
 /// import of the draft leads outside the map. `java_and_csharp` is the number of checked Java and
 /// C# files, which the draft leaves out, `tsconfigs` the `tsconfig*.json` files with `"paths"`
 /// (the TypeScript files under them are left out too), and `hidden_folders` the hidden folders
-/// that hold a file of the repository, which a layer above them takes out.
+/// that hold a file of the repository. A folder layer above one takes it out with an `except`
+/// glob, unless a nested root above it does.
 fn draft(
     files: &[String],
     sources: &[Source],
@@ -583,7 +579,8 @@ struct Places {
     roots: BTreeSet<Root>,
     /// The TypeScript files that the draft leaves out, which a layer's `except` must take out.
     aliased: Vec<AliasedFile>,
-    /// The hidden folders that hold a file of the repository, which a layer above them takes out.
+    /// The hidden folders that hold a file of the repository. A folder layer above one takes it
+    /// out with an `except` glob, unless a nested root above it does.
     hidden_folders: Vec<String>,
 }
 
