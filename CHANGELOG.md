@@ -6,6 +6,8 @@ An entry starts with the subsection `### Consumer impact` when the release needs
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-16
+
 ### Consumer impact
 
 - **Install this release everywhere first** (every machine, CI, and where your harness hooks run) before a repository adds a `[layers]` table. On a `[layers]` table, an older `proctor check` stops with exit code 2, and its hooks call the file broken and refuse agents' searches and edits in that repository.
