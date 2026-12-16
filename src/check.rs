@@ -224,9 +224,21 @@ fn aliased_tsconfigs(
     }
     let mut aliased = Vec::new();
     for tsconfig in boundary::tsconfigs_over_layers(map, sources, files) {
-        let bytes = fs::read(top_level.join(&tsconfig.path)).map_err(|error| {
-            CheckError(format!("{}: cannot read the file: {error}", tsconfig.path))
-        })?;
+        let bytes = match fs::read(top_level.join(&tsconfig.path)) {
+            Ok(bytes) => bytes,
+            // Only rules on trial run, and they never stop the run. A file that proctor cannot
+            // read may hold the key, so the rules count it as aliased and do not run.
+            Err(_) if !boundary::asked(&settings.rules) => {
+                aliased.push(tsconfig);
+                continue;
+            }
+            Err(error) => {
+                return Err(CheckError(format!(
+                    "{}: cannot read the file: {error}",
+                    tsconfig.path
+                )));
+            }
+        };
         let key = boundary::ALIAS_KEY_TEXT.as_bytes();
         if bytes.windows(key.len()).any(|window| window == key) {
             aliased.push(tsconfig);

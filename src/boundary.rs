@@ -290,6 +290,16 @@ pub fn tsconfigs_over_layers(
         .collect()
 }
 
+/// True when a boundary rule of `enabled` runs because the repository asked for it: it is not
+/// on trial. A rule on trial never stops the run (docs/design/layers.md, "A rule that would
+/// see nothing").
+#[must_use]
+pub fn asked(enabled: &[EnabledRule]) -> bool {
+    enabled
+        .iter()
+        .any(|entry| matches!(entry.rule.kind, RuleKind::Boundary(_)) && !entry.on_trial)
+}
+
 /// True when a boundary rule of `enabled` runs. Every boundary rule so far follows imports,
 /// so the rows of "A rule that would see nothing" for L1 and L2 are the rows of each of them.
 #[must_use]
