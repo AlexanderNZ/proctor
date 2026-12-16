@@ -1,6 +1,6 @@
 # Design: L1 and L2 follow TypeScript path aliases
 
-Status: **proposed** 2026-12-17, for #74. It builds on [layers](layers.md). A change to the design is a change to this document first.
+Status: **accepted** 2026-12-17, for #74. The maintainer took the recommended answer to each question (§ Questions for the maintainer). It adds no dependency. It builds on [layers](layers.md). A change to the design is a change to this document first.
 
 Most TypeScript applications don't write `../../lib/money`. They write `@/lib/money`, and a `tsconfig.json` says where `@/` points. L1 and L2 can't follow that today, so proctor keeps such a codebase out of the layers. This design teaches the two rules to read the alias.
 
@@ -118,6 +118,8 @@ The coordinator makes these edits when the design is accepted:
 - **[Layers](layers.md).** § What's in, and what's out: TypeScript path aliases move to "In", pointing here. § A rule that would see nothing: the `tsconfig` row points here. § Bootstrapping a repository: the paragraph on TypeScript under a `tsconfig` with `"paths"` points here.
 
 ## Questions for the maintainer
+
+**Ruled, 2026-12-17.** The maintainer took the recommended answer to each of the four. They stay below as the record of what was asked. Nothing in this design is open.
 
 1. **JSON with comments.** TypeScript allows comments and trailing commas in `tsconfig.json`; `serde_json` doesn't. Vite's starter templates write comments into `tsconfig.app.json`. The monorepo's six `tsconfig` files have none. Either proctor reads strict JSON and stops on the rest with a clear error (no new dependency), or the design names a JSONC parser (`json5` 1.3, about 100 million downloads; or `jsonc-parser` 0.34, from dprint), pinned. Recommended: strict JSON now, because dependencies are permanent and no repository proctor checks needs more; a parser when a real repository is refused.
 2. **Which `tsconfig.json` governs a file: the nearest one.** Reading `include` and `references` would follow TypeScript more closely, at the price of a larger design. Recommended: the nearest one, with the solution-style case stopping the run.
