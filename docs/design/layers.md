@@ -305,7 +305,7 @@ It's also the rule for a repository that isn't ready to write its lists. Name yo
 
 **How it works.** proctor draws an arrow from layer A to layer B when an import in a checked file of A has its target in B. An arrow is **on a cycle** when you can follow arrows from B back to A.
 
-**Flagged:** each arrow on a cycle, once, at the first import that makes it (first by file path, then by line). The message spells out the shortest way back, and where two are equally short, the first by layer name:
+**Flagged:** each arrow on a cycle, once, at the first import that makes it (first by file path, then by line, then by column; of two imports at one place, the one read first). The message spells out the shortest way back, and where two are equally short, the first by layer name:
 
 ```
 src/storage/orders.rs:2:5: required L2[no-layer-cycle] layer `storage` imports layer `domain`, and `domain` leads back to it: storage → domain → storage; fix: make one of these layers depend on the other, never both ways
