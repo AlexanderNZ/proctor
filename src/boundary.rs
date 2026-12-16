@@ -768,3 +768,68 @@ fn read_package_names(source: &Source, no_files: &BTreeSet<String>) -> Vec<Packa
             .collect(),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    //! Unit tests of two pure functions: which of the rules that run follow imports. No run of
+    //! the binary shows the answer alone, because a rule that reads package names ignores the
+    //! `tsconfig` files that a wrong "yes" makes proctor read.
+
+    use super::*;
+    use crate::finding::Level;
+    use crate::rules::REGISTRY;
+
+    /// The rule `id` of the registry, running at `required`, on trial or not.
+    fn enabled(id: &str, on_trial: bool) -> EnabledRule {
+        let rule = REGISTRY
+            .iter()
+            .find(|rule| rule.id == id)
+            .expect("the registry holds the rule");
+        EnabledRule {
+            rule,
+            level: Level::Required,
+            on_trial,
+        }
+    }
+
+    const L1: &str = "no-undeclared-layer-import";
+    const L2: &str = "no-layer-cycle";
+    const L3: &str = "no-banned-package-import";
+    const R1: &str = "no-swallowed-error";
+
+    #[test]
+    fn l1_and_l2_follow_imports_on_trial_or_not() {
+        assert!(follows_imports(&[enabled(L1, false)]));
+        assert!(follows_imports(&[enabled(L2, false)]));
+        assert!(follows_imports(&[enabled(L2, true)]));
+        assert!(follows_imports(&[enabled(R1, false), enabled(L1, true)]));
+    }
+
+    #[test]
+    fn no_rule_that_runs_means_no_import_is_followed() {
+        assert!(!follows_imports(&[]));
+    }
+
+    #[test]
+    fn a_rule_that_reads_package_names_or_matches_a_pattern_follows_no_import() {
+        assert!(!follows_imports(&[enabled(L3, false)]));
+        assert!(!follows_imports(&[enabled(R1, false)]));
+        assert!(!follows_imports(&[enabled(L3, false), enabled(R1, false)]));
+    }
+
+    #[test]
+    fn only_a_rule_that_follows_imports_and_is_not_on_trial_was_asked_for() {
+        assert!(asked_to_follow_imports(&[enabled(L1, false)]));
+        assert!(asked_to_follow_imports(&[
+            enabled(L2, true),
+            enabled(L1, false)
+        ]));
+        assert!(!asked_to_follow_imports(&[enabled(L1, true)]));
+        assert!(!asked_to_follow_imports(&[
+            enabled(L2, true),
+            enabled(L3, false)
+        ]));
+        assert!(!asked_to_follow_imports(&[enabled(R1, false)]));
+        assert!(!asked_to_follow_imports(&[]));
+    }
+}
