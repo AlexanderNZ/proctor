@@ -32,7 +32,13 @@ const BANNED_PACKAGES_KEY: &str = "banned-packages";
 const LAYER_KEYS: &[&str] = &[PATHS_KEY, EXCEPT_KEY, MAY_IMPORT_KEY, BANNED_PACKAGES_KEY];
 
 /// The word of `may-import` that means every layer. No layer may have this name.
-const ANY: &str = "any";
+pub(crate) const ANY: &str = "any";
+
+/// Whether a layer name may hold `character`: ASCII letters, digits, `-` and `_`. This is the one
+/// rule of the characters of a name: the map reader and `proctor layers draft` both use it.
+pub(crate) fn is_name_character(character: char) -> bool {
+    character.is_ascii_alphanumeric() || matches!(character, '-' | '_')
+}
 
 /// What a layer's files may import, besides the layer itself.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -288,11 +294,7 @@ fn read_layer(name: &str, value: &toml::Value) -> Result<Layer, String> {
             "{at}: `{ANY}` is not a layer name; it is the word that `{MAY_IMPORT_KEY}` takes for every layer"
         ));
     }
-    if name.is_empty()
-        || !name
-            .chars()
-            .all(|character| character.is_ascii_alphanumeric() || matches!(character, '-' | '_'))
-    {
+    if name.is_empty() || !name.chars().all(is_name_character) {
         return Err(format!(
             "{at}: a layer name holds only ASCII letters, digits, `-` and `_`"
         ));
