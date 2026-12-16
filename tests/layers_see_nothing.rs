@@ -131,7 +131,8 @@ fn l1_with_one_layer_exits_2_and_names_the_file_and_the_key() {
 
     let output = check_in(repo.path(), &[]);
 
-    assert_stops(&output, &["layers: holds 1 layer", "at least two"]);
+    // The `;` closes the count: "holds 1 layers" would be wrong.
+    assert_stops(&output, &["layers: holds 1 layer;", "at least two"]);
 }
 
 #[test]
