@@ -3,7 +3,8 @@
 
 use std::fmt::Write;
 
-use crate::rules::{Membership, PACKS, PackSpec, REGISTRY, RuleSpec, known};
+use crate::draft::{INNER_FOLDERS, OUTER_FOLDERS};
+use crate::rules::{LAYERS, Membership, PACKS, PackSpec, REGISTRY, RuleSpec, known};
 
 /// The words of a rule that is in no pack, as the line above its explanation.
 const NO_PACK_LINE: &str = "always on, in no pack";
@@ -22,7 +23,9 @@ pub fn text(rule: &RuleSpec) -> String {
 
 /// What `proctor explain` prints for a pack: what it is for, what it needs and its
 /// edition, then each of its rules with its code, slug, recommended level and
-/// edition, in the order of the registry (docs/design/packs.md, "What a pack is").
+/// edition, in the order of the registry (docs/design/packs.md, "What a pack is"). The pack
+/// `layers` ends with the folder names behind the naming mark of `proctor layers draft`
+/// (docs/design/layers.md, "Two marks on an entry, and only two").
 #[must_use]
 pub fn pack_text(pack: &PackSpec) -> String {
     let mut text = format!(
@@ -47,7 +50,25 @@ pub fn pack_text(pack: &PackSpec) -> String {
             membership.edition
         );
     }
+    if pack.name == LAYERS {
+        text.push_str(&naming_mark_text());
+    }
     text
+}
+
+/// The paragraph of `proctor explain layers` about the naming mark of `proctor layers draft`: the
+/// fixed list of folder names, and how a name matches.
+fn naming_mark_text() -> String {
+    format!(
+        "\nnaming mark of `proctor layers draft`:\n  \
+         An entry of a may-import list gets the mark \"a layer named `X` doesn't usually import one named `Y`\" \
+         when the folder of the importing layer is named one of:\n    {}\n  \
+         and the folder of the imported layer is named one of:\n    {}\n  \
+         A folder name must match a whole name, in any letter case. The mark asks a question: \
+         the arrow stays in the list.\n",
+        INNER_FOLDERS.join(", "),
+        OUTER_FOLDERS.join(", ")
+    )
 }
 
 /// The text of the rule or the pack that `name` names. Pack names and rule slugs

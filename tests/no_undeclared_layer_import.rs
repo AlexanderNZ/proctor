@@ -681,6 +681,13 @@ rules:
   L1 no-undeclared-layer-import: recommended level required, edition 1
   L2 no-layer-cycle: recommended level required, edition 2
   L3 no-banned-package-import: recommended level required, edition 3
+
+naming mark of `proctor layers draft`:
+  An entry of a may-import list gets the mark \"a layer named `X` doesn't usually import one named `Y`\" when the folder of the importing layer is named one of:
+    domain, model, entities
+  and the folder of the imported layer is named one of:
+    web, api, http, ui, cli, controllers, handlers, db, storage, persistence, infrastructure, infra
+  A folder name must match a whole name, in any letter case. The mark asks a question: the arrow stays in the list.
 "
     );
 }

@@ -157,21 +157,21 @@ const PROCTOR_SHAPED_DRAFT: &str = r#"# proctor layers draft: 4 layers, with the
 [layers.output]
 paths = ["src/output/**"]
 may-import = [
-  "root",
-  "rules",
+  "root",  # review: on a cycle: output → root → output
+  "rules",  # review: on a cycle: output → rules → root → output
 ]
 
 [layers.root]
 paths = ["src/*"]
 may-import = [
-  "output",
-  "rules",
+  "output",  # review: on a cycle: root → output → root
+  "rules",  # review: on a cycle: root → rules → root
 ]
 
 [layers.rules]
 paths = ["src/rules/**"]
 may-import = [
-  "root",
+  "root",  # review: on a cycle: rules → root → rules
 ]
 
 [layers.tests]
@@ -344,7 +344,11 @@ fn deleting_a_line_from_a_may_import_list_makes_each_import_behind_it_an_l1_find
     save_draft_as_the_map(&repo);
     let saved = fs::read_to_string(repo.path().join(".proctor/config.toml")).unwrap();
     // The first `"rules",` line is the one of `output`: the layers are in the order of names.
-    let edited = saved.replacen("  \"rules\",\n", "", 1);
+    let edited = saved.replacen(
+        "  \"rules\",  # review: on a cycle: output → rules → root → output\n",
+        "",
+        1,
+    );
     assert_ne!(saved, edited);
     repo.write(".proctor/config.toml", &edited);
 
@@ -1651,4 +1655,399 @@ fn help_lists_the_layers_command_and_layers_help_lists_draft() {
     let help = stdout(&draft);
     assert!(help.contains("never writes a file"), "{help}");
     assert!(help.contains("`check.exclude`"), "{help}");
+}
+
+// The two marks on an entry (test 10, and the L2 halves of tests 2, 6 and 9).
+
+/// The folders that the naming mark takes as the importing side, as the design writes them.
+const INNER_FOLDERS: [&str; 3] = ["domain", "model", "entities"];
+
+/// The folders that the naming mark takes as the imported side, as the design writes them.
+const OUTER_FOLDERS: [&str; 12] = [
+    "web",
+    "api",
+    "http",
+    "ui",
+    "cli",
+    "controllers",
+    "handlers",
+    "db",
+    "storage",
+    "persistence",
+    "infrastructure",
+    "infra",
+];
+
+/// The naming mark of the arrow from the layer `from` to the layer `to`.
+fn naming(from: &str, to: &str) -> String {
+    format!("a layer named `{from}` doesn't usually import one named `{to}`")
+}
+
+/// The entry of `to` in a `may-import` list, with its `mark` when it has one.
+fn entry(to: &str, mark: Option<&str>) -> String {
+    match mark {
+        Some(mark) => format!("  \"{to}\",  # review: {mark}\n"),
+        None => format!("  \"{to}\",\n"),
+    }
+}
+
+/// The `may-import` list of `layer` in `text`, as the lines between its brackets.
+fn list_of(text: &str, layer: &str) -> String {
+    let table = text
+        .split(&format!("[layers.{layer}]\n"))
+        .nth(1)
+        .unwrap_or_else(|| panic!("no layer {layer} in {text}"));
+    let after = table.split("may-import = [\n").nth(1).unwrap_or("");
+    after.split("]\n").next().unwrap_or("").to_owned()
+}
+
+#[test]
+fn each_pair_of_the_fixed_list_gets_the_naming_mark_and_no_other_pair_does() {
+    // Each inner folder imports each outer folder, and nothing imports the other way.
+    let mut files: Vec<(String, String)> = Vec::new();
+    for outer in OUTER_FOLDERS {
+        files.push((format!("src/{outer}/mod.rs"), String::new()));
+    }
+    for inner in INNER_FOLDERS {
+        let uses: String = OUTER_FOLDERS
+            .iter()
+            .map(|outer| format!("use crate::{outer}::x;\n"))
+            .collect();
+        files.push((format!("src/{inner}/mod.rs"), uses));
+    }
+    let listed: Vec<(&str, &str)> = files
+        .iter()
+        .map(|(path, text)| (path.as_str(), text.as_str()))
+        .collect();
+    let text = Repo::with_files(&listed).draft_text();
+
+    // The entries are in the byte order of the names.
+    let mut outers = OUTER_FOLDERS.to_vec();
+    outers.sort_unstable();
+    for inner in INNER_FOLDERS {
+        let expected: String = outers
+            .iter()
+            .map(|outer| entry(outer, Some(&naming(inner, outer))))
+            .collect();
+        assert_eq!(list_of(&text, inner), expected, "{inner}");
+    }
+    for outer in OUTER_FOLDERS {
+        assert!(
+            text.contains(&format!(
+                "[layers.{outer}]\npaths = [\"src/{outer}/**\"]\nmay-import = []\n"
+            )),
+            "{text}"
+        );
+    }
+}
+
+#[test]
+fn the_naming_mark_matches_the_whole_folder_name_in_any_letter_case() {
+    let text = Repo::with_files(&[
+        ("src/Domain/a.ts", "import \"../API/x\";\n"),
+        ("src/API/x.ts", ""),
+        ("src/ENTITIES/a.ts", "import \"../Infra/x\";\n"),
+        ("src/Infra/x.ts", ""),
+        ("src/mOdEl/a.ts", "import \"../wEb/x\";\n"),
+        ("src/wEb/x.ts", ""),
+    ])
+    .draft_text();
+
+    assert_eq!(
+        list_of(&text, "Domain"),
+        entry("API", Some(&naming("Domain", "API")))
+    );
+    assert_eq!(
+        list_of(&text, "ENTITIES"),
+        entry("Infra", Some(&naming("ENTITIES", "Infra")))
+    );
+    assert_eq!(
+        list_of(&text, "mOdEl"),
+        entry("wEb", Some(&naming("mOdEl", "wEb")))
+    );
+}
+
+#[test]
+fn a_pair_that_is_not_on_the_fixed_list_gets_no_naming_mark() {
+    let text = Repo::with_files(&[
+        // An outer folder importing an inner one, and an inner one importing an inner one.
+        ("src/web/a.ts", "import \"../domain/x\";\n"),
+        ("src/model/a.ts", "import \"../domain/x\";\n"),
+        ("src/domain/x.ts", ""),
+        // A folder name that holds a listed name is not that name.
+        ("src/domains/a.ts", "import \"../webs/x\";\n"),
+        ("src/webs/x.ts", ""),
+        ("src/my-domain/a.ts", "import \"../web-ui/x\";\n"),
+        ("src/web-ui/x.ts", ""),
+        ("src/domain2/a.ts", "import \"../ui2/x\";\n"),
+        ("src/ui2/x.ts", ""),
+        // A listed outer folder imported by a folder that is not an inner one.
+        ("src/services/a.ts", "import \"../db/x\";\n"),
+        ("src/db/x.ts", ""),
+        // Files directly in the root are a layer with no folder.
+        ("src/main.ts", "import \"./storage/x\";\n"),
+        ("src/storage/x.ts", ""),
+    ])
+    .draft_text();
+
+    assert!(!text.contains("usually import"), "{text}");
+}
+
+#[test]
+fn an_arrow_with_both_marks_has_both_joined_by_a_semicolon_and_stays_in_its_list() {
+    let text = Repo::with_files(&[
+        ("src/domain/a.rs", "use crate::storage::x;\n"),
+        ("src/storage/mod.rs", "use crate::domain::y;\n"),
+        ("src/domain/mod.rs", ""),
+    ])
+    .draft_text();
+
+    assert_eq!(
+        list_of(&text, "domain"),
+        "  \"storage\",  # review: on a cycle: domain → storage → domain; a layer named `domain` doesn't usually import one named `storage`\n"
+    );
+    // The way back is not a pair of the list: it has the cycle mark alone.
+    assert_eq!(
+        list_of(&text, "storage"),
+        "  \"domain\",  # review: on a cycle: storage → domain → storage\n"
+    );
+}
+
+#[test]
+fn the_naming_mark_prints_the_final_names_of_the_layers_and_not_the_folders() {
+    let text = Repo::with_files(&[
+        ("packages/orders/src/domain/a.ts", "import \"../web/x\";\n"),
+        ("packages/orders/src/web/x.ts", ""),
+        ("packages/billing/src/domain/b.ts", ""),
+    ])
+    .draft_text();
+
+    assert_eq!(
+        list_of(&text, "orders-domain"),
+        entry("web", Some(&naming("orders-domain", "web")))
+    );
+}
+
+#[test]
+fn an_arrow_on_a_cycle_through_three_layers_spells_the_shortest_way_back() {
+    let text = Repo::with_files(&[
+        ("src/a/mod.rs", "use crate::b::x;\n"),
+        ("src/b/mod.rs", "use crate::c::x;\n"),
+        ("src/c/mod.rs", "use crate::a::x;\nuse crate::b::x;\n"),
+    ])
+    .draft_text();
+
+    assert_eq!(
+        list_of(&text, "a"),
+        entry("b", Some("on a cycle: a → b → c → a"))
+    );
+    assert_eq!(
+        list_of(&text, "b"),
+        entry("c", Some("on a cycle: b → c → b"))
+    );
+    assert_eq!(
+        list_of(&text, "c"),
+        format!(
+            "{}{}",
+            entry("a", Some("on a cycle: c → a → b → c")),
+            entry("b", Some("on a cycle: c → b → c"))
+        )
+    );
+}
+
+#[test]
+fn an_arrow_off_every_cycle_has_no_mark() {
+    let text = Repo::with_files(&[
+        ("src/a/mod.rs", "use crate::b::x;\n"),
+        ("src/b/mod.rs", "use crate::c::x;\n"),
+        ("src/c/mod.rs", ""),
+    ])
+    .draft_text();
+
+    assert!(!text.contains("on a cycle"), "{text}");
+    assert_eq!(list_of(&text, "a"), entry("b", None));
+}
+
+#[test]
+fn a_circle_closed_only_by_an_import_type_makes_no_cycle_mark_and_the_arrow_stays() {
+    let text = Repo::with_files(&[
+        ("src/web/a.ts", "import \"../core/b\";\n"),
+        ("src/core/b.ts", "import type { A } from \"../web/a\";\n"),
+    ])
+    .draft_text();
+
+    assert!(!text.contains("on a cycle"), "{text}");
+    assert_eq!(list_of(&text, "core"), entry("web", None));
+    assert_eq!(list_of(&text, "web"), entry("core", None));
+}
+
+#[test]
+fn a_circle_closed_by_an_import_that_mixes_a_type_and_a_value_is_on_a_cycle() {
+    let text = Repo::with_files(&[
+        ("src/web/a.ts", "import \"../core/b\";\n"),
+        (
+            "src/core/b.ts",
+            "import { type A, helper } from \"../web/a\";\n",
+        ),
+    ])
+    .draft_text();
+
+    assert_eq!(
+        list_of(&text, "core"),
+        entry("web", Some("on a cycle: core → web → core"))
+    );
+}
+
+// Test 2, its L2 half: the findings of the saved draft are the arrows it marked.
+
+/// The draft of `repo` saved as its `[layers]` table, with the `layers` pack on at edition 2, so
+/// that L1 and L2 run.
+fn save_draft_with_the_pack_on(repo: &Repo) {
+    let draft = repo.draft_text();
+    repo.write(
+        ".proctor/config.toml",
+        &format!("[packs]\nlayers = {{ level = \"required\", reviewed = 2 }}\n\n{draft}"),
+    );
+}
+
+/// Each arrow that `draft` marks as on a cycle, as `(from, to, way)`: the layer of the list, the
+/// entry, and the cycle that the mark spells.
+fn marked_arrows(draft: &str) -> Vec<(String, String, String)> {
+    let mut layer = String::new();
+    let mut found = Vec::new();
+    for line in draft.lines() {
+        if let Some(name) = line
+            .strip_prefix("[layers.")
+            .and_then(|rest| rest.strip_suffix(']'))
+        {
+            name.clone_into(&mut layer);
+        }
+        let Some((entry, mark)) = line.split_once(",  # review: on a cycle: ") else {
+            continue;
+        };
+        let way = mark.split("; ").next().unwrap().to_owned();
+        found.push((
+            layer.clone(),
+            entry.trim().trim_matches('"').to_owned(),
+            way,
+        ));
+    }
+    found
+}
+
+/// Each L2 finding of `output`, as `(from, to, way)`.
+fn l2_findings(output: &Output) -> Vec<(String, String, String)> {
+    stdout(output)
+        .lines()
+        .filter(|line| line.contains("L2[no-layer-cycle]"))
+        .map(|line| {
+            let words = line.split_once("layer `").unwrap().1;
+            let (from, rest) = words.split_once("` imports layer `").unwrap();
+            let (to, rest) = rest.split_once("`, and `").unwrap();
+            let way = rest
+                .split_once("leads back to it: ")
+                .unwrap()
+                .1
+                .split_once("; fix:")
+                .unwrap()
+                .0;
+            (from.to_owned(), to.to_owned(), way.to_owned())
+        })
+        .collect()
+}
+
+/// Assert that the draft of `repo`, saved as the map with the pack on, gives no configuration
+/// error and no L1 finding, and gives as L2 findings exactly the arrows that the draft marks.
+/// Returns how many arrows it marks.
+fn assert_saved_draft_gives_the_marked_arrows(repo: &Repo) -> usize {
+    save_draft_with_the_pack_on(repo);
+    let saved = fs::read_to_string(repo.path().join(".proctor/config.toml")).unwrap();
+    let mut marked = marked_arrows(&saved);
+    marked.sort();
+
+    let output = repo.check();
+
+    let mut found = l2_findings(&output);
+    found.sort();
+    assert_eq!(found, marked, "{}", stdout(&output));
+    let text = stdout(&output);
+    assert!(!text.contains("L1["), "{text}");
+    let expected_exit = if marked.is_empty() { 0 } else { 1 };
+    assert_eq!(
+        output.status.code(),
+        Some(expected_exit),
+        "{}",
+        stderr(&output)
+    );
+    marked.len()
+}
+
+#[test]
+fn the_worked_case_saved_with_the_pack_on_gives_the_l2_findings_of_its_marked_arrows() {
+    let repo = Repo::with_files(PROCTOR_SHAPED);
+
+    assert_eq!(assert_saved_draft_gives_the_marked_arrows(&repo), 5);
+}
+
+#[test]
+fn a_three_layer_circle_saved_with_the_pack_on_gives_one_l2_finding_for_each_marked_arrow() {
+    let repo = Repo::with_files(&[
+        ("src/a/mod.rs", "use crate::b::x;\n"),
+        ("src/b/mod.rs", "use crate::c::x;\n"),
+        (
+            "src/c/mod.rs",
+            "use crate::a::x;\nuse crate::b::x;\nuse crate::d::x;\n",
+        ),
+        ("src/d/mod.rs", ""),
+    ]);
+
+    assert_eq!(assert_saved_draft_gives_the_marked_arrows(&repo), 4);
+}
+
+#[test]
+fn a_draft_with_no_cycle_saved_with_the_pack_on_gives_no_finding() {
+    let repo = Repo::with_files(&[("src/a/mod.rs", "use crate::b::x;\n"), ("src/b/mod.rs", "")]);
+
+    assert_eq!(assert_saved_draft_gives_the_marked_arrows(&repo), 0);
+}
+
+#[test]
+fn a_type_only_circle_saved_with_the_pack_on_gives_no_l2_finding() {
+    let repo = Repo::with_files(&[
+        ("src/web/a.ts", "import \"../core/b\";\n"),
+        ("src/core/b.ts", "import type { A } from \"../web/a\";\n"),
+    ]);
+
+    assert_eq!(assert_saved_draft_gives_the_marked_arrows(&repo), 0);
+}
+
+#[test]
+fn a_circle_through_a_rust_modules_first_file_saved_with_the_pack_on_gives_the_marked_arrows() {
+    let repo = Repo::with_files(&[
+        ("src/lib.rs", "use crate::web::Session;\n"),
+        ("src/web.rs", "pub struct Session;\n"),
+        ("src/web/handler.rs", "use crate::store::x;\n"),
+        ("src/store/mod.rs", "use crate::web::Session;\n"),
+    ]);
+
+    assert_eq!(assert_saved_draft_gives_the_marked_arrows(&repo), 2);
+}
+
+// Test 9, its L2 half: a draft that leaves out aliased TypeScript.
+
+#[test]
+fn the_draft_with_aliased_typescript_saved_with_the_pack_on_gives_the_marked_arrows() {
+    let repo = Repo::with_files(&[
+        ("tsconfig.json", WITH_PATHS),
+        ("src/web/a.ts", ""),
+        ("src/web/handler.rs", "use crate::domain::order::Order;\n"),
+        ("src/web/forms/tsconfig.app.json", WITH_PATHS),
+        ("src/web/forms/f.tsx", ""),
+        ("src/domain/order.rs", "use crate::web::handler;\n"),
+        ("src/domain/b.mts", ""),
+        ("src/index.ts", ""),
+        ("src/lib.rs", "mod domain;\nuse crate::web::handler;\n"),
+    ]);
+
+    assert_eq!(assert_saved_draft_gives_the_marked_arrows(&repo), 2);
 }

@@ -659,13 +659,27 @@ fn collect<'a>(sources: &'a [Source], map: &'a LayerMap, files: &[String]) -> No
     }
 }
 
+/// The file that an import leads to, and whether the import is type-only (which makes no arrow
+/// for L2).
+pub(crate) struct FollowedTarget {
+    /// The file, from the top of the repository.
+    pub(crate) file: String,
+    /// True for a TypeScript `import type …` and `export type … from`.
+    pub(crate) type_only: bool,
+}
+
 /// The file that each import of `source` names, in source order, for every import that proctor
 /// follows to a file of `files`: the first pass of `proctor layers draft`, which needs only
 /// where each import leads (docs/design/layers.md, "What 'depends on' means").
-pub(crate) fn followed_targets(source: &Source, files: &BTreeSet<String>) -> Vec<String> {
+pub(crate) fn followed_targets(source: &Source, files: &BTreeSet<String>) -> Vec<FollowedTarget> {
     read_imports(source, files)
         .into_iter()
-        .filter_map(|import| import.target)
+        .filter_map(|import| {
+            import.target.map(|file| FollowedTarget {
+                file,
+                type_only: import.type_only,
+            })
+        })
         .collect()
 }
 

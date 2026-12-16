@@ -66,17 +66,16 @@ fn judge<'a>(notes: &Notes<'a>, entry: EnabledRule) -> Result<Vec<Finding<'a>>, 
             }
         }
     }
-    let mut leads_to: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
+    let mut leads_to: LeadsTo<'_> = BTreeMap::new();
     for (from, to) in first.keys() {
         let _ = leads_to.entry(from).or_default().insert(to);
     }
 
     let mut findings = Vec::new();
     for ((from, to), (file, import)) in &first {
-        let Some(way_back) = way_back(&leads_to, to, from) else {
+        let Some(cycle) = spell_cycle(&leads_to, from, to) else {
             continue;
         };
-        let cycle = format!("{from} → {}", way_back.join(" → "));
         let words = FilledWords::fill(
             entry.rule,
             &[("layer", from), ("other", to), ("cycle", &cycle)],
@@ -87,15 +86,28 @@ fn judge<'a>(notes: &Notes<'a>, entry: EnabledRule) -> Result<Vec<Finding<'a>>, 
     Ok(findings)
 }
 
+/// The layers that each layer leads to: one arrow from a layer to each of the layers in its set.
+pub(crate) type LeadsTo<'n> = BTreeMap<&'n str, BTreeSet<&'n str>>;
+
+/// The cycle that the arrow from `from` to `to` is on, spelled as the message of L2 spells it
+/// (`storage → domain → storage`): `from`, then the shortest way back from `to`. It is `None`
+/// when no arrows lead from `to` back to `from`, so the arrow is on no cycle. `proctor layers
+/// draft` marks an arrow as on a cycle with this function, so that the mark and the finding
+/// of L2 are one definition.
+pub(crate) fn spell_cycle<'n>(
+    leads_to: &LeadsTo<'n>,
+    from: &'n str,
+    to: &'n str,
+) -> Option<String> {
+    let way_back = way_back(leads_to, to, from)?;
+    Some(format!("{from} → {}", way_back.join(" → ")))
+}
+
 /// The shortest way from the layer `from` to the layer `to`, as the layers on it with both ends,
 /// or `None` when no arrows lead there. Of two ways that are as short, the one that comes first
 /// by layer name wins: the search takes the layers that a layer leads to in the order of their
 /// names, and the layers of one distance in the order of their own ways.
-fn way_back<'n>(
-    leads_to: &BTreeMap<&'n str, BTreeSet<&'n str>>,
-    from: &'n str,
-    to: &'n str,
-) -> Option<Vec<&'n str>> {
+fn way_back<'n>(leads_to: &LeadsTo<'n>, from: &'n str, to: &'n str) -> Option<Vec<&'n str>> {
     let mut reached_from: BTreeMap<&str, &str> = BTreeMap::new();
     let mut seen = BTreeSet::from([from]);
     let mut waiting = VecDeque::from([from]);
