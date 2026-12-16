@@ -422,6 +422,20 @@ pub fn pack_standings(repository_file: &Path) -> Result<Vec<PackStanding>, Check
     Ok(standings(PACKS, REGISTRY, &named, &packs))
 }
 
+/// Read the `check.exclude` globs of the repository file, for `proctor layers draft`. It is the
+/// one thing that the draft takes from the file, so nothing else in the file can stop it: not an
+/// unknown top-level key, and not a `[layers]`, `[packs]` or `[rules]` table. A missing file
+/// excludes nothing.
+///
+/// # Errors
+///
+/// A [`CheckConfigError`], with the words that [`check_config`] gives, when the file cannot be
+/// read or is not TOML, or when its `check` table is one that `check_config` refuses.
+pub fn check_exclude(repository_file: &Path) -> Result<ExcludedPaths, CheckConfigError> {
+    let table = read_table(repository_file)?.unwrap_or_default();
+    excluded_paths(table.get(CHECK_KEY)).map_err(|message| config_error(repository_file, &message))
+}
+
 /// One [`PackStanding`] for each of `all_packs`, from the lines of the two tables and the
 /// rules of `registry`.
 fn standings(

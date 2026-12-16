@@ -646,6 +646,16 @@ fn collect<'a>(sources: &'a [Source], map: &'a LayerMap, files: &[String]) -> No
     }
 }
 
+/// The file that each import of `source` names, in source order, for every import that proctor
+/// follows to a file of `files`: the first pass of `proctor layers draft`, which needs only
+/// where each import leads (docs/design/layers.md, "What 'depends on' means").
+pub(crate) fn followed_targets(source: &Source, files: &BTreeSet<String>) -> Vec<String> {
+    read_imports(source, files)
+        .into_iter()
+        .filter_map(|import| import.target)
+        .collect()
+}
+
 /// One import as a reader gives it, before its target has a layer.
 struct ReadImport {
     code: String,
