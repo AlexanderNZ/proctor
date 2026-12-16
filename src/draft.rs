@@ -91,8 +91,8 @@ pub fn summary(top_level: &Path) -> Result<Option<Summary>, String> {
     Ok(Input::read(top_level)?.draft().summary)
 }
 
-/// What the draft reads from the repository: the files that git would commit, the checked
-/// sources among them, and what the draft leaves out.
+/// What the draft reads from the repository: the files that git would commit, less those in a
+/// hidden folder, the checked sources among them, and what the draft leaves out.
 struct Input {
     files: Vec<String>,
     sources: Vec<Source>,
@@ -105,7 +105,13 @@ impl Input {
     fn read(top_level: &Path) -> Result<Self, String> {
         let exclude = config::check_exclude(&config::repository_file(top_level))
             .map_err(|error| error.to_string())?;
-        let files = check::committable_files(top_level).map_err(|error| error.to_string())?;
+        // A file in a hidden folder is never part of the draft: it is dropped here, once, so that
+        // it counts for no layer, no root, no arrow, no `tsconfig` and no review line.
+        let files: Vec<String> = check::committable_files(top_level)
+            .map_err(|error| error.to_string())?
+            .into_iter()
+            .filter(|file| !is_in_hidden_folder(file))
+            .collect();
         // Java and C# files are not drafted, so they are not read.
         let drafted: Vec<String> = files
             .iter()
@@ -167,6 +173,14 @@ fn tsconfigs_with_paths(top_level: &Path, files: &[String]) -> Result<Vec<String
     }
     found.sort();
     Ok(found)
+}
+
+/// True when a folder in the path of `file` has a name that starts with `.`: `.claude/a.ts`,
+/// `app/.cache/b.ts`. The name of the file itself does not count.
+fn is_in_hidden_folder(file: &str) -> bool {
+    folder_of(file)
+        .split('/')
+        .any(|folder| folder.starts_with('.'))
 }
 
 /// True for a file of a TypeScript language, which a `tsconfig` covers.
