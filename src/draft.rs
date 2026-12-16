@@ -12,6 +12,7 @@ use crate::boundary;
 use crate::check::{self, Report, Source};
 use crate::config;
 use crate::language::Language;
+use crate::layers::{ANY, is_name_character};
 
 /// The two fixed lines after the first one: who adopts a draft, and what to do to forbid an
 /// import.
@@ -19,9 +20,6 @@ const FIXED_LINES: &str = "# A draft for a maintainer to review. An agent shows 
 
 /// The name of the layer of the files directly in a source root.
 const ROOT_LAYER: &str = "root";
-
-/// The name that no layer may have: the word of `may-import` for every layer.
-const ANY: &str = "any";
 
 /// The folder of the source files of a Rust crate or a TypeScript package.
 const SOURCE_FOLDER: &str = "src";
@@ -246,7 +244,7 @@ fn layer_name_of(folder: &str) -> String {
     let name: String = folder
         .chars()
         .map(|character| {
-            if character.is_ascii_alphanumeric() || matches!(character, '-' | '_') {
+            if is_name_character(character) {
                 character
             } else {
                 '-'
@@ -431,12 +429,13 @@ fn first_glob(key: &LayerKey, first_files: &BTreeMap<LayerKey, String>) -> Strin
         .unwrap_or_default()
 }
 
-/// `path` as a glob that matches that path and no other: a character that a glob reads is
-/// written as a class of its own, so a folder `[id]` is not a class of the letters `i` and `d`.
+/// `path` as a glob that matches that path and no other: each character that a glob reads
+/// (`*`, `?`, `[`, `{`, `}` and `\`) is written as a class of its own, so a folder `[id]` is not a
+/// class of the letters `i` and `d`.
 fn glob_of(path: &str) -> String {
     path.chars()
         .map(|character| match character {
-            '*' | '?' | '[' | '{' => format!("[{character}]"),
+            '*' | '?' | '[' | '{' | '}' | '\\' => format!("[{character}]"),
             other => other.to_string(),
         })
         .collect()
@@ -529,7 +528,7 @@ mod tests {
 
     #[test]
     fn a_character_that_a_glob_reads_is_written_as_a_class_of_its_own() {
-        assert_eq!(glob_of("src/[id]/{a}*?"), "src/[[]id]/[{]a}[*][?]");
+        assert_eq!(glob_of("src/[id]/{a}*?\\"), "src/[[]id]/[{]a[}][*][?][\\]");
         assert_eq!(glob_of("src/plain.rs"), "src/plain.rs");
     }
 

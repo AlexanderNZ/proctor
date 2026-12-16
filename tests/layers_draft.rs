@@ -833,6 +833,40 @@ fn a_glob_character_in_a_folder_name_is_written_so_that_it_matches_the_folder_on
 }
 
 #[test]
+fn a_closing_brace_in_a_folder_name_is_written_so_that_the_saved_map_gives_no_error() {
+    let repo = Repo::with_files(&[
+        ("src/a}b/page.ts", "import { page } from \"../web/page\";\n"),
+        ("src/web/page.ts", ""),
+    ]);
+
+    let text = repo.draft_text();
+
+    assert!(text.contains("paths = [\"src/a[}]b/**\"]\n"), "{text}");
+    save_draft_as_the_map(&repo);
+    let output = repo.check();
+    assert_ne!(output.status.code(), Some(2), "{}", stderr(&output));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_backslash_in_a_folder_name_is_written_so_that_the_saved_map_finds_the_folder() {
+    let repo = Repo::with_files(&[
+        (
+            "src/a\\b/page.ts",
+            "import { page } from \"../web/page\";\n",
+        ),
+        ("src/web/page.ts", ""),
+    ]);
+
+    let text = repo.draft_text();
+
+    assert!(text.contains("paths = ['src/a[\\]b/**']\n"), "{text}");
+    save_draft_as_the_map(&repo);
+    let output = repo.check();
+    assert_ne!(output.status.code(), Some(2), "{}", stderr(&output));
+}
+
+#[test]
 fn the_except_of_root_lists_the_first_files_of_its_own_root_in_byte_order() {
     let repo = Repo::with_files(&[
         ("src/lib.rs", ""),
