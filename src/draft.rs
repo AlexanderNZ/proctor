@@ -2,8 +2,8 @@
 //! (docs/design/layers.md, "Bootstrapping a repository"). The command reads and never writes a
 //! file. It has one wording, for a person and for an agent.
 //!
-//! The work has two steps. [`draft`] turns the list of files and the checked sources into the
-//! text, and takes no input but those two. [`run`] finds both in the repository.
+//! The work has two steps. A private function turns the list of files and the checked sources
+//! into the text, and takes no input but those two. [`run`] finds both in the repository.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
