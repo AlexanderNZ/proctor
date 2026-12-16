@@ -26,11 +26,7 @@ pub fn run(cwd: &Path) -> Report {
         Ok(standings) => standings,
         Err(error) => return Report::failed(&error),
     };
-    // The draft is counted once, and only for a pack whose `found` line asks for it.
-    let counts_a_draft = standings
-        .iter()
-        .any(|standing| standing.pack.found == Found::LayersDraft);
-    let drafted = if counts_a_draft {
+    let drafted = if counts_a_draft(&standings) {
         match draft::summary(&top_level) {
             Ok(summary) => summary,
             Err(error) => return Report::failed(&error),
@@ -43,6 +39,14 @@ pub fn run(cwd: &Path) -> Report {
         stderr: String::new(),
         exit_code: 0,
     }
+}
+
+/// True when a pack's `found` line counts what a draft finds. The draft is counted once, and
+/// only then.
+fn counts_a_draft(standings: &[PackStanding]) -> bool {
+    standings
+        .iter()
+        .any(|standing| standing.pack.found == Found::LayersDraft)
 }
 
 /// The text of the command: one block for each pack, a blank line after each, then the closing
@@ -222,5 +226,34 @@ mod tests {
                 block = "demo (edition 2): a demo pack\n  needs: a table\n  here: off\n  found: nothing found\n"
             )
         );
+    }
+
+    /// The standing of `pack`, off, with nothing on trial or named.
+    fn standing_of(pack: &'static PackSpec) -> PackStanding {
+        PackStanding {
+            pack,
+            edition: 1,
+            switch: None,
+            on_trial: Vec::new(),
+            named: Vec::new(),
+        }
+    }
+
+    // Every registry today holds a pack that counts a draft, so the binary cannot show a run
+    // with none (the CI mutants job of PR #69 found `==` to `!=` alive here).
+    #[test]
+    fn a_draft_is_counted_only_when_a_pack_counts_one() {
+        let pack = |name: &str| {
+            crate::rules::PACKS
+                .iter()
+                .find(|pack| pack.name == name)
+                .unwrap()
+        };
+        assert!(!counts_a_draft(&[standing_of(pack("core"))]));
+        assert!(counts_a_draft(&[
+            standing_of(pack("core")),
+            standing_of(pack("layers"))
+        ]));
+        assert!(!counts_a_draft(&[]));
     }
 }
