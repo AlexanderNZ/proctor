@@ -129,7 +129,17 @@ pub struct PackSpec {
     /// the pack. A pack that needs nothing says `nothing to set up`; a pack that needs
     /// something, where proctor sees nothing, says `nothing found`
     /// (docs/design/packs.md, "`proctor packs`").
-    pub found: &'static str,
+    pub found: Found,
+}
+
+/// Where the `found` line of a pack comes from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Found {
+    /// The same words in every repository.
+    Fixed(&'static str),
+    /// The count of what `proctor layers draft` finds in the repository
+    /// (docs/design/layers.md, "The `layers` pack").
+    LayersDraft,
 }
 
 impl PackSpec {
@@ -156,15 +166,13 @@ pub static PACKS: &[PackSpec] = &[
         name: CORE,
         purpose: "any code in a supported language",
         needs: "nothing",
-        found: "nothing to set up",
+        found: Found::Fixed("nothing to set up"),
     },
     PackSpec {
         name: LAYERS,
         purpose: "a repository that names its layers",
         needs: "[layers]",
-        // The count of what a draft finds comes with `proctor layers draft`
-        // (docs/design/layers.md, "The `layers` pack").
-        found: "not counted yet",
+        found: Found::LayersDraft,
     },
 ];
 
@@ -349,7 +357,7 @@ mod tests {
             name,
             purpose: "",
             needs: "",
-            found: "",
+            found: Found::Fixed(""),
         };
 
         assert_eq!(pack("core").edition(&rules), 2);

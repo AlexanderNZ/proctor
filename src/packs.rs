@@ -6,35 +6,51 @@ use std::path::Path;
 
 use crate::check::Report;
 use crate::config::{self, PackStanding};
+use crate::draft::{self, Summary};
 use crate::finding::Level;
+use crate::rules::Found;
 
 /// The last line of the output: who switches a pack on.
 const CLOSING_LINE: &str = "A maintainer switches a pack on in .proctor/config.toml. proctor never does. An agent shows this list to the maintainer.";
 
 /// Run the command for the repository that holds `cwd`. It prints the same text for the same
-/// repository, and exits 2 outside a git repository and over a `[packs]` or `[rules]` table
-/// that `proctor check` refuses.
+/// repository, and exits 2 outside a git repository, over a `[packs]` or `[rules]` table that
+/// `proctor check` refuses, and over what stops `proctor layers draft`: the `found` line of
+/// `layers` counts checked files, so a bad `[check]` table stops it too.
 #[must_use]
 pub fn run(cwd: &Path) -> Report {
     let Some(top_level) = config::top_level(cwd) else {
         return Report::failed(&config::NOT_A_REPOSITORY);
     };
-    match config::pack_standings(&config::repository_file(&top_level)) {
-        Ok(standings) => Report {
-            stdout: render(&standings),
-            stderr: String::new(),
-            exit_code: 0,
-        },
-        Err(error) => Report::failed(&error),
+    let standings = match config::pack_standings(&config::repository_file(&top_level)) {
+        Ok(standings) => standings,
+        Err(error) => return Report::failed(&error),
+    };
+    // The draft is counted once, and only for a pack whose `found` line asks for it.
+    let counts_a_draft = standings
+        .iter()
+        .any(|standing| standing.pack.found == Found::LayersDraft);
+    let drafted = if counts_a_draft {
+        match draft::summary(&top_level) {
+            Ok(summary) => summary,
+            Err(error) => return Report::failed(&error),
+        }
+    } else {
+        None
+    };
+    Report {
+        stdout: render(&standings, drafted),
+        stderr: String::new(),
+        exit_code: 0,
     }
 }
 
 /// The text of the command: one block for each pack, a blank line after each, then the closing
-/// line.
-fn render(standings: &[PackStanding]) -> String {
+/// line. `drafted` is what a draft finds, for a pack whose `found` line counts it.
+fn render(standings: &[PackStanding], drafted: Option<Summary>) -> String {
     let mut text = String::new();
     for standing in standings {
-        text.push_str(&block(standing));
+        text.push_str(&block(standing, drafted));
         text.push('\n');
     }
     text.push_str(CLOSING_LINE);
@@ -43,7 +59,7 @@ fn render(standings: &[PackStanding]) -> String {
 }
 
 /// The four lines of one pack.
-fn block(standing: &PackStanding) -> String {
+fn block(standing: &PackStanding, drafted: Option<Summary>) -> String {
     let pack = standing.pack;
     format!(
         "{} (edition {}): {}\n  needs: {}\n  here: {}\n  found: {}\n",
@@ -52,8 +68,33 @@ fn block(standing: &PackStanding) -> String {
         pack.purpose,
         pack.needs,
         here(standing),
-        pack.found
+        found(pack.found, drafted)
     )
+}
+
+/// The `found` line of a pack, after `found: `.
+fn found(found: Found, drafted: Option<Summary>) -> String {
+    match (found, drafted) {
+        (Found::Fixed(text), _) => text.to_owned(),
+        (Found::LayersDraft, None) => "nothing found".to_owned(),
+        (Found::LayersDraft, Some(summary)) => format!(
+            "{} Rust and TypeScript {}; a draft has {} {}; {} {} on a cycle today. See `proctor layers draft`",
+            summary.files,
+            if summary.files == 1 { "file" } else { "files" },
+            summary.layers,
+            if summary.layers == 1 {
+                "layer"
+            } else {
+                "layers"
+            },
+            summary.arrows_on_a_cycle,
+            if summary.arrows_on_a_cycle == 1 {
+                "arrow"
+            } else {
+                "arrows"
+            },
+        ),
+    }
 }
 
 /// The `here` line of a pack: `off`, or the level and `reviewed` of its `[packs]` line, then
@@ -93,7 +134,7 @@ mod tests {
         name: "demo",
         purpose: "a demo pack",
         needs: "a table",
-        found: "nothing found",
+        found: Found::Fixed("nothing found"),
     };
 
     fn standing(
@@ -134,16 +175,45 @@ mod tests {
     }
 
     #[test]
+    fn the_layers_found_line_counts_with_the_singular_for_one_and_the_plural_for_the_rest() {
+        let found = |files, layers, arrows_on_a_cycle| {
+            found(
+                Found::LayersDraft,
+                Some(Summary {
+                    files,
+                    layers,
+                    arrows_on_a_cycle,
+                }),
+            )
+        };
+
+        assert_eq!(
+            found(1, 1, 1),
+            "1 Rust and TypeScript file; a draft has 1 layer; 1 arrow on a cycle today. See `proctor layers draft`"
+        );
+        assert_eq!(
+            found(143, 5, 0),
+            "143 Rust and TypeScript files; a draft has 5 layers; 0 arrows on a cycle today. See `proctor layers draft`"
+        );
+        assert_eq!(
+            found(2, 2, 2),
+            "2 Rust and TypeScript files; a draft has 2 layers; 2 arrows on a cycle today. See `proctor layers draft`"
+        );
+        assert_eq!(super::found(Found::LayersDraft, None), "nothing found");
+        assert_eq!(super::found(Found::Fixed("fixed"), None), "fixed");
+    }
+
+    #[test]
     fn each_pack_has_its_four_lines_and_the_found_line_comes_from_the_pack() {
         assert_eq!(
-            block(&standing(None, &[], &[])),
+            block(&standing(None, &[], &[]), None),
             "demo (edition 2): a demo pack\n  needs: a table\n  here: off\n  found: nothing found\n"
         );
     }
 
     #[test]
     fn the_packs_are_separated_by_a_blank_line_and_the_closing_line_comes_last() {
-        let text = render(&[standing(None, &[], &[]), standing(None, &[], &[])]);
+        let text = render(&[standing(None, &[], &[]), standing(None, &[], &[])], None);
 
         assert_eq!(
             text,

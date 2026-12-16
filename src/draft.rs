@@ -57,46 +57,94 @@ pub fn run(cwd: &Path) -> Report {
     let Some(top_level) = config::top_level(cwd) else {
         return Report::failed(&config::NOT_A_REPOSITORY);
     };
-    let exclude = match config::check_exclude(&config::repository_file(&top_level)) {
-        Ok(exclude) => exclude,
-        Err(error) => return Report::failed(&error),
-    };
-    let files = match check::committable_files(&top_level) {
-        Ok(files) => files,
-        Err(error) => return Report::failed(&error),
-    };
-    // Java and C# files are not drafted, so they are not read.
-    let drafted: Vec<String> = files
-        .iter()
-        .filter(|file| {
-            matches!(
-                Language::of_path(file),
-                Some(Language::Rust | Language::TypeScript | Language::Tsx)
-            )
+    match Input::read(&top_level) {
+        Ok(input) => Report {
+            stdout: input.draft().text,
+            stderr: String::new(),
+            exit_code: 0,
+        },
+        Err(error) => Report::failed(&error),
+    }
+}
+
+/// What a draft counts, for the `found` line of `proctor packs`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Summary {
+    /// The checked Rust and TypeScript files that the draft covers.
+    pub files: usize,
+    /// The layers of the draft. At least 1: a draft with no layer has no summary.
+    pub layers: usize,
+    /// The arrows of the draft that carry the mark `on a cycle`.
+    pub arrows_on_a_cycle: usize,
+}
+
+/// What `proctor layers draft` would find in the repository at `top_level`, counted and not
+/// printed: `None` when there is nothing to draft. It stops over the same errors as the draft,
+/// and the error is the text that the command prints after `proctor: error: `.
+///
+/// # Errors
+///
+/// The words of the error, when `.proctor/config.toml` is not TOML or holds a `[check]` table
+/// that `proctor check` refuses, when git cannot list the files, or when a source file cannot be
+/// read.
+pub fn summary(top_level: &Path) -> Result<Option<Summary>, String> {
+    Ok(Input::read(top_level)?.draft().summary)
+}
+
+/// What the draft reads from the repository: the files that git would commit, the checked
+/// sources among them, and what the draft leaves out.
+struct Input {
+    files: Vec<String>,
+    sources: Vec<Source>,
+    java_and_csharp: usize,
+    tsconfigs: Vec<String>,
+}
+
+impl Input {
+    /// Read the repository at `top_level`.
+    fn read(top_level: &Path) -> Result<Self, String> {
+        let exclude = config::check_exclude(&config::repository_file(top_level))
+            .map_err(|error| error.to_string())?;
+        let files = check::committable_files(top_level).map_err(|error| error.to_string())?;
+        // Java and C# files are not drafted, so they are not read.
+        let drafted: Vec<String> = files
+            .iter()
+            .filter(|file| {
+                matches!(
+                    Language::of_path(file),
+                    Some(Language::Rust | Language::TypeScript | Language::Tsx)
+                )
+            })
+            .cloned()
+            .collect();
+        let sources =
+            check::sources(top_level, &drafted, &exclude).map_err(|error| error.to_string())?;
+        let tsconfigs = tsconfigs_with_paths(top_level, &files)?;
+        let java_and_csharp = files
+            .iter()
+            .filter(|file| {
+                matches!(
+                    Language::of_path(file),
+                    Some(Language::Java | Language::CSharp)
+                ) && !exclude.matches(file)
+            })
+            .count();
+        Ok(Self {
+            files,
+            sources,
+            java_and_csharp,
+            tsconfigs,
         })
-        .cloned()
-        .collect();
-    let sources = match check::sources(&top_level, &drafted, &exclude) {
-        Ok(sources) => sources,
-        Err(error) => return Report::failed(&error),
-    };
-    let tsconfigs = match tsconfigs_with_paths(&top_level, &files) {
-        Ok(tsconfigs) => tsconfigs,
-        Err(error) => return Report::failed(&error),
-    };
-    let java_and_csharp = files
-        .iter()
-        .filter(|file| {
-            matches!(
-                Language::of_path(file),
-                Some(Language::Java | Language::CSharp)
-            ) && !exclude.matches(file)
-        })
-        .count();
-    Report {
-        stdout: draft(&files, &sources, java_and_csharp, &tsconfigs),
-        stderr: String::new(),
-        exit_code: 0,
+    }
+
+    /// The draft of what was read.
+    fn draft(&self) -> Draft {
+        draft(
+            &self.files,
+            &self.sources,
+            self.java_and_csharp,
+            &self.tsconfigs,
+        )
     }
 }
 
@@ -207,7 +255,7 @@ fn draft(
     sources: &[Source],
     java_and_csharp: usize,
     tsconfigs: &[String],
-) -> String {
+) -> Draft {
     let file_set: BTreeSet<String> = files.iter().cloned().collect();
     let aliased = AliasedFile::of(files, tsconfigs);
     let left_out: BTreeSet<&str> = aliased.iter().map(|file| file.path.as_str()).collect();
@@ -240,7 +288,7 @@ fn draft(
 
     let places = Places::of(&covered, &file_set, aliased.clone());
     let layers = places.layers();
-    let imports = places.imports(&arrows);
+    let (imports, arrows_on_a_cycle) = places.imports(&arrows);
     let table = |layer: &DraftLayer| layer.render(&imports);
     let tables: Vec<String> = layers.iter().map(table).collect();
 
@@ -257,7 +305,19 @@ fn draft(
         text.push('\n');
         text.push_str(&table);
     }
-    text
+    let summary = (!layers.is_empty()).then_some(Summary {
+        files: drafted.len(),
+        layers: layers.len(),
+        arrows_on_a_cycle,
+    });
+    Draft { text, summary }
+}
+
+/// The text of a draft, and what it counts.
+struct Draft {
+    text: String,
+    /// `None` when the draft has no layer.
+    summary: Option<Summary>,
 }
 
 /// An import that exists today: the file that holds it, the file that it leads to, and whether it
@@ -597,8 +657,9 @@ impl Places {
     }
 
     /// For each layer, the layers that its files import, in the byte order of the names, each
-    /// with its marks. `arrows` are the imports that exist today.
-    fn imports(&self, arrows: &[FileArrow<'_>]) -> Imports {
+    /// with its marks, and the number of entries with the mark `on a cycle`. `arrows` are the
+    /// imports that exist today.
+    fn imports(&self, arrows: &[FileArrow<'_>]) -> (Imports, usize) {
         let mut imports: Imports = BTreeMap::new();
         // The arrows that L2 draws: a type-only import makes none.
         let mut leads_to: LeadsTo<'_> = BTreeMap::new();
@@ -629,6 +690,7 @@ impl Places {
             .iter()
             .filter_map(|(key, name)| Some((name.as_str(), key.folder.as_deref()?)))
             .collect();
+        let mut on_a_cycle = 0;
         for (from, entries) in &mut imports {
             for (to, marks) in entries {
                 // An import that makes no arrow (a type-only one) is on no cycle.
@@ -637,6 +699,7 @@ impl Places {
                     .is_some_and(|leads| leads.contains(to.as_str()));
                 if draws_arrow && let Some(cycle) = spell_cycle(&leads_to, from, to) {
                     marks.push(format!("on a cycle: {cycle}"));
+                    on_a_cycle += 1;
                 }
                 if let (Some(inner), Some(outer)) =
                     (folders.get(from.as_str()), folders.get(to.as_str()))
@@ -648,7 +711,7 @@ impl Places {
                 }
             }
         }
-        imports
+        (imports, on_a_cycle)
     }
 }
 

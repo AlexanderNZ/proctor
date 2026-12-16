@@ -754,19 +754,19 @@ mod tests {
     //! it works").
 
     use super::*;
-    use crate::rules::{Membership, no_swallowed_error};
+    use crate::rules::{Found, Membership, no_swallowed_error};
 
     static CORE_PACK: PackSpec = PackSpec {
         name: "core",
         purpose: "",
         needs: "",
-        found: "",
+        found: Found::Fixed(""),
     };
     static OTHER_PACK: PackSpec = PackSpec {
         name: "other",
         purpose: "",
         needs: "",
-        found: "",
+        found: Found::Fixed(""),
     };
 
     /// A rule with the slug `id`, in `pack` at `edition`, recommended at `recommended`.
@@ -992,13 +992,13 @@ mod tests {
                 name: "core",
                 purpose: "",
                 needs: "",
-                found: "",
+                found: Found::Fixed(""),
             },
             PackSpec {
                 name: "other",
                 purpose: "",
                 needs: "",
-                found: "",
+                found: Found::Fixed(""),
             },
         ]))
     }
