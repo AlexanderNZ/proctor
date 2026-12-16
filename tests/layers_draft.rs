@@ -2114,6 +2114,7 @@ fn a_hidden_folder_at_the_top_makes_no_layer_and_a_hidden_java_file_makes_no_rev
     let mut files = APP_AND_LIB.to_vec();
     files.push((".tools/a.ts", "import \"../lib/util\";\n"));
     files.push((".tools/Hidden.java", ""));
+    files.push((".tools/c.rs", "pub struct C;\n"));
 
     assert_draft_leaves_out_the_hidden_files(
         &files,
@@ -2151,6 +2152,37 @@ may-import = []
 "#;
 
     assert_draft_leaves_out_the_hidden_files(&files, "3 Rust and TypeScript files", expected);
+}
+
+#[test]
+fn a_hidden_folder_inside_a_nested_root_gets_no_glob_because_the_nested_root_takes_it_out() {
+    // `packages/orders/src` is a nested root, and the `except` of `packages` already holds its
+    // glob. A second glob for `.gen` would be a copy of a rule.
+    let files = [
+        ("packages/shared.ts", ""),
+        (
+            "packages/orders/src/domain/order.ts",
+            "import \"../../../shared\";\n",
+        ),
+        ("packages/orders/src/.gen/g.ts", ""),
+    ];
+    let expected = r#"# proctor layers draft: 2 layers, with the imports as they are today.
+# A draft for a maintainer to review. An agent shows it to the maintainer and doesn't add it to .proctor/config.toml.
+# To forbid an import, delete its line from a may-import list. Each use of it is then an L1 finding to fix.
+
+[layers.domain]
+paths = ["packages/orders/src/domain/**"]
+may-import = [
+  "packages",
+]
+
+[layers.packages]
+paths = ["packages/**"]
+except = ["packages/orders/src/**"]
+may-import = []
+"#;
+
+    assert_draft_leaves_out_the_hidden_files(&files, "2 Rust and TypeScript files", expected);
 }
 
 #[test]
