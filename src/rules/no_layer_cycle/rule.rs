@@ -153,7 +153,7 @@ mod tests {
 
     /// An import at `line` and `column` that leads to a file of `layer`. `width` tells two
     /// imports at one place apart.
-    fn import<'a>(layer: &'a Layer, line: usize, column: usize, width: usize) -> Import<'a> {
+    fn import(layer: &Layer, line: usize, column: usize, width: usize) -> Import<'_> {
         Import {
             code: "crate::x".to_owned(),
             line,
