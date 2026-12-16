@@ -467,10 +467,7 @@ fn l3_with_no_layers_table_exits_2_and_names_the_key() {
 
     assert_stops(
         &output,
-        &[
-            &config_path(),
-            "no layer has a `banned-packages` list",
-        ],
+        &[&config_path(), "no layer has a `banned-packages` list"],
     );
 }
 

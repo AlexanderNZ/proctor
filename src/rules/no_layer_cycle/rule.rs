@@ -119,3 +119,175 @@ fn way_back<'n>(
     }
     None
 }
+
+#[cfg(test)]
+mod tests {
+    //! Unit tests of `judge`, a pure function of the notes. The binary reads the files in the
+    //! order of their paths and each file in source order, so no run of it hands `judge` the
+    //! imports in another order. These tests do, to show that the arrow is held by the first
+    //! import by file path, line and column, and not by the first import that `judge` meets.
+
+    use super::*;
+    use crate::boundary::Target;
+    use crate::check::Source;
+    use crate::language::Language;
+    use crate::layers::{Layer, LayerMap};
+    use crate::rules::REGISTRY;
+
+    /// Layers `a` and `b`, with no import allowed: only the arrows of the imports matter.
+    fn two_layers() -> LayerMap {
+        let table: toml::Value = toml::from_str(
+            "[a]\npaths = [\"src/a/**\"]\nmay-import = []\n\n[b]\npaths = [\"src/b/**\"]\nmay-import = []\n",
+        )
+        .expect("the table is valid TOML");
+        LayerMap::from_value(&table).expect("the map is valid")
+    }
+
+    fn source(path: &str) -> Source {
+        Source {
+            path: path.to_owned(),
+            language: Language::Rust,
+            text: "use crate::x;\n".repeat(10),
+        }
+    }
+
+    /// An import at `line` and `column` that leads to a file of `layer`. `width` tells two
+    /// imports at one place apart.
+    fn import<'a>(layer: &'a Layer, line: usize, column: usize, width: usize) -> Import<'a> {
+        Import {
+            code: "crate::x".to_owned(),
+            line,
+            column,
+            width,
+            function: None,
+            type_only: false,
+            target: Some(Target {
+                file: "src/x.rs".to_owned(),
+                layer: Some(layer),
+            }),
+        }
+    }
+
+    /// The place and the width of each finding of `judge` over `files`, in the order of the
+    /// findings.
+    fn found(files: Vec<FileImports<'_>>) -> Vec<(String, usize, usize, usize)> {
+        let notes = Notes {
+            files,
+            packages: Vec::new(),
+        };
+        let entry = EnabledRule {
+            rule: REGISTRY
+                .iter()
+                .find(|rule| rule.id == RULE.id)
+                .expect("the registry holds L2"),
+            level: Level::Required,
+            on_trial: false,
+        };
+        judge(&notes, entry)
+            .expect("the words of L2 fit")
+            .iter()
+            .map(|finding| {
+                (
+                    finding.path.to_owned(),
+                    finding.line,
+                    finding.column,
+                    finding.width,
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_arrow_is_flagged_at_the_first_file_by_path_whatever_the_order_of_the_notes() {
+        let map = two_layers();
+        let (a, b) = (&map.layers[0], &map.layers[1]);
+        let (late, early, back) = (
+            source("src/a/z.rs"),
+            source("src/a/m.rs"),
+            source("src/b/y.rs"),
+        );
+
+        let findings = found(vec![
+            FileImports {
+                source: &late,
+                layer: a,
+                imports: vec![import(b, 1, 1, 1)],
+            },
+            FileImports {
+                source: &early,
+                layer: a,
+                imports: vec![import(b, 9, 9, 1)],
+            },
+            FileImports {
+                source: &back,
+                layer: b,
+                imports: vec![import(a, 4, 5, 1)],
+            },
+        ]);
+
+        // `a` leads to `b` first, as the names go: at `src/a/m.rs`, not at `src/a/z.rs`.
+        assert_eq!(
+            findings,
+            [
+                ("src/a/m.rs".to_owned(), 9, 9, 1),
+                ("src/b/y.rs".to_owned(), 4, 5, 1)
+            ]
+        );
+    }
+
+    #[test]
+    fn in_one_file_the_arrow_is_flagged_at_the_first_line_and_then_the_first_column() {
+        let map = two_layers();
+        let (a, b) = (&map.layers[0], &map.layers[1]);
+        let (file, back) = (source("src/a/m.rs"), source("src/b/y.rs"));
+
+        let findings = found(vec![
+            FileImports {
+                source: &file,
+                layer: a,
+                imports: vec![import(b, 7, 3, 1), import(b, 2, 9, 1), import(b, 2, 4, 1)],
+            },
+            FileImports {
+                source: &back,
+                layer: b,
+                imports: vec![import(a, 1, 1, 1)],
+            },
+        ]);
+
+        assert_eq!(
+            findings,
+            [
+                ("src/a/m.rs".to_owned(), 2, 4, 1),
+                ("src/b/y.rs".to_owned(), 1, 1, 1)
+            ]
+        );
+    }
+
+    #[test]
+    fn of_two_imports_at_one_place_the_first_noted_holds_the_arrow() {
+        let map = two_layers();
+        let (a, b) = (&map.layers[0], &map.layers[1]);
+        let (file, back) = (source("src/a/m.rs"), source("src/b/y.rs"));
+
+        let findings = found(vec![
+            FileImports {
+                source: &file,
+                layer: a,
+                imports: vec![import(b, 3, 5, 11), import(b, 3, 5, 22)],
+            },
+            FileImports {
+                source: &back,
+                layer: b,
+                imports: vec![import(a, 1, 1, 1)],
+            },
+        ]);
+
+        assert_eq!(
+            findings,
+            [
+                ("src/a/m.rs".to_owned(), 3, 5, 11),
+                ("src/b/y.rs".to_owned(), 1, 1, 1)
+            ]
+        );
+    }
+}
