@@ -11,7 +11,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command as Process, Output};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use assert_cmd::Command;
 use assert_fs::TempDir;
@@ -84,7 +84,8 @@ impl Repo {
 
 /// Run `proctor <args>` in `directory`, with a state folder inside it that no run needs.
 fn run_in(directory: &Path, args: &[&str]) -> Output {
-    Command::cargo_bin("proctor")
+    let started = Instant::now();
+    let output = Command::cargo_bin("proctor")
         .unwrap()
         .args(args)
         // A run takes milliseconds. A run that never ends fails the test, and does not hang it.
@@ -95,7 +96,15 @@ fn run_in(directory: &Path, args: &[&str]) -> Output {
         .env("XDG_STATE_HOME", directory.join("no-state-here"))
         .current_dir(directory)
         .output()
-        .unwrap()
+        .unwrap();
+    // The limit kills the run, which then has no exit code. Say so, so that the failure is not
+    // read as a wrong exit code.
+    assert!(
+        output.status.code().is_some() || started.elapsed() < RUN_LIMIT,
+        "`proctor {}` passed the run limit of {RUN_LIMIT:?} and was killed",
+        args.join(" ")
+    );
+    output
 }
 
 fn stdout(output: &Output) -> String {
@@ -2051,4 +2060,68 @@ fn the_draft_with_aliased_typescript_saved_with_the_pack_on_gives_the_marked_arr
     ]);
 
     assert_eq!(assert_saved_draft_gives_the_marked_arrows(&repo), 2);
+}
+
+// Test 11: a hidden folder is never part of the draft.
+
+/// What the draft of the visible files of the tests below must print: `app` imports `lib`.
+const APP_AND_LIB_DRAFT: &str = r#"# proctor layers draft: 2 layers, with the imports as they are today.
+# A draft for a maintainer to review. An agent shows it to the maintainer and doesn't add it to .proctor/config.toml.
+# To forbid an import, delete its line from a may-import list. Each use of it is then an L1 finding to fix.
+
+[layers.app]
+paths = ["app/**"]
+may-import = [
+  "lib",
+]
+
+[layers.lib]
+paths = ["lib/**"]
+may-import = []
+"#;
+
+/// The draft of `hidden` and the visible files `app/main.ts` (which imports `lib/util.ts`) must be
+/// [`APP_AND_LIB_DRAFT`], and saved as the map it must pass `proctor check` with no finding.
+fn assert_hidden_files_are_not_in_the_draft(hidden: &[(&str, &str)]) {
+    let mut files = vec![
+        ("app/main.ts", "import \"../lib/util\";\n"),
+        ("lib/util.ts", ""),
+    ];
+    files.extend_from_slice(hidden);
+    let repo = Repo::with_files(&files);
+
+    assert_eq!(repo.draft_text(), APP_AND_LIB_DRAFT);
+    // `proctor packs` counts what the draft covers: the two visible files, and no hidden one.
+    let packs = run_in(repo.path(), &["packs"]);
+    assert_eq!(packs.status.code(), Some(0), "{}", stderr(&packs));
+    assert!(
+        stdout(&packs).contains("found: 2 Rust and TypeScript files; a draft has 2 layers;"),
+        "{}",
+        stdout(&packs)
+    );
+    save_draft_as_the_map(&repo);
+    let output = repo.check();
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    assert_eq!(stdout(&output), "");
+}
+
+#[test]
+fn a_hidden_folder_at_the_top_makes_no_layer_and_a_hidden_java_file_makes_no_review_line() {
+    assert_hidden_files_are_not_in_the_draft(&[
+        (".tools/a.ts", "import \"../lib/util\";\n"),
+        (".tools/Hidden.java", ""),
+    ]);
+}
+
+#[test]
+fn a_hidden_folder_under_a_drafted_folder_is_not_counted_in_the_draft() {
+    assert_hidden_files_are_not_in_the_draft(&[("app/.cache/b.ts", "import \"../main\";\n")]);
+}
+
+#[test]
+fn a_src_folder_under_a_hidden_folder_is_no_root() {
+    assert_hidden_files_are_not_in_the_draft(&[(
+        ".design/src/c.ts",
+        "import \"../../lib/util\";\n",
+    )]);
 }
