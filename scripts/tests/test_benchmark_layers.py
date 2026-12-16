@@ -75,7 +75,7 @@ def test_the_tree_is_pinned_by_one_digest_so_a_change_is_a_visible_diff(tree):
     digest = hashlib.sha256()
     for path in sorted(files):
         digest.update(path.encode() + b"\0" + files[path] + b"\0")
-    assert digest.hexdigest() == "adcdfc8105d1895ef7678f12fced75db865128341e8772cbdc8417f3e1863c3c"
+    assert digest.hexdigest() == "70b9245a07b5c7f4cd79cb20c6bae6f5c752d97d3032d0feacf70a0b88caf656"
 
 
 def test_the_tree_is_a_git_repository(tree):
@@ -186,3 +186,55 @@ def test_a_directory_with_files_is_refused_and_left_as_it_was(tmp_path):
     assert done.returncode == 1
     assert "not an empty directory" in done.stderr
     assert [path.name for path in tmp_path.iterdir()] == ["keep.txt"]
+
+
+def imported_names(language: str, text: str) -> list[str]:
+    """The name that each import line of a file is written with, as its language writes it."""
+    names = []
+    for line in text.splitlines():
+        if not IMPORT_LINE[language].match(line):
+            continue
+        if language == "ts":
+            names.append(line.split('"')[1])
+        else:
+            names.append(line.split(" ", 1)[1].removesuffix(";"))
+    return names
+
+
+def bans(entry: str, name: str) -> bool:
+    """True when `entry` bans `name`: the name is the entry, or starts with it and a separator."""
+    return name == entry or name.startswith((f"{entry}.", f"{entry}/", f"{entry}::"))
+
+
+def test_one_layer_bans_packages_and_its_files_import_none_of_them_so_the_tree_holds_no_finding(tree):
+    _directory, files = tree
+    layers = tomllib.loads(files[".proctor/config.toml"].decode())["layers"]
+    banning = [name for name, layer in layers.items() if "banned-packages" in layer]
+    assert banning == ["domain"]
+    entries = layers["domain"]["banned-packages"]
+    assert entries
+    for language in EXTENSIONS:
+        for path, text in source_files(files, language).items():
+            if layer_of(path, layers) != "domain":
+                continue
+            for name in imported_names(language, text):
+                assert not any(bans(entry, name) for entry in entries), f"{path} imports {name}"
+
+
+def test_each_banned_package_is_imported_by_a_file_of_another_layer_so_no_entry_matches_nothing(tree):
+    _directory, files = tree
+    layers = tomllib.loads(files[".proctor/config.toml"].decode())["layers"]
+    seen: set[str] = set()
+    for language in EXTENSIONS:
+        for text in source_files(files, language).values():
+            seen.update(imported_names(language, text))
+    for entry in layers["domain"]["banned-packages"]:
+        assert any(bans(entry, name) for name in seen), f"no file imports {entry}"
+
+
+def test_the_domain_files_still_have_three_library_imports_each(tree):
+    _directory, files = tree
+    layers = tomllib.loads(files[".proctor/config.toml"].decode())["layers"]
+    for path, text in source_files(files, "ts").items():
+        if layer_of(path, layers) == "domain":
+            assert text.count("import * as lib") == 3, path
