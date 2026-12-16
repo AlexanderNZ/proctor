@@ -109,8 +109,8 @@ fn name_parts<'r>(node: &SyntaxNode<'r>, parts: &mut Vec<SyntaxNode<'r>>) {
 
 #[cfg(test)]
 mod tests {
-    //! Unit tests of a pure function: the rule that uses it does not exist yet, so no output
-    //! of the built binary shows what it reads.
+    //! Unit tests of a pure function: the finding of L3 shows the name that it reads, and these
+    //! tests hold the forms that no example repository lists one by one.
 
     use super::*;
 
