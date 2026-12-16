@@ -98,6 +98,9 @@ struct Input {
     sources: Vec<Source>,
     java_and_csharp: usize,
     tsconfigs: Vec<String>,
+    /// The hidden folders that hold a file that git would commit, less those inside another
+    /// hidden folder, in byte order.
+    hidden_folders: Vec<String>,
 }
 
 impl Input {
@@ -106,11 +109,17 @@ impl Input {
         let exclude = config::check_exclude(&config::repository_file(top_level))
             .map_err(|error| error.to_string())?;
         // A file in a hidden folder is never part of the draft: it is dropped here, once, so that
-        // it counts for no layer, no root, no arrow, no `tsconfig` and no review line.
-        let files: Vec<String> = check::committable_files(top_level)
+        // it counts for no layer, no root, no arrow, no `tsconfig` and no review line. The folder
+        // is kept, because a layer above it takes it out with an `except` glob.
+        let (hidden, files): (Vec<String>, Vec<String>) = check::committable_files(top_level)
             .map_err(|error| error.to_string())?
             .into_iter()
-            .filter(|file| !is_in_hidden_folder(file))
+            .partition(|file| is_in_hidden_folder(file));
+        let hidden_folders: Vec<String> = hidden
+            .iter()
+            .filter_map(|file| outermost_hidden_folder(file))
+            .collect::<BTreeSet<String>>()
+            .into_iter()
             .collect();
         // Java and C# files are not drafted, so they are not read.
         let drafted: Vec<String> = files
@@ -140,6 +149,7 @@ impl Input {
             sources,
             java_and_csharp,
             tsconfigs,
+            hidden_folders,
         })
     }
 
@@ -150,6 +160,7 @@ impl Input {
             &self.sources,
             self.java_and_csharp,
             &self.tsconfigs,
+            &self.hidden_folders,
         )
     }
 }
@@ -181,6 +192,22 @@ fn is_in_hidden_folder(file: &str) -> bool {
     folder_of(file)
         .split('/')
         .any(|folder| folder.starts_with('.'))
+}
+
+/// The first hidden folder in the path of `file`, from the top of the repository: `app/.cache`
+/// for `app/.cache/x/b.ts`. `None` when no folder of the path is hidden.
+fn outermost_hidden_folder(file: &str) -> Option<String> {
+    let folder = folder_of(file);
+    let mut end = 0;
+    for name in folder.split('/') {
+        end += name.len();
+        if name.starts_with('.') {
+            return Some(folder[..end].to_owned());
+        }
+        // The `/` after the name.
+        end += 1;
+    }
+    None
 }
 
 /// True for a file of a TypeScript language, which a `tsconfig` covers.
@@ -262,13 +289,15 @@ impl AliasedFile {
 /// checked Rust and TypeScript files among them. The draft covers the sources, and each file
 /// that one of them imports (a JavaScript file, or a file that `check.exclude` skips), so that no
 /// import of the draft leads outside the map. `java_and_csharp` is the number of checked Java and
-/// C# files, which the draft leaves out, and `tsconfigs` the `tsconfig*.json` files with
-/// `"paths"` (the TypeScript files under them are left out too).
+/// C# files, which the draft leaves out, `tsconfigs` the `tsconfig*.json` files with `"paths"`
+/// (the TypeScript files under them are left out too), and `hidden_folders` the hidden folders
+/// that hold a file of the repository, which a layer above them takes out.
 fn draft(
     files: &[String],
     sources: &[Source],
     java_and_csharp: usize,
     tsconfigs: &[String],
+    hidden_folders: &[String],
 ) -> Draft {
     let file_set: BTreeSet<String> = files.iter().cloned().collect();
     let aliased = AliasedFile::of(files, tsconfigs);
@@ -300,7 +329,7 @@ fn draft(
         }
     }
 
-    let places = Places::of(&covered, &file_set, aliased.clone());
+    let places = Places::of(&covered, &file_set, aliased.clone(), hidden_folders);
     let layers = places.layers();
     let (imports, arrows_on_a_cycle) = places.imports(&arrows);
     let table = |layer: &DraftLayer| layer.render(&imports);
@@ -554,12 +583,19 @@ struct Places {
     roots: BTreeSet<Root>,
     /// The TypeScript files that the draft leaves out, which a layer's `except` must take out.
     aliased: Vec<AliasedFile>,
+    /// The hidden folders that hold a file of the repository, which a layer above them takes out.
+    hidden_folders: Vec<String>,
 }
 
 impl Places {
     /// Place each file of `covered`. `files` is every file that git would commit: the first file
     /// of a module is one of them, also when it is not in `covered`.
-    fn of(covered: &BTreeSet<&str>, files: &BTreeSet<String>, aliased: Vec<AliasedFile>) -> Self {
+    fn of(
+        covered: &BTreeSet<&str>,
+        files: &BTreeSet<String>,
+        aliased: Vec<AliasedFile>,
+        hidden_folders: &[String],
+    ) -> Self {
         let mut layer_of: BTreeMap<String, LayerKey> = covered
             .iter()
             .map(|file| ((*file).to_owned(), LayerKey::of(file)))
@@ -597,6 +633,7 @@ impl Places {
             in_root,
             roots,
             aliased,
+            hidden_folders: hidden_folders.to_vec(),
         }
     }
 
@@ -636,6 +673,16 @@ impl Places {
             };
             if in_layer && !nested.iter().any(|root| is_under(&file.path, root)) {
                 except.extend(file.globs(&folder));
+            }
+        }
+        // And each hidden folder inside it, which the draft leaves out: the `paths` glob of the
+        // layer would take its files in. A hidden folder directly in a root needs none, and one
+        // in a nested root is under that root's glob above.
+        if key.folder.is_some() {
+            for hidden in &self.hidden_folders {
+                if is_under(hidden, &folder) && !nested.iter().any(|root| is_under(hidden, root)) {
+                    let _ = except.insert(format!("{}/**", glob_of(hidden)));
+                }
             }
         }
         DraftLayer {

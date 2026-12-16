@@ -2080,48 +2080,101 @@ paths = ["lib/**"]
 may-import = []
 "#;
 
-/// The draft of `hidden` and the visible files `app/main.ts` (which imports `lib/util.ts`) must be
-/// [`APP_AND_LIB_DRAFT`], and saved as the map it must pass `proctor check` with no finding.
-fn assert_hidden_files_are_not_in_the_draft(hidden: &[(&str, &str)]) {
-    let mut files = vec![
-        ("app/main.ts", "import \"../lib/util\";\n"),
-        ("lib/util.ts", ""),
-    ];
-    files.extend_from_slice(hidden);
-    let repo = Repo::with_files(&files);
+/// The visible files of the tests below: `app` imports `lib`.
+const APP_AND_LIB: [(&str, &str); 2] = [
+    ("app/main.ts", "import \"../lib/util\";\n"),
+    ("lib/util.ts", ""),
+];
 
-    assert_eq!(repo.draft_text(), APP_AND_LIB_DRAFT);
-    // `proctor packs` counts what the draft covers: the two visible files, and no hidden one.
+/// `files` saved as the map must pass `proctor check` with no finding, `proctor packs` must count
+/// `counted` (its words after `found: `), and the draft must be `expected`. `files` holds the
+/// hidden files too.
+fn assert_draft_leaves_out_the_hidden_files(files: &[(&str, &str)], counted: &str, expected: &str) {
+    let repo = Repo::with_files(files);
+    let text = repo.draft_text();
+    // `proctor packs` counts what the draft covers, and no hidden file.
     let packs = run_in(repo.path(), &["packs"]);
     assert_eq!(packs.status.code(), Some(0), "{}", stderr(&packs));
     assert!(
-        stdout(&packs).contains("found: 2 Rust and TypeScript files; a draft has 2 layers;"),
+        stdout(&packs).contains(&format!("found: {counted}; a draft has ")),
         "{}",
         stdout(&packs)
     );
+
     save_draft_as_the_map(&repo);
     let output = repo.check();
+
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
     assert_eq!(stdout(&output), "");
+    assert_eq!(text, expected);
 }
 
 #[test]
 fn a_hidden_folder_at_the_top_makes_no_layer_and_a_hidden_java_file_makes_no_review_line() {
-    assert_hidden_files_are_not_in_the_draft(&[
-        (".tools/a.ts", "import \"../lib/util\";\n"),
-        (".tools/Hidden.java", ""),
-    ]);
+    let mut files = APP_AND_LIB.to_vec();
+    files.push((".tools/a.ts", "import \"../lib/util\";\n"));
+    files.push((".tools/Hidden.java", ""));
+
+    assert_draft_leaves_out_the_hidden_files(
+        &files,
+        "2 Rust and TypeScript files",
+        APP_AND_LIB_DRAFT,
+    );
 }
 
 #[test]
-fn a_hidden_folder_under_a_drafted_folder_is_not_counted_in_the_draft() {
-    assert_hidden_files_are_not_in_the_draft(&[("app/.cache/b.ts", "import \"../main\";\n")]);
+fn a_hidden_folder_under_a_drafted_folder_is_taken_out_of_the_layer_by_an_except_glob() {
+    // `b.ts` imports a layer that `app` does not list. Left in `app`, the saved map gives an L1
+    // finding for it. `.deep` is inside the hidden folder, so it gets no glob of its own.
+    let mut files = APP_AND_LIB.to_vec();
+    files.push(("store/s.ts", ""));
+    files.push(("app/.cache/b.ts", "import \"../../store/s\";\n"));
+    files.push(("app/.cache/.deep/d.ts", ""));
+    let expected = r#"# proctor layers draft: 3 layers, with the imports as they are today.
+# A draft for a maintainer to review. An agent shows it to the maintainer and doesn't add it to .proctor/config.toml.
+# To forbid an import, delete its line from a may-import list. Each use of it is then an L1 finding to fix.
+
+[layers.app]
+paths = ["app/**"]
+except = ["app/.cache/**"]
+may-import = [
+  "lib",
+]
+
+[layers.lib]
+paths = ["lib/**"]
+may-import = []
+
+[layers.store]
+paths = ["store/**"]
+may-import = []
+"#;
+
+    assert_draft_leaves_out_the_hidden_files(&files, "3 Rust and TypeScript files", expected);
+}
+
+#[test]
+fn a_hidden_folder_that_holds_only_ignored_files_gets_no_except_glob() {
+    // An `except` that takes no file out is a configuration error, so the draft writes none.
+    let mut files = APP_AND_LIB.to_vec();
+    files.push((".gitignore", "lib/.tmp/\n"));
+    files.push(("lib/.tmp/t.ts", "import \"../../app/main\";\n"));
+
+    assert_draft_leaves_out_the_hidden_files(
+        &files,
+        "2 Rust and TypeScript files",
+        APP_AND_LIB_DRAFT,
+    );
 }
 
 #[test]
 fn a_src_folder_under_a_hidden_folder_is_no_root() {
-    assert_hidden_files_are_not_in_the_draft(&[(
-        ".design/src/c.ts",
-        "import \"../../lib/util\";\n",
-    )]);
+    let mut files = APP_AND_LIB.to_vec();
+    files.push((".design/src/c.ts", "import \"../../lib/util\";\n"));
+
+    assert_draft_leaves_out_the_hidden_files(
+        &files,
+        "2 Rust and TypeScript files",
+        APP_AND_LIB_DRAFT,
+    );
 }
