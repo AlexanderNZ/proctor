@@ -14,10 +14,33 @@ use crate::check::{self, Report, Source};
 use crate::config;
 use crate::language::Language;
 use crate::layers::{ANY, is_name_character};
+use crate::rules::no_layer_cycle::rule::{LeadsTo, spell_cycle};
 
 /// The two fixed lines after the first one: who adopts a draft, and what to do to forbid an
 /// import.
 const FIXED_LINES: &str = "# A draft for a maintainer to review. An agent shows it to the maintainer and doesn't add it to .proctor/config.toml.\n# To forbid an import, delete its line from a may-import list. Each use of it is then an L1 finding to fix.\n";
+
+/// The folder names of the importing side of the naming mark: a layer whose folder has one of these
+/// names doesn't usually import a layer whose folder is named in [`OUTER_FOLDERS`]
+/// (docs/design/layers.md, "Two marks on an entry, and only two"). `proctor explain layers`
+/// prints the list.
+pub const INNER_FOLDERS: [&str; 3] = ["domain", "model", "entities"];
+
+/// The folder names of the imported side of the naming mark. See [`INNER_FOLDERS`].
+pub const OUTER_FOLDERS: [&str; 12] = [
+    "web",
+    "api",
+    "http",
+    "ui",
+    "cli",
+    "controllers",
+    "handlers",
+    "db",
+    "storage",
+    "persistence",
+    "infrastructure",
+    "infra",
+];
 
 /// The name of the layer of the files directly in a source root.
 const ROOT_LAYER: &str = "root";
@@ -193,20 +216,24 @@ fn draft(
         .filter(|source| !left_out.contains(source.path.as_str()))
         .collect();
     let mut covered: BTreeSet<&str> = drafted.iter().map(|source| source.path.as_str()).collect();
-    let mut arrows: Vec<(&str, &str)> = Vec::new();
-    let targets: Vec<(&Source, Vec<String>)> = drafted
+    let mut arrows: Vec<FileArrow<'_>> = Vec::new();
+    let targets: Vec<(&Source, Vec<boundary::FollowedTarget>)> = drafted
         .iter()
         .map(|source| (*source, boundary::followed_targets(source, &file_set)))
         .collect();
     for (source, targets) in &targets {
         for target in targets {
-            if left_out.contains(target.as_str()) {
+            if left_out.contains(target.file.as_str()) {
                 continue;
             }
             // The target is one of `files`: find the copy that the set owns, for its lifetime.
-            if let Some(file) = file_set.get(target) {
+            if let Some(file) = file_set.get(&target.file) {
                 let _ = covered.insert(file);
-                arrows.push((&source.path, file));
+                arrows.push(FileArrow {
+                    from: &source.path,
+                    to: file,
+                    type_only: target.type_only,
+                });
             }
         }
     }
@@ -231,6 +258,14 @@ fn draft(
         text.push_str(&table);
     }
     text
+}
+
+/// An import that exists today: the file that holds it, the file that it leads to, and whether it
+/// is type-only (which makes no arrow for L2).
+struct FileArrow<'a> {
+    from: &'a str,
+    to: &'a str,
+    type_only: bool,
 }
 
 /// "1 layer", "2 layers": `count` with the word of its number.
@@ -561,23 +596,72 @@ impl Places {
             .collect()
     }
 
-    /// For each layer, the names of the other layers that its files import, in the byte order of
-    /// the names. `arrows` are the pairs of a file and a file that it imports.
-    fn imports(&self, arrows: &[(&str, &str)]) -> BTreeMap<String, BTreeSet<String>> {
-        let mut imports: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
-        for (from, to) in arrows {
-            let (Some(from), Some(to)) = (self.layer_of.get(*from), self.layer_of.get(*to)) else {
+    /// For each layer, the layers that its files import, in the byte order of the names, each
+    /// with its marks. `arrows` are the imports that exist today.
+    fn imports(&self, arrows: &[FileArrow<'_>]) -> Imports {
+        let mut imports: Imports = BTreeMap::new();
+        // The arrows that L2 draws: a type-only import makes none.
+        let mut leads_to: LeadsTo<'_> = BTreeMap::new();
+        for arrow in arrows {
+            let (Some(from), Some(to)) =
+                (self.layer_of.get(arrow.from), self.layer_of.get(arrow.to))
+            else {
                 continue;
             };
-            if from != to {
-                let _ = imports
-                    .entry(self.names[from].clone())
+            if from == to {
+                continue;
+            }
+            let (from, to) = (&self.names[from], &self.names[to]);
+            let _ = imports
+                .entry(from.clone())
+                .or_default()
+                .entry(to.clone())
+                .or_default();
+            if !arrow.type_only {
+                let _ = leads_to
+                    .entry(from.as_str())
                     .or_default()
-                    .insert(self.names[to].clone());
+                    .insert(to.as_str());
+            }
+        }
+        let folders: BTreeMap<&str, &str> = self
+            .names
+            .iter()
+            .filter_map(|(key, name)| Some((name.as_str(), key.folder.as_deref()?)))
+            .collect();
+        for (from, entries) in &mut imports {
+            for (to, marks) in entries {
+                // An import that makes no arrow (a type-only one) is on no cycle.
+                let draws_arrow = leads_to
+                    .get(from.as_str())
+                    .is_some_and(|leads| leads.contains(to.as_str()));
+                if draws_arrow && let Some(cycle) = spell_cycle(&leads_to, from, to) {
+                    marks.push(format!("on a cycle: {cycle}"));
+                }
+                if let (Some(inner), Some(outer)) =
+                    (folders.get(from.as_str()), folders.get(to.as_str()))
+                    && is_unusual(inner, outer)
+                {
+                    marks.push(format!(
+                        "a layer named `{from}` doesn't usually import one named `{to}`"
+                    ));
+                }
             }
         }
         imports
     }
+}
+
+/// For each layer, by name, the layers that it imports, each with the marks of its entry.
+type Imports = BTreeMap<String, BTreeMap<String, Vec<String>>>;
+
+/// True when a layer whose folder is `inner` doesn't usually import a layer whose folder is
+/// `outer`: the first is on [`INNER_FOLDERS`] and the second on [`OUTER_FOLDERS`], as whole
+/// folder names in any letter case.
+fn is_unusual(inner: &str, outer: &str) -> bool {
+    let named =
+        |list: &[&str], folder: &str| list.iter().any(|name| name.eq_ignore_ascii_case(folder));
+    named(&INNER_FOLDERS, inner) && named(&OUTER_FOLDERS, outer)
 }
 
 /// The final name of each layer of `keys`. Two layers that share a name each take the label of
@@ -678,7 +762,7 @@ struct DraftLayer {
 impl DraftLayer {
     /// The table of the layer, with `imports` the layers that each layer imports. It ends with a
     /// line break and holds no blank line.
-    fn render(&self, imports: &BTreeMap<String, BTreeSet<String>>) -> String {
+    fn render(&self, imports: &Imports) -> String {
         let mut lines = vec![
             format!("[layers.{}]", self.name),
             format!("paths = {}", string_list(&self.paths)),
@@ -690,7 +774,7 @@ impl DraftLayer {
             None => lines.push("may-import = []".to_owned()),
             Some(names) => {
                 lines.push("may-import = [".to_owned());
-                lines.extend(names.iter().map(|name| format!("  {},", toml_string(name))));
+                lines.extend(names.iter().map(|(name, marks)| entry_line(name, marks)));
                 lines.push("]".to_owned());
             }
         }
@@ -698,6 +782,17 @@ impl DraftLayer {
             .iter()
             .flat_map(|line| [line.as_str(), "\n"])
             .collect()
+    }
+}
+
+/// The line of one entry of a `may-import` list: the name, its comma, and the `# review:` comment
+/// that holds its `marks` joined by `; ` when it has any.
+fn entry_line(name: &str, marks: &[String]) -> String {
+    let entry = format!("  {},", toml_string(name));
+    if marks.is_empty() {
+        entry
+    } else {
+        format!("{entry}  # review: {}", marks.join("; "))
     }
 }
 
