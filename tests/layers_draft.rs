@@ -11,6 +11,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command as Process, Output};
+use std::time::Duration;
 
 use assert_cmd::Command;
 use assert_fs::TempDir;
@@ -18,6 +19,9 @@ use assert_fs::prelude::*;
 
 /// The three fixed lines at the top of every draft, after the number of layers.
 const FIXED_LINES: &str = "# A draft for a maintainer to review. An agent shows it to the maintainer and doesn't add it to .proctor/config.toml.\n# To forbid an import, delete its line from a may-import list. Each use of it is then an L1 finding to fix.\n";
+
+/// How long a run may take before the test fails.
+const RUN_LIMIT: Duration = Duration::from_secs(10);
 
 /// A throwaway git repository.
 struct Repo {
@@ -83,6 +87,8 @@ fn run_in(directory: &Path, args: &[&str]) -> Output {
     Command::cargo_bin("proctor")
         .unwrap()
         .args(args)
+        // A run takes milliseconds. A run that never ends fails the test, and does not hang it.
+        .timeout(RUN_LIMIT)
         .env_remove("NO_COLOR")
         .env_remove("CLICOLOR")
         .env_remove("CLICOLOR_FORCE")
@@ -729,6 +735,25 @@ fn a_name_that_clashes_after_the_label_gets_a_number_after_the_label() {
     );
     assert!(
         text.contains("[layers.two-a-b]\npaths = [\"two/src/a-b/**\"]\n"),
+        "{text}"
+    );
+}
+
+#[test]
+fn two_layers_that_still_clash_are_numbered_by_their_first_glob_not_by_their_roots() {
+    // Both layers are `top-zed`: the root `top/src` has the label `top`, and so has the top of
+    // the repository. The top comes first as a root (the empty path), but its first glob,
+    // `zed/**`, comes after `top/src/zed/**` in byte order, so the other layer keeps the name.
+    let repo = Repo::with_files(&[("zed/a.rs", ""), ("top/src/zed/b.rs", "")]);
+
+    let text = repo.draft_text();
+
+    assert!(
+        text.contains("[layers.top-zed]\npaths = [\"top/src/zed/**\"]\n"),
+        "{text}"
+    );
+    assert!(
+        text.contains("[layers.top-zed-2]\npaths = [\"zed/**\"]\n"),
         "{text}"
     );
 }
