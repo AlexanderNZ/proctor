@@ -414,6 +414,15 @@ fn rust_repo(domain_list: Option<&str>) -> Repo {
     repo
 }
 
+/// The path of the configuration file as proctor prints it: the native path, with `\` between
+/// the folders on Windows.
+fn config_path() -> String {
+    Path::new(".proctor")
+        .join("config.toml")
+        .display()
+        .to_string()
+}
+
 /// The text of an exit-2 run, to check what it names.
 fn assert_stops(output: &Output, fragments: &[&str]) {
     assert_eq!(output.status.code(), Some(2), "{}", stderr(output));
@@ -434,7 +443,7 @@ fn l3_where_no_layer_has_a_list_exits_2_and_names_the_file_and_the_key() {
     assert_stops(
         &output,
         &[
-            ".proctor/config.toml",
+            &config_path(),
             "layers",
             "no layer has a `banned-packages` list",
             SLUG,
@@ -459,7 +468,7 @@ fn l3_with_no_layers_table_exits_2_and_names_the_key() {
     assert_stops(
         &output,
         &[
-            ".proctor/config.toml",
+            &config_path(),
             "no layer has a `banned-packages` list",
         ],
     );
@@ -517,7 +526,7 @@ fn an_entry_that_matches_no_import_in_any_checked_file_exits_2_and_names_the_lay
     assert_stops(
         &output,
         &[
-            ".proctor/config.toml",
+            &config_path(),
             "layers.domain.banned-packages",
             "\"sqlxx\"",
             "matches no import in any checked file",
