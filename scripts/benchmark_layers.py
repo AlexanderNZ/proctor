@@ -15,9 +15,9 @@ It uses the standard library only. DIRECTORY must not exist, or must be empty.
 The script runs `git init` there, because `proctor check` reads the files that
 git would commit.
 
-The tree holds no violation of its map. No import goes up to a higher layer, so
-`proctor check` has no finding to print and the time it takes is the time of the
-work.
+The tree holds no violation of its map. No import goes up to a higher layer, and
+no file of the `domain` layer imports a package that the layer bans, so `proctor
+check` has no finding to print and the time it takes is the time of the work.
 """
 
 from __future__ import annotations
@@ -37,6 +37,18 @@ FILES_IN_LAYER: list[int] = [63, 63, 63, 63, 62, 62, 62, 62]
 SAME_LAYER_IMPORTS: int = 3
 LOWER_LAYER_IMPORTS: int = 4
 LIBRARY_IMPORTS: int = 3
+
+# The layer that bans packages, and the packages it bans: one list for all four languages, each
+# name written as its language writes it. The files of the layer import no banned package, and
+# the files of the other layers do, so each name matches an import somewhere in the tree.
+BANNING_LAYER: str = "domain"
+BANNED_PACKAGES: list[str] = [
+    "Microsoft.EntityFrameworkCore",
+    "express",
+    "jakarta.persistence",
+    "org.springframework",
+    "tokio",
+]
 
 LAYERS_PACK_LINE: str = 'layers = { level = "required", reviewed = 3 }'
 
@@ -172,8 +184,15 @@ def pick_targets(language: str, source: FileRef) -> list[FileRef]:
     return chosen
 
 
+def is_banned(library: str) -> bool:
+    """True when a name of `BANNED_PACKAGES` bans the library: it is that name or is under it."""
+    return any(library == name or library.startswith((f"{name}.", f"{name}/", f"{name}::")) for name in BANNED_PACKAGES)
+
+
 def pick_libraries(language: str, source: FileRef) -> list[str]:
     names = LIBRARIES[language]
+    if LAYERS[source[0]] == BANNING_LAYER:
+        names = [name for name in names if not is_banned(name)]
     start = number(language, source, "library", modulus=len(names))
     return [names[(start + offset) % len(names)] for offset in range(LIBRARY_IMPORTS)]
 
@@ -222,7 +241,11 @@ def layer_map() -> str:
     for position, layer in enumerate(LAYERS):
         paths = ", ".join(f'"{ROOTS[language]}/{layer}/**"' for language in ROOTS)
         below = ", ".join(f'"{lower}"' for lower in LAYERS[position + 1 :])
-        blocks.append(f"[layers.{layer}]\npaths = [{paths}]\nmay-import = [{below}]\n")
+        banned = ""
+        if layer == BANNING_LAYER:
+            names = ", ".join(f'"{name}"' for name in BANNED_PACKAGES)
+            banned = f"banned-packages = [{names}]\n"
+        blocks.append(f"[layers.{layer}]\npaths = [{paths}]\nmay-import = [{below}]\n{banned}")
     return "\n".join(blocks)
 
 
