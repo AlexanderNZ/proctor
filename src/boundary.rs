@@ -321,6 +321,22 @@ pub struct Tsconfig {
 /// reads nothing else from it.
 pub const ALIAS_KEY_TEXT: &str = "\"paths\"";
 
+/// True when the file at `path` is a `tsconfig*.json`: its name starts with `tsconfig` and ends
+/// with `.json`.
+#[must_use]
+pub fn is_tsconfig(path: &str) -> bool {
+    let name = path.rsplit_once('/').map_or(path, |(_, name)| name);
+    name.strip_prefix("tsconfig")
+        .is_some_and(|rest| rest.strip_suffix(".json").is_some())
+}
+
+/// True when the bytes of a `tsconfig` hold [`ALIAS_KEY_TEXT`].
+#[must_use]
+pub fn sets_paths(bytes: &[u8]) -> bool {
+    let key = ALIAS_KEY_TEXT.as_bytes();
+    bytes.windows(key.len()).any(|window| window == key)
+}
+
 /// The `tsconfig*.json` files among `files` that cover a checked TypeScript file in a layer of
 /// `map`: the file sits in the folder of the `tsconfig` or below it. `check.exclude` does not
 /// apply to a `tsconfig`, but it does to the TypeScript file, because proctor reads the imports
@@ -351,13 +367,10 @@ pub fn tsconfigs_over_layers(
     files
         .iter()
         .filter_map(|file| {
-            let (folder, name) = file.rsplit_once('/').unwrap_or(("", file));
-            let is_tsconfig = name
-                .strip_prefix("tsconfig")
-                .is_some_and(|rest| rest.strip_suffix(".json").is_some());
-            if !is_tsconfig {
+            if !is_tsconfig(file) {
                 return None;
             }
+            let folder = file.rsplit_once('/').map_or("", |(folder, _)| folder);
             first_file_below
                 .get(folder)
                 .map(|typescript_file| Tsconfig {

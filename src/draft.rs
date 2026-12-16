@@ -6,6 +6,7 @@
 //! into the text, and takes no input but those two. [`run`] finds both in the repository.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
 use std::path::Path;
 
 use crate::boundary;
@@ -56,27 +57,152 @@ pub fn run(cwd: &Path) -> Report {
         Ok(sources) => sources,
         Err(error) => return Report::failed(&error),
     };
+    let tsconfigs = match tsconfigs_with_paths(&top_level, &files) {
+        Ok(tsconfigs) => tsconfigs,
+        Err(error) => return Report::failed(&error),
+    };
+    let java_and_csharp = files
+        .iter()
+        .filter(|file| {
+            matches!(
+                Language::of_path(file),
+                Some(Language::Java | Language::CSharp)
+            ) && !exclude.matches(file)
+        })
+        .count();
     Report {
-        stdout: draft(&files, &sources),
+        stdout: draft(&files, &sources, java_and_csharp, &tsconfigs),
         stderr: String::new(),
         exit_code: 0,
+    }
+}
+
+/// The `tsconfig*.json` files of `files` that hold the key `"paths"` and sit in the folder of a
+/// TypeScript file, or above it, in byte order of their paths. `check.exclude` does not apply to
+/// a `tsconfig`: it is not a source file.
+fn tsconfigs_with_paths(top_level: &Path, files: &[String]) -> Result<Vec<String>, String> {
+    let typescript: Vec<&String> = files.iter().filter(|file| is_typescript(file)).collect();
+    let mut found = Vec::new();
+    for file in files.iter().filter(|file| boundary::is_tsconfig(file)) {
+        let folder = folder_of(file);
+        if !typescript.iter().any(|path| is_under(path, folder)) {
+            continue;
+        }
+        let bytes = fs::read(top_level.join(file))
+            .map_err(|error| format!("{file}: cannot read the file: {error}"))?;
+        if boundary::sets_paths(&bytes) {
+            found.push(file.clone());
+        }
+    }
+    found.sort();
+    Ok(found)
+}
+
+/// True for a file of a TypeScript language, which a `tsconfig` covers.
+fn is_typescript(file: &str) -> bool {
+    matches!(
+        Language::of_path(file),
+        Some(Language::TypeScript | Language::Tsx)
+    )
+}
+
+/// The folder that holds `file`, from the top of the repository: empty for the top itself.
+fn folder_of(file: &str) -> &str {
+    file.rsplit_once('/').map_or("", |(folder, _)| folder)
+}
+
+/// True when `file` is in `folder` or below it. The empty folder is the top of the repository.
+fn is_under(file: &str, folder: &str) -> bool {
+    folder.is_empty()
+        || file
+            .strip_prefix(folder)
+            .is_some_and(|rest| rest.starts_with('/'))
+}
+
+/// A TypeScript file that a `tsconfig` with `"paths"` covers. The draft leaves it out: its imports
+/// may use aliases that proctor cannot follow.
+#[derive(Debug, Clone)]
+struct AliasedFile {
+    path: String,
+    /// The folders of the `tsconfig` files with `"paths"` that cover the file, in byte order.
+    tsconfig_folders: Vec<String>,
+}
+
+impl AliasedFile {
+    /// The TypeScript files of `files` that one of `tsconfigs` covers.
+    fn of(files: &[String], tsconfigs: &[String]) -> Vec<Self> {
+        let folders: BTreeSet<&str> = tsconfigs.iter().map(|path| folder_of(path)).collect();
+        files
+            .iter()
+            .filter(|file| is_typescript(file))
+            .filter_map(|file| {
+                let covering: Vec<String> = folders
+                    .iter()
+                    .filter(|folder| is_under(file, folder))
+                    .map(|folder| (*folder).to_owned())
+                    .collect();
+                (!covering.is_empty()).then(|| Self {
+                    path: file.clone(),
+                    tsconfig_folders: covering,
+                })
+            })
+            .collect()
+    }
+
+    /// The `except` glob that takes this file out of a layer whose folder is `layer_folder`, for
+    /// each `tsconfig` that covers it: all the files with this file's ending, from the folder of
+    /// the `tsconfig` when that is inside the layer's folder, and from the layer's folder when
+    /// the `tsconfig` is above it.
+    fn globs(&self, layer_folder: &str) -> Vec<String> {
+        let ending = self.path.rsplit_once('.').map_or("", |(_, ending)| ending);
+        self.tsconfig_folders
+            .iter()
+            .map(|folder| {
+                let from = if is_under(folder, layer_folder) {
+                    folder.as_str()
+                } else {
+                    layer_folder
+                };
+                if from.is_empty() {
+                    format!("**/*.{ending}")
+                } else {
+                    format!("{}/**/*.{ending}", glob_of(from))
+                }
+            })
+            .collect()
     }
 }
 
 /// The text of the draft. `files` is every file that git would commit, and `sources` the
 /// checked Rust and TypeScript files among them. The draft covers the sources, and each file
 /// that one of them imports (a JavaScript file, or a file that `check.exclude` skips), so that no
-/// import of the draft leads outside the map.
-fn draft(files: &[String], sources: &[Source]) -> String {
+/// import of the draft leads outside the map. `java_and_csharp` is the number of checked Java and
+/// C# files, which the draft leaves out, and `tsconfigs` the `tsconfig*.json` files with
+/// `"paths"` (the TypeScript files under them are left out too).
+fn draft(
+    files: &[String],
+    sources: &[Source],
+    java_and_csharp: usize,
+    tsconfigs: &[String],
+) -> String {
     let file_set: BTreeSet<String> = files.iter().cloned().collect();
-    let mut covered: BTreeSet<&str> = sources.iter().map(|source| source.path.as_str()).collect();
-    let mut arrows: Vec<(&str, &str)> = Vec::new();
-    let targets: Vec<(&Source, Vec<String>)> = sources
+    let aliased = AliasedFile::of(files, tsconfigs);
+    let left_out: BTreeSet<&str> = aliased.iter().map(|file| file.path.as_str()).collect();
+    let drafted: Vec<&Source> = sources
         .iter()
-        .map(|source| (source, boundary::followed_targets(source, &file_set)))
+        .filter(|source| !left_out.contains(source.path.as_str()))
+        .collect();
+    let mut covered: BTreeSet<&str> = drafted.iter().map(|source| source.path.as_str()).collect();
+    let mut arrows: Vec<(&str, &str)> = Vec::new();
+    let targets: Vec<(&Source, Vec<String>)> = drafted
+        .iter()
+        .map(|source| (*source, boundary::followed_targets(source, &file_set)))
         .collect();
     for (source, targets) in &targets {
         for target in targets {
+            if left_out.contains(target.as_str()) {
+                continue;
+            }
             // The target is one of `files`: find the copy that the set owns, for its lifetime.
             if let Some(file) = file_set.get(target) {
                 let _ = covered.insert(file);
@@ -85,7 +211,7 @@ fn draft(files: &[String], sources: &[Source]) -> String {
         }
     }
 
-    let places = Places::of(&covered, &file_set);
+    let places = Places::of(&covered, &file_set, aliased.clone());
     let layers = places.layers();
     let imports = places.imports(&arrows);
     let table = |layer: &DraftLayer| layer.render(&imports);
@@ -95,7 +221,8 @@ fn draft(files: &[String], sources: &[Source]) -> String {
         "# proctor layers draft: {}, with the imports as they are today.\n{FIXED_LINES}",
         counted(layers.len(), "layer", "layers")
     );
-    for line in review_lines(&layers) {
+    let alias_lines = alias_review_lines(&aliased, tsconfigs);
+    for line in review_lines(&layers, java_and_csharp, alias_lines) {
         text.push_str(&line);
         text.push('\n');
     }
@@ -112,14 +239,19 @@ fn counted(count: usize, one: &str, many: &str) -> String {
 }
 
 /// The `# review:` lines of the top of the draft, in the order of the design's table, each one
-/// without a line break.
-fn review_lines(layers: &[DraftLayer]) -> Vec<String> {
-    if layers.is_empty() {
-        return vec![
-            "# review: no Rust or TypeScript files, so there is nothing to draft.".to_owned(),
-        ];
-    }
+/// without a line break. `java_and_csharp` is the number of Java and C# files that the draft
+/// leaves out, and `alias_lines` the lines about `tsconfig` files with `"paths"`.
+fn review_lines(
+    layers: &[DraftLayer],
+    java_and_csharp: usize,
+    alias_lines: Vec<String>,
+) -> Vec<String> {
     let mut lines = Vec::new();
+    if layers.is_empty() && alias_lines.is_empty() {
+        lines.push(
+            "# review: no Rust or TypeScript files, so there is nothing to draft.".to_owned(),
+        );
+    }
     if layers.len() == 1 {
         lines.push(
             "# review: one layer only. A map needs two, and proctor doesn't invent folders."
@@ -145,7 +277,53 @@ fn review_lines(layers: &[DraftLayer]) -> Vec<String> {
             ));
         }
     }
+    match java_and_csharp {
+        0 => {}
+        1 => lines.push(
+            "# review: 1 Java or C# file isn't in this draft. Its layer is written by hand."
+                .to_owned(),
+        ),
+        count => lines.push(format!(
+            "# review: {count} Java and C# files aren't in this draft. Their layers are written by hand."
+        )),
+    }
+    lines.extend(alias_lines);
     lines
+}
+
+/// The `# review:` line of each of `tsconfigs`, in byte order of the paths. Each `tsconfig`
+/// covers at least one TypeScript file of `aliased`: [`tsconfigs_with_paths`] gives no other.
+fn alias_review_lines(aliased: &[AliasedFile], tsconfigs: &[String]) -> Vec<String> {
+    let mut paths: Vec<&String> = tsconfigs.iter().collect();
+    paths.sort();
+    paths
+        .into_iter()
+        .map(|tsconfig| {
+            let folder = folder_of(tsconfig);
+            let count = aliased
+                .iter()
+                .filter(|file| is_under(&file.path, folder))
+                .count();
+            let (number, verb) = match count {
+                1 => ("1 TypeScript file".to_owned(), "isn't"),
+                many => (format!("{many} TypeScript files"), "aren't"),
+            };
+            format!(
+                "# review: {tsconfig} sets \"paths\", so the {number} under {} {verb} in this draft. proctor can't follow path aliases yet.",
+                spoken_folder(folder)
+            )
+        })
+        .collect()
+}
+
+/// How a `# review:` line says where `folder` is: the folder with a `/`, or `the top of the
+/// repository` for the empty folder.
+fn spoken_folder(folder: &str) -> String {
+    if folder.is_empty() {
+        "the top of the repository".to_owned()
+    } else {
+        format!("{folder}/")
+    }
 }
 
 /// A source root: the nearest folder named `src` above a file, or the top of the repository
@@ -205,11 +383,7 @@ impl Root {
 
     /// How a `# review:` line says where the root is.
     fn spoken(&self) -> String {
-        if self.0.is_empty() {
-            "the top of the repository".to_owned()
-        } else {
-            format!("{}/", self.0)
-        }
+        spoken_folder(&self.0)
     }
 }
 
@@ -267,12 +441,16 @@ struct Places {
     names: BTreeMap<LayerKey, String>,
     /// The number of files directly in each root, less the first files that moved to a folder.
     in_root: BTreeMap<Root, usize>,
+    /// The source roots that hold a file of the draft.
+    roots: BTreeSet<Root>,
+    /// The TypeScript files that the draft leaves out, which a layer's `except` must take out.
+    aliased: Vec<AliasedFile>,
 }
 
 impl Places {
     /// Place each file of `covered`. `files` is every file that git would commit: the first file
     /// of a module is one of them, also when it is not in `covered`.
-    fn of(covered: &BTreeSet<&str>, files: &BTreeSet<String>) -> Self {
+    fn of(covered: &BTreeSet<&str>, files: &BTreeSet<String>, aliased: Vec<AliasedFile>) -> Self {
         let mut layer_of: BTreeMap<String, LayerKey> = covered
             .iter()
             .map(|file| ((*file).to_owned(), LayerKey::of(file)))
@@ -301,12 +479,15 @@ impl Places {
             *in_root.entry(key.root.clone()).or_default() += 1;
         }
         let keys: BTreeSet<LayerKey> = layer_of.values().cloned().collect();
+        let roots: BTreeSet<Root> = keys.iter().map(|key| key.root.clone()).collect();
         let names = names_of(&keys, &first_files);
         Self {
             layer_of,
             first_files,
             names,
             in_root,
+            roots,
+            aliased,
         }
     }
 
@@ -323,14 +504,31 @@ impl Places {
 
     /// The layer of `key`, with the name `name`.
     fn layer(&self, key: &LayerKey, name: &str) -> DraftLayer {
-        // Only the layer of the files directly in a root has an `except`: the first files of the
-        // folders of the root, which are in the layers of those folders.
-        let except: BTreeSet<String> = self
+        // The layer of the files directly in a root takes out the first files of the folders of
+        // the root, which are in the layers of those folders.
+        let mut except: BTreeSet<String> = self
             .first_files
             .iter()
             .filter(|(folder, _)| key.folder.is_none() && folder.root == key.root)
             .map(|(_, file)| glob_of(file))
             .collect();
+        let folder = match &key.folder {
+            Some(folder) => key.root.join(folder),
+            None => key.root.0.clone(),
+        };
+        // A folder takes out each source root inside it, so that no file is in two layers.
+        let nested = self.nested_roots(key, &folder);
+        except.extend(nested.iter().map(|root| format!("{}/**", glob_of(root))));
+        // And each TypeScript file that the draft leaves out, which that root does not hold.
+        for file in &self.aliased {
+            let in_layer = match key.folder {
+                Some(_) => is_under(&file.path, &folder),
+                None => folder_of(&file.path) == folder,
+            };
+            if in_layer && !nested.iter().any(|root| is_under(&file.path, root)) {
+                except.extend(file.globs(&folder));
+            }
+        }
         DraftLayer {
             key: key.clone(),
             name: name.to_owned(),
@@ -338,6 +536,29 @@ impl Places {
             except: except.into_iter().collect(),
             files_in_root: self.in_root.get(&key.root).copied().unwrap_or(0),
         }
+    }
+
+    /// The source roots inside the folder `folder` of the layer `key`, less those inside another
+    /// one of them. Only a layer of a folder has any.
+    fn nested_roots(&self, key: &LayerKey, folder: &str) -> Vec<&str> {
+        if key.folder.is_none() {
+            return Vec::new();
+        }
+        let inside: Vec<&str> = self
+            .roots
+            .iter()
+            .map(|root| root.0.as_str())
+            .filter(|root| is_under(root, folder))
+            .collect();
+        inside
+            .iter()
+            .filter(|root| {
+                !inside
+                    .iter()
+                    .any(|other| other != *root && is_under(root, other))
+            })
+            .copied()
+            .collect()
     }
 
     /// For each layer, the names of the other layers that its files import, in the byte order of
