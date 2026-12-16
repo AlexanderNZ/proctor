@@ -150,7 +150,7 @@ A wrong map is the dangerous failure, because a check that silently matches noth
 | A missing `may-import` | See above |
 | An unknown key in `[layers.<name>]` | As everywhere else in the file |
 
-**A rule that would see nothing.** Checked for each rule that runs because the repository asked for it. Not for a rule that `[rules]` turns `off`, and not for a rule on trial: packs.md says a rule on trial never stops the run. L3 on trial where no layer has a list doesn't run, and prints the "waiting" line of packs.md, which ends `it needs banned-packages in at least one layer`. L2 on trial where a row below would stop it (no usable map, or imports it can't follow) doesn't run and prints no line. Its need isn't one key to write, so a "waiting" line couldn't name it. And the silence ends where it matters. Each of those rows also names L1, so when L1 runs, the same row stops the run with its error. And once `reviewed` reaches 2, L2 runs, and the row stops it too.
+**A rule that would see nothing.** Checked for each rule that runs because the repository asked for it. Not for a rule that `[rules]` turns `off`, and not for a rule on trial: packs.md says a rule on trial never stops the run. L3 on trial where no layer has a list doesn't run, and prints the "waiting" line of packs.md, which ends `it needs banned-packages in at least one layer`. L2 on trial where a row below would stop it (no usable map, or imports it can't follow) doesn't run and prints no line. Its need isn't one key to write, so a "waiting" line couldn't name it. And the silence ends where it matters. Each of those rows also names L1, so when L1 runs, the same row stops the run with its error. And once `reviewed` reaches 2, L2 runs, and the row stops it too. A `tsconfig*.json` that proctor can't read stops the run when a rule that the repository asked for runs. When only rules on trial run, it counts as one with a `"paths"` key, so L2 doesn't run and the run goes on.
 
 | What's wrong | Why |
 |---|---|
@@ -450,8 +450,11 @@ The first `hyperfine` run is the `core` only column of the table, and the second
 | Ticket | Hook call | `check`, `core` only | `check`, `core` and `layers` | Ratio |
 |---|---|---|---|---|
 | #54 L1 `no-undeclared-layer-import` | 41.5 ms ± 33.9 ms (median 26.3 ms) | 1.384 s ± 0.208 s | 1.439 s ± 0.144 s | 1.04 |
+| #56 L2 `no-layer-cycle` | 23.0 ms ± 6.9 ms | 3.100 s ± 0.335 s | 3.369 s ± 0.313 s | 1.09 |
 
 How the #54 row was measured: `cargo build --release` on an Apple M2 Pro laptop (10 cores, 32 GiB, macOS), then the four commands above, with `hyperfine` 2.0.0 (`-N --warmup 3 --runs 20`, mean ± standard deviation of the wall-clock time). The hook call is `proctor hook pre-tool` with a code-search call on stdin, in a copy of the `core` and `layers` benchmark repository whose configuration also holds one gate that denies the call (`hyperfine -N --warmup 10 --runs 200`). Other work ran on the machine (a load average of 11 to 20), so the wall-clock deviations are large. The CPU time of `check` is steadier: 0.784 s ± 0.041 s for `core` only and 0.845 s ± 0.026 s with `layers`, a ratio of 1.08, and the hook call takes 4.7 ms of CPU time. Both budgets pass.
+
+How the #56 row was measured: as the #54 row, on the same kind of laptop, with the `layers` pack at `reviewed = 3` in the benchmark repository, so L1 and L2 both run at `required` and the run holds no finding. The count line says 8,500 imports, 3,504 of them to another layer. Other work ran on the machine (a load average of 7 to 18), so the `core only` column is slower than in the #54 row, and only the ratio of the two columns is comparable. L2 adds one pass over the notes that L1 already made: the arrows of the layers, then a search for a way back for each arrow. Both budgets pass.
 
 How the work stays small:
 
