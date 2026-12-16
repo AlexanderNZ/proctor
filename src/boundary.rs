@@ -1,18 +1,22 @@
 //! The boundary rules: rules about where code is (docs/design/layers.md). They work in two
 //! passes, as "Speed" says. [`find`] reads the imports of each checked file in a layer once,
-//! and notes the file and the layer that each import leads to. Then each boundary rule that
-//! runs judges those notes. A file is read for this once, however many boundary rules run.
+//! and notes the file and the layer that each import leads to, and, for a rule that reads
+//! package names, the names that each import is written with. Then each boundary rule that
+//! runs judges those notes. A file is read for each kind of note once, however many boundary
+//! rules run.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use crate::check::Source;
 use crate::config::EnabledRule;
 use crate::finding::{Finding, Fingerprint};
 use crate::language::Language;
-use crate::layers::{LAYERS_KEY, Layer, LayerMap};
-use crate::rules::RuleKind;
-use crate::rust_imports::{crate_src_folder, rust_imports};
-use crate::typescript_imports::typescript_imports;
+use crate::layers::{LAYERS_KEY, Layer, LayerMap, entry_bans};
+use crate::package_imports::package_imports;
+use crate::pattern::first_line_width;
+use crate::rules::{Boundary, Reads, RuleKind};
+use crate::rust_imports::{crate_src_folder, rust_imports, rust_package_paths};
+use crate::typescript_imports::{is_relative, typescript_imports};
 use crate::words::{FilledWords, GapError};
 
 /// The code of a boundary rule: it judges the notes of the first pass, at the level of
@@ -20,10 +24,14 @@ use crate::words::{FilledWords, GapError};
 pub type Judge = for<'a> fn(&Notes<'a>, EnabledRule) -> Result<Vec<Finding<'a>>, GapError>;
 
 /// What the first pass notes for the boundary rules to judge.
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub struct Notes<'a> {
-    /// Each checked file in a layer, in the order of the sources, with its imports.
+    /// Each checked file in a layer, in the order of the sources, with its imports. It is empty
+    /// when no rule that follows imports runs.
     pub files: Vec<FileImports<'a>>,
+    /// Each checked file in a layer, in the order of the sources, with the names that its
+    /// imports are written with. It is empty when no rule that reads package names runs.
+    pub packages: Vec<FilePackages<'a>>,
 }
 
 impl Notes<'_> {
@@ -184,18 +192,88 @@ impl<'a> FileImports<'a> {
         words: FilledWords,
         fingerprint: Fingerprint,
     ) -> Finding<'a> {
-        Finding {
-            rule: entry.rule,
-            level: entry.level,
+        finding_at(
+            self.source,
+            entry,
+            (import.line, import.column, import.width),
             words,
-            path: self.source.path.as_str(),
-            line: import.line,
-            column: import.column,
-            width: import.width,
-            line_text: self.source.line(import.line),
             fingerprint,
-            allow_reason: None,
-        }
+        )
+    }
+}
+
+/// One checked file in a layer, and the names that its imports are written with, in source
+/// order (docs/design/layers.md, "L3 `no-banned-package-import`").
+#[derive(Debug)]
+pub struct FilePackages<'a> {
+    pub source: &'a Source,
+    /// The layer that holds the file.
+    pub layer: &'a Layer,
+    pub names: Vec<PackageName>,
+}
+
+/// The name that one import is written with, as its language writes it: `sqlx::Pool` in Rust,
+/// `jakarta.persistence.Entity` in Java, `lodash/fp` in TypeScript.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PackageName {
+    pub name: String,
+    /// The line where the name starts, counted from 1.
+    pub line: usize,
+    /// The column where the name starts, counted from 1 in characters.
+    pub column: usize,
+    /// How many characters of its first line the name covers, at least 1.
+    pub width: usize,
+    /// The name of the innermost function that holds the import, or `None`.
+    pub function: Option<String>,
+}
+
+impl<'a> FilePackages<'a> {
+    /// The finding of the rule of `entry` at `name`, one of this file's names, with the filled
+    /// `words`. The fingerprint is the check engine's: the rule, the file, the function around
+    /// the import and the name (docs/design/layers.md, "How a boundary finding reads").
+    #[must_use]
+    pub fn finding(
+        &self,
+        entry: EnabledRule,
+        name: &PackageName,
+        words: FilledWords,
+    ) -> Finding<'a> {
+        let fingerprint = Fingerprint::of(
+            entry.rule.id,
+            &self.source.path,
+            name.function.as_deref(),
+            &name.name,
+        );
+        finding_at(
+            self.source,
+            entry,
+            (name.line, name.column, name.width),
+            words,
+            fingerprint,
+        )
+    }
+}
+
+/// A finding of the rule of `entry` in `source`, at the (line, column, width) of `place`.
+fn finding_at<'a>(
+    source: &'a Source,
+    entry: EnabledRule,
+    place: (usize, usize, usize),
+    words: FilledWords,
+    fingerprint: Fingerprint,
+) -> Finding<'a> {
+    let (line, column, width) = place;
+    Finding {
+        rule: entry.rule,
+        level: entry.level,
+        words,
+        path: source.path.as_str(),
+        line,
+        column,
+        width,
+        line_text: source.line(line),
+        fingerprint,
+        allow_reason: None,
     }
 }
 
@@ -290,24 +368,31 @@ pub fn tsconfigs_over_layers(
         .collect()
 }
 
-/// True when a boundary rule of `enabled` runs because the repository asked for it: it is not
-/// on trial. A rule on trial never stops the run (docs/design/layers.md, "A rule that would
-/// see nothing").
-#[must_use]
-pub fn asked(enabled: &[EnabledRule]) -> bool {
-    enabled
-        .iter()
-        .any(|entry| matches!(entry.rule.kind, RuleKind::Boundary(_)) && !entry.on_trial)
+/// True when `entry` is a boundary rule that reads what `reads` says.
+fn reads(entry: &EnabledRule, reads: Reads) -> bool {
+    matches!(entry.rule.kind, RuleKind::Boundary(boundary) if boundary.reads == reads)
 }
 
-/// True when a boundary rule of `enabled` runs. Every boundary rule so far follows imports,
-/// so the rows of "A rule that would see nothing" for L1 and L2 are the rows of each of them.
+/// True when a boundary rule that follows imports (L1, L2) of `enabled` runs, on trial or not.
+/// Only such a rule needs the `tsconfig` files.
 #[must_use]
-pub fn runs(enabled: &[EnabledRule]) -> bool {
+pub fn follows_imports(enabled: &[EnabledRule]) -> bool {
+    enabled.iter().any(|entry| reads(entry, Reads::Imports))
+}
+
+/// True when a boundary rule that follows imports of `enabled` runs because the repository asked
+/// for it: it is not on trial. A rule on trial never stops the run (docs/design/layers.md, "A
+/// rule that would see nothing").
+#[must_use]
+pub fn asked_to_follow_imports(enabled: &[EnabledRule]) -> bool {
     enabled
         .iter()
-        .any(|entry| matches!(entry.rule.kind, RuleKind::Boundary(_)))
+        .any(|entry| reads(entry, Reads::Imports) && !entry.on_trial)
 }
+
+/// What a rule that reads package names waits for, in the "waiting" line of a rule on trial
+/// (docs/design/packs.md, "A rule that arrives later"): the words after `it needs`.
+const WAITING_FOR: &str = "banned-packages in at least one layer";
 
 /// The findings of the boundary rules of `enabled` in `sources`, the checked files, against
 /// `map`. `files` is every file that git would commit: an import's target is one of them,
@@ -315,13 +400,17 @@ pub fn runs(enabled: &[EnabledRule]) -> bool {
 /// be a target. `aliased` holds the `tsconfig` files with a `"paths"` key
 /// ([`tsconfigs_over_layers`]). No `allow` comment is applied.
 ///
-/// Nothing is read when no boundary rule runs.
+/// Nothing is read when no boundary rule runs. A rule that follows imports (L1, L2) and a rule
+/// that reads package names (L3) have rows of their own in "A rule that would see nothing", and
+/// each kind is read only when a rule of that kind runs.
 ///
 /// # Errors
 ///
-/// [`Stop::Blind`] when a boundary rule runs and would see nothing: the map is missing or has
-/// fewer than two layers, a `tsconfig` of `aliased` covers a layer file, or no import of any
-/// layer file leads to a file. [`Stop::Gap`] when the words of a rule and the values of its
+/// [`Stop::Blind`] when a boundary rule that the repository asked for would see nothing: for a
+/// rule that follows imports, the map is missing or has fewer than two layers, a `tsconfig` of
+/// `aliased` covers a layer file, or no import of any layer file leads to a file; for a rule
+/// that reads package names, no layer has a `banned-packages` entry, or an entry matches no
+/// import of any checked file. [`Stop::Gap`] when the words of a rule and the values of its
 /// findings do not fit together.
 pub fn find<'a>(
     enabled: &[EnabledRule],
@@ -330,28 +419,85 @@ pub fn find<'a>(
     files: &[String],
     aliased: &[Tsconfig],
 ) -> Result<Found<'a>, Stop> {
-    if !runs(enabled) {
-        return Ok(Found::default());
-    }
-    let judges: Vec<(EnabledRule, Judge)> = enabled
+    let judges: Vec<(EnabledRule, Boundary)> = enabled
         .iter()
         .filter_map(|entry| match entry.rule.kind {
-            RuleKind::Boundary(judge) => Some((*entry, judge)),
+            RuleKind::Boundary(boundary) => Some((*entry, boundary)),
             RuleKind::Pattern(_) | RuleKind::Allow => None,
         })
         .collect();
-    // A rule on trial never stops the run: where a row of "A rule that would see nothing" would
-    // stop the rules that the repository asked for, the rules on trial just do not run, and
-    // they say nothing. When no such rule runs, nothing is left to stop.
-    let asked: Vec<&str> = judges
+    let of_kind = |kind: Reads| -> Vec<EnabledRule> {
+        judges
+            .iter()
+            .filter(|(_, boundary)| boundary.reads == kind)
+            .map(|(entry, _)| *entry)
+            .collect()
+    };
+    let following = of_kind(Reads::Imports);
+    let naming = of_kind(Reads::PackageNames);
+
+    let mut notes = Notes::default();
+    let mut lines = Vec::new();
+    let mut running: Vec<EnabledRule> = Vec::new();
+    if !following.is_empty()
+        && let Some(followed) = follow(&following, sources, map, files, aliased)?
+    {
+        notes = followed;
+        running.extend(following);
+    }
+    if !naming.is_empty() {
+        match read_names(&naming, sources, map)? {
+            Names::Read(packages) => {
+                notes.packages = packages;
+                running.extend(naming);
+            }
+            Names::Waiting(waiting) => lines.extend(waiting),
+            Names::Silent => {}
+        }
+    }
+
+    let mut findings = Vec::new();
+    for entry in running {
+        let RuleKind::Boundary(boundary) = entry.rule.kind else {
+            continue;
+        };
+        findings.extend((boundary.judge)(&notes, entry)?);
+    }
+    if !notes.files.is_empty() {
+        lines.push(notes.counts().line());
+        lines.extend(notes.java_and_csharp_line());
+        lines.extend(notes.rust_crates_line());
+    }
+    Ok(Found { findings, lines })
+}
+
+/// The slugs of the rules of `group` that the repository asked for: the ones not on trial.
+/// A rule on trial never stops the run (docs/design/layers.md, "A rule that would see
+/// nothing"), so where a row would stop the rules that were asked for, the rules on trial just
+/// do not run, and they say nothing. When no rule was asked for, nothing is left to stop.
+fn asked_rules(group: &[EnabledRule]) -> Vec<&'static str> {
+    group
         .iter()
-        .filter(|(entry, _)| !entry.on_trial)
-        .map(|(entry, _)| entry.rule.id)
-        .collect();
+        .filter(|entry| !entry.on_trial)
+        .map(|entry| entry.rule.id)
+        .collect()
+}
+
+/// The first pass of the rules of `group` that follow imports, or `None` when the rules do not
+/// run because a row of "A rule that would see nothing" holds and every rule of `group` is on
+/// trial.
+fn follow<'a>(
+    group: &[EnabledRule],
+    sources: &'a [Source],
+    map: Option<&'a LayerMap>,
+    files: &[String],
+    aliased: &[Tsconfig],
+) -> Result<Option<Notes<'a>>, Stop> {
+    let asked = asked_rules(group);
     let rules = asked.join(", ");
     let halt = |stop: Stop| {
         if asked.is_empty() {
-            Ok(Found::default())
+            Ok(None)
         } else {
             Err(stop)
         }
@@ -371,14 +517,68 @@ pub fn find<'a>(
             counts.total(),
         )));
     }
-    let mut findings = Vec::new();
-    for (entry, judge) in judges {
-        findings.extend(judge(&notes, entry)?);
+    Ok(Some(notes))
+}
+
+/// What the rules that read package names get from the first pass.
+enum Names<'a> {
+    /// The names of each checked file in a layer.
+    Read(Vec<FilePackages<'a>>),
+    /// The rules are on trial and need a `banned-packages` entry that no layer has. The lines
+    /// say so, one for each rule.
+    Waiting(Vec<String>),
+    /// The rules do not run, and say nothing: a row would stop them and they are on trial.
+    Silent,
+}
+
+/// The first pass of the rules of `group` that read package names.
+fn read_names<'a>(
+    group: &[EnabledRule],
+    sources: &'a [Source],
+    map: Option<&'a LayerMap>,
+) -> Result<Names<'a>, Stop> {
+    let asked = asked_rules(group);
+    let rules = asked.join(", ");
+    let halt = |stop: Stop| {
+        if asked.is_empty() {
+            Ok(Names::Silent)
+        } else {
+            Err(stop)
+        }
+    };
+    let Some(map) = map.filter(|map| map.banned_entries().next().is_some()) else {
+        if asked.is_empty() {
+            return Ok(Names::Waiting(group.iter().map(waiting_line).collect()));
+        }
+        return Err(Stop::Blind(format!(
+            "{LAYERS_KEY}: no layer has a `banned-packages` list, so {rules} would see nothing; write `banned-packages = [\"<package>\"]` in the `[{LAYERS_KEY}.<name>]` table of each layer that must keep a package out"
+        )));
+    };
+    let (packages, seen) = collect_packages(sources, map);
+    if let Some((layer, entry)) = map.banned_entries().find(|(_, entry)| {
+        !seen
+            .iter()
+            .any(|(language, name)| entry_bans(entry, *language, name))
+    }) {
+        return halt(Stop::Blind(format!(
+            "{LAYERS_KEY}.{}.banned-packages: the entry {entry:?} matches no import in any checked file of the repository, in a layer or not, so {rules} would see nothing for it; a ban on a package that nobody imports is a typo, or a ban with nothing to guard. Write the name as the code writes it: with `.` in Java and C#, `/` in TypeScript and `::` in Rust",
+            layer.name
+        )));
     }
-    let mut lines = vec![counts.line()];
-    lines.extend(notes.java_and_csharp_line());
-    lines.extend(notes.rust_crates_line());
-    Ok(Found { findings, lines })
+    Ok(Names::Read(packages))
+}
+
+/// The "waiting" line of the rule of `entry`, which is on trial and needs something that the
+/// repository has not written yet (docs/design/packs.md, "A rule that arrives later").
+fn waiting_line(entry: &EnabledRule) -> String {
+    let pack = entry
+        .rule
+        .membership
+        .map_or("", |membership| membership.pack);
+    format!(
+        "proctor: {pack}: {} is on trial and isn't running yet; it needs {WAITING_FOR}",
+        entry.rule.id
+    )
 }
 
 /// The map when it holds two layers or more. A rule that compares layers has nothing to
@@ -440,7 +640,10 @@ fn collect<'a>(sources: &'a [Source], map: &'a LayerMap, files: &[String]) -> No
             imports,
         });
     }
-    Notes { files: noted }
+    Notes {
+        files: noted,
+        packages: Vec::new(),
+    }
 }
 
 /// One import as a reader gives it, before its target has a layer.
@@ -486,5 +689,72 @@ fn read_imports(source: &Source, files: &BTreeSet<String>) -> Vec<ReadImport> {
                 .collect()
         }
         Language::Java | Language::CSharp => Vec::new(),
+    }
+}
+
+/// The first pass of the rules that read package names: the names of each source in a layer, and
+/// every name of every source, in a layer or not, with the language that wrote it. The second
+/// is for the row of an entry that matches no import, which counts every checked file.
+fn collect_packages<'a>(
+    sources: &'a [Source],
+    map: &'a LayerMap,
+) -> (Vec<FilePackages<'a>>, HashSet<(Language, String)>) {
+    let no_files = BTreeSet::new();
+    let mut seen = HashSet::new();
+    let mut noted = Vec::new();
+    for source in sources {
+        let names = read_package_names(source, &no_files);
+        for name in &names {
+            let _ = seen.insert((source.language, name.name.clone()));
+        }
+        if let Some(layer) = map.layer_of(&source.path) {
+            noted.push(FilePackages {
+                source,
+                layer,
+                names,
+            });
+        }
+    }
+    (noted, seen)
+}
+
+/// The names that the imports of `source` are written with, in source order
+/// (docs/design/layers.md, "L3 `no-banned-package-import`"). `no_files` is the empty set of
+/// files: no name is followed to a file.
+fn read_package_names(source: &Source, no_files: &BTreeSet<String>) -> Vec<PackageName> {
+    match source.language {
+        Language::Rust => rust_package_paths(&source.text)
+            .into_iter()
+            .map(|found| PackageName {
+                name: found.path,
+                line: found.line,
+                column: found.column,
+                width: found.width,
+                function: found.function,
+            })
+            .collect(),
+        Language::TypeScript | Language::Tsx => {
+            typescript_imports(&source.path, &source.text, no_files)
+                .into_iter()
+                .filter(|import| !is_relative(&import.specifier))
+                .map(|import| PackageName {
+                    name: import.specifier,
+                    line: import.line,
+                    column: import.column,
+                    width: import.width,
+                    function: import.function,
+                })
+                .collect()
+        }
+        Language::Java | Language::CSharp => package_imports(&source.path, &source.text)
+            .into_iter()
+            .map(|import| PackageName {
+                width: first_line_width(&import.name),
+                name: import.name,
+                line: import.line,
+                column: import.column,
+                function: None,
+            })
+            .collect(),
     }
 }

@@ -1,0 +1,22 @@
+# The layer map of the TypeScript example repository of L3 `no-banned-package-import`
+# (docs/design/layers.md, "How boundary rules are tested"). The example test copies it to
+# `.proctor/config.toml`.
+#
+# Only L3 runs. The entry `lodash/fp` is longer than the entry `lodash`, so an import under
+# both is named by the longer one.
+
+[rules]
+no-banned-package-import = "required"
+
+[check]
+exclude = ["src/domain/generated.ts"]
+
+[layers.domain]
+paths = ["src/domain/**"]
+may-import = []
+banned-packages = ["@angular/core", "fs", "lodash", "lodash/fp", "react"]
+
+[layers.web]
+paths = ["src/web/**"]
+may-import = []
+banned-packages = ["jquery"]

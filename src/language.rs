@@ -46,6 +46,18 @@ impl Language {
         Self::CSharp,
     ];
 
+    /// The text between the parts of a package name as this language writes it, which L3 reads
+    /// to tell what a `banned-packages` entry bans (docs/design/layers.md, "L3
+    /// `no-banned-package-import`"): `.` in Java and C#, `/` in TypeScript and `::` in Rust.
+    #[must_use]
+    pub const fn package_separator(self) -> &'static str {
+        match self {
+            Self::Java | Self::CSharp => ".",
+            Self::TypeScript | Self::Tsx => "/",
+            Self::Rust => "::",
+        }
+    }
+
     /// The language of a source file, from its extension, or `None` for a file
     /// that proctor does not check.
     #[must_use]

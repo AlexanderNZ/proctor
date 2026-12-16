@@ -219,7 +219,7 @@ fn aliased_tsconfigs(
     let Some(map) = &settings.layers else {
         return Ok(Vec::new());
     };
-    if !boundary::runs(&settings.rules) {
+    if !boundary::follows_imports(&settings.rules) {
         return Ok(Vec::new());
     }
     let mut aliased = Vec::new();
@@ -228,7 +228,7 @@ fn aliased_tsconfigs(
             Ok(bytes) => bytes,
             // Only rules on trial run, and they never stop the run. A file that proctor cannot
             // read may hold the key, so the rules count it as aliased and do not run.
-            Err(_) if !boundary::asked(&settings.rules) => {
+            Err(_) if !boundary::asked_to_follow_imports(&settings.rules) => {
                 aliased.push(tsconfig);
                 continue;
             }

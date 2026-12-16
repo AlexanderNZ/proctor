@@ -1,0 +1,23 @@
+# The layer map of the Rust example repository of L3 `no-banned-package-import`
+# (docs/design/layers.md, "How boundary rules are tested"). The example test copies it to
+# `.proctor/config.toml`.
+#
+# Only L3 runs: a repository gets it by name in `[rules]`. Each entry of a list matches at
+# least one import of a checked file, as the design asks. The entry `rand::rngs` is longer
+# than the entry `rand`, so an import under both is named by the longer one.
+
+[rules]
+no-banned-package-import = "required"
+
+[check]
+exclude = ["src/domain/generated.rs"]
+
+[layers.domain]
+paths = ["src/domain/**"]
+may-import = []
+banned-packages = ["http", "rand", "rand::rngs", "sqlx", "tokio"]
+
+[layers.web]
+paths = ["src/web/**"]
+may-import = []
+banned-packages = ["axum"]

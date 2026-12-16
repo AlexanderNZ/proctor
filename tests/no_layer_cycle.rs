@@ -26,8 +26,8 @@ const EXPECT: &str = "// proctor: expect";
 
 const SLUG: &str = "no-layer-cycle";
 
-/// The note about a rule on trial, for the pack `layers` reviewed at edition 1.
-const TRIAL_NOTE: &str = "proctor: layers is at edition 2 and you reviewed edition 1. On trial, running report-only: no-layer-cycle. See its findings with `proctor check --include-report-only`, then set packs.layers.reviewed = 2";
+/// The note about the rules on trial, for the pack `layers` reviewed at edition 1: L2 and L3.
+const TRIAL_NOTE: &str = "proctor: layers is at edition 3 and you reviewed edition 1. On trial, running report-only: no-layer-cycle, no-banned-package-import. See its findings with `proctor check --include-report-only`, then set packs.layers.reviewed = 3";
 
 /// The words of a finding for the arrow from `from` to `to`, and the way back `cycle`.
 fn arrow(from: &str, to: &str, cycle: &str) -> String {
@@ -863,7 +863,17 @@ fn a_rules_line_beats_the_pack_for_a_rule_on_trial_and_the_note_stops_listing_it
             Vec::<String>::new(),
             "{word}"
         );
-        assert!(!stderr(&output).contains("On trial"), "{word}");
+        // The note stays for L3, which is still on trial, and no longer lists L2.
+        let notes: Vec<String> = stderr(&output)
+            .lines()
+            .filter(|line| line.contains("On trial"))
+            .map(str::to_owned)
+            .collect();
+        assert_eq!(
+            notes,
+            ["proctor: layers is at edition 3 and you reviewed edition 1. On trial, running report-only: no-banned-package-import. See its findings with `proctor check --include-report-only`, then set packs.layers.reviewed = 3"],
+            "{word}"
+        );
     }
 }
 

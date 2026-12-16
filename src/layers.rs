@@ -24,9 +24,12 @@ const EXCEPT_KEY: &str = "except";
 /// The key of a layer that says which layers it may import.
 const MAY_IMPORT_KEY: &str = "may-import";
 
+/// The key of a layer that lists the packages that its files may not import (L3).
+const BANNED_PACKAGES_KEY: &str = "banned-packages";
+
 /// The keys that a layer holds. This is the one list: the check and the message of an
 /// unknown key both read it.
-const LAYER_KEYS: &[&str] = &[PATHS_KEY, EXCEPT_KEY, MAY_IMPORT_KEY];
+const LAYER_KEYS: &[&str] = &[PATHS_KEY, EXCEPT_KEY, MAY_IMPORT_KEY, BANNED_PACKAGES_KEY];
 
 /// The word of `may-import` that means every layer. No layer may have this name.
 const ANY: &str = "any";
@@ -53,9 +56,33 @@ pub struct Layer {
     /// The `except` globs as written, in the order of `except`, for a message.
     pub except_globs: Vec<String>,
     pub may_import: MayImport,
+    /// The packages that the layer's files may not import, each one as the code writes it:
+    /// an entry bans its own name and everything under it. Empty when the layer has no list.
+    pub banned_packages: Vec<String>,
+}
+
+/// True when `entry`, a name of `banned-packages`, bans `name`, a name as `language` writes it:
+/// the name is the entry, or it starts with the entry and the separator of the language
+/// (docs/design/layers.md, "L3 `no-banned-package-import`"). There are no wildcards.
+#[must_use]
+pub fn entry_bans(entry: &str, language: Language, name: &str) -> bool {
+    name.strip_prefix(entry).is_some_and(|rest| {
+        rest.is_empty() || rest.starts_with(language.package_separator())
+    })
 }
 
 impl Layer {
+    /// The entry of `banned-packages` that bans `name`, a name as `language` writes it, or
+    /// `None` when none does. When two entries ban it, the longer one wins.
+    #[must_use]
+    pub fn banning_entry(&self, language: Language, name: &str) -> Option<&str> {
+        self.banned_packages
+            .iter()
+            .filter(|entry| entry_bans(entry, language, name))
+            .max_by_key(|entry| entry.len())
+            .map(String::as_str)
+    }
+
     /// True when `file` is in the layer: its path matches a `paths` glob and no `except` glob.
     fn holds(&self, file: &str) -> bool {
         self.paths.is_match(file) && !self.except.is_match(file)
@@ -125,8 +152,8 @@ impl LayerMap {
     /// digits, `-` and `_`, holds a key besides `paths`, `except` and `may-import`, has no
     /// `paths` or an empty list of them, has a glob that is not valid, is absolute, holds
     /// `..` or is empty (in `paths` or in `except`), has no `may-import`, or has one that
-    /// is not a list of layer names or the word `any`; or when a `may-import` entry names
-    /// no layer.
+    /// is not a list of layer names or the word `any`, or has a `banned-packages` that is not a
+    /// list of text; or when a `may-import` entry names no layer.
     pub fn from_value(value: &toml::Value) -> Result<Self, String> {
         let Some(table) = value.as_table() else {
             return Err(format!(
@@ -165,6 +192,17 @@ impl LayerMap {
         }
         let layer_of = self.layer_of_each(files)?;
         first_files_beside_layer_folders(files, &layer_of)
+    }
+
+    /// Every entry of every `banned-packages` list, with the layer that holds it, in the order
+    /// of the layers and then of each list.
+    pub fn banned_entries(&self) -> impl Iterator<Item = (&Layer, &str)> {
+        self.layers.iter().flat_map(|layer| {
+            layer
+                .banned_packages
+                .iter()
+                .map(move |entry| (layer, entry.as_str()))
+        })
     }
 
     /// The layer that holds `file`, a path from the top of the repository with `/` between
@@ -277,6 +315,7 @@ fn read_layer(name: &str, value: &toml::Value) -> Result<Layer, String> {
     })?;
     let (except, except_globs) = globs(&at, EXCEPT_KEY, table.get(EXCEPT_KEY))?.unwrap_or_default();
     let may_import = may_import(&at, table.get(MAY_IMPORT_KEY))?;
+    let banned_packages = banned_packages(&at, table.get(BANNED_PACKAGES_KEY))?;
     Ok(Layer {
         name: name.to_owned(),
         paths,
@@ -284,6 +323,24 @@ fn read_layer(name: &str, value: &toml::Value) -> Result<Layer, String> {
         except,
         except_globs,
         may_import,
+        banned_packages,
+    })
+}
+
+/// The `banned-packages` of a layer: a list of names, each one text. A layer with no key has
+/// no list.
+fn banned_packages(at: &str, value: Option<&toml::Value>) -> Result<Vec<String>, String> {
+    let Some(value) = value else {
+        return Ok(Vec::new());
+    };
+    let names: Option<Vec<String>> = value.as_array().and_then(|names| {
+        names
+            .iter()
+            .map(|name| name.as_str().map(str::to_owned))
+            .collect()
+    });
+    names.ok_or_else(|| {
+        format!("{at}.{BANNED_PACKAGES_KEY}: must be a list of package names, each one text")
     })
 }
 

@@ -19,7 +19,7 @@ const CORE_HEAD: &str = "core (edition 2): any code in a supported language\n  n
 
 /// The `found` line of `core`, the block of `layers` when it is off, and the closing line of the
 /// output, as the designs give them (docs/design/layers.md, "The `layers` pack").
-const CORE_TAIL: &str = "  found: nothing to set up\n\nlayers (edition 2): a repository that names its layers\n  needs: [layers]\n  here: off\n  found: not counted yet\n\nA maintainer switches a pack on in .proctor/config.toml. proctor never does. An agent shows this list to the maintainer.\n";
+const CORE_TAIL: &str = "  found: nothing to set up\n\nlayers (edition 3): a repository that names its layers\n  needs: [layers]\n  here: off\n  found: not counted yet\n\nA maintainer switches a pack on in .proctor/config.toml. proctor never does. An agent shows this list to the maintainer.\n";
 
 /// The whole output of `proctor packs` when the `here` line of `core` is `here`.
 fn core_output(here: &str) -> String {
@@ -137,7 +137,7 @@ core (edition 2): any code in a supported language
   here: on, level required, reviewed 1; on trial: no-catch-all
   found: nothing to set up
 
-layers (edition 2): a repository that names its layers
+layers (edition 3): a repository that names its layers
   needs: [layers]
   here: off
   found: not counted yet
@@ -159,9 +159,9 @@ core (edition 2): any code in a supported language
   here: off
   found: nothing to set up
 
-layers (edition 2): a repository that names its layers
+layers (edition 3): a repository that names its layers
   needs: [layers]
-  here: on, level flagged, reviewed 1; on trial: no-layer-cycle
+  here: on, level flagged, reviewed 1; on trial: no-layer-cycle, no-banned-package-import
   found: not counted yet
 
 A maintainer switches a pack on in .proctor/config.toml. proctor never does. An agent shows this list to the maintainer.

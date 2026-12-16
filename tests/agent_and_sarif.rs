@@ -758,6 +758,16 @@ const ONE_FINDING_SARIF: &str = r#"{
             },
             {
               "help": {
+                "markdown": "@explain:no-banned-package-import@",
+                "text": "@explain:no-banned-package-import@"
+              },
+              "id": "no-banned-package-import",
+              "shortDescription": {
+                "text": "a layer imports a package that its `banned-packages` list names"
+              }
+            },
+            {
+              "help": {
                 "markdown": "@explain:allow-needs-reason@",
                 "text": "@explain:allow-needs-reason@"
               },

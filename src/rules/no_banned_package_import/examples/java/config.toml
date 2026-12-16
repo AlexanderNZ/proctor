@@ -1,0 +1,23 @@
+# The layer map of the Java example repository of L3 `no-banned-package-import`
+# (docs/design/layers.md, "How boundary rules are tested"). The example test copies it to
+# `.proctor/config.toml`.
+#
+# Only L3 runs: L1 and L2 don't read Java imports. The entry `org.springframework.web` is
+# longer than the entry `org.springframework`, so an import under both is named by the longer
+# one.
+
+[rules]
+no-banned-package-import = "required"
+
+[check]
+exclude = ["src/main/java/com/example/orders/domain/Generated.java"]
+
+[layers.domain]
+paths = ["src/main/java/com/example/orders/domain/**"]
+may-import = []
+banned-packages = ["jakarta.persistence", "org.hibernate", "org.springframework", "org.springframework.web"]
+
+[layers.web]
+paths = ["src/main/java/com/example/orders/web/**"]
+may-import = []
+banned-packages = ["javax.servlet"]
