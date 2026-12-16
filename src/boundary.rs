@@ -255,13 +255,13 @@ impl<'a> FilePackages<'a> {
 }
 
 /// A finding of the rule of `entry` in `source`, at the (line, column, width) of `place`.
-fn finding_at<'a>(
-    source: &'a Source,
+fn finding_at(
+    source: &Source,
     entry: EnabledRule,
     place: (usize, usize, usize),
     words: FilledWords,
     fingerprint: Fingerprint,
-) -> Finding<'a> {
+) -> Finding<'_> {
     let (line, column, width) = place;
     Finding {
         rule: entry.rule,

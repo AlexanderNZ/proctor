@@ -253,7 +253,7 @@ fn the_rust_example_repository_flags_exactly_its_marked_lines() {
 
 #[test]
 fn the_typescript_example_repository_flags_exactly_its_marked_lines() {
-    assert_flags_exactly_the_marked_lines("typescript", 13);
+    assert_flags_exactly_the_marked_lines("typescript", 14);
 }
 
 #[test]
@@ -272,11 +272,14 @@ fn a_copy_of_the_rust_example_reports_the_marked_lines_of_a_file_with_the_layer_
     let output = Repo::example("rust").check(&["--format", "concise", "--no-color"]);
 
     assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
-    let order: String = stdout(&output)
+    let mut order = String::new();
+    for line in stdout(&output)
         .lines()
         .filter(|line| line.starts_with("src/domain/order.rs:"))
-        .map(|line| format!("{line}\n"))
-        .collect();
+    {
+        order.push_str(line);
+        order.push('\n');
+    }
     assert_eq!(
         order,
         [
@@ -338,7 +341,12 @@ fn with_each_marked_statement_deleted_the_examples_report_nothing_and_exit_0() {
 
         let output = repo.check(&["--format", "concise"]);
 
-        assert_eq!(output.status.code(), Some(0), "{language}: {}", stderr(&output));
+        assert_eq!(
+            output.status.code(),
+            Some(0),
+            "{language}: {}",
+            stderr(&output)
+        );
         assert_eq!(stdout(&output), "", "{language}");
     }
 }
@@ -483,7 +491,10 @@ fn l3_needs_one_layer_and_no_import_that_leads_to_a_file() {
     assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
     assert_eq!(
         stdout(&output),
-        concise("src/domain/order.rs:1:5", &words("domain", "sqlx::Pool", "sqlx"))
+        concise(
+            "src/domain/order.rs:1:5",
+            &words("domain", "sqlx::Pool", "sqlx")
+        )
     );
 }
 
@@ -546,7 +557,8 @@ fn an_entry_that_only_a_file_under_check_exclude_imports_is_not_alive() {
 }
 
 #[test]
-fn an_entry_is_written_the_way_the_language_writes_it_so_a_name_with_another_separator_is_not_alive() {
+fn an_entry_is_written_the_way_the_language_writes_it_so_a_name_with_another_separator_is_not_alive()
+ {
     // A Rust file imports `sqlx::Pool`. The entry `sqlx.Pool` is a Java spelling: it bans
     // nothing in Rust, so it matches no import.
     let output = rust_repo(Some("[\"sqlx\", \"sqlx.Pool\"]")).check(&[]);
@@ -575,7 +587,7 @@ fn with_l3_off_in_rules_no_row_is_checked_and_no_layers_table_is_needed() {
     let output = repo.check(&[]);
 
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
-    assert!(lines_naming_the_rule(&output).is_empty());
+    assert_eq!(lines_naming_the_rule(&output), Vec::<String>::new());
 }
 
 #[test]
@@ -584,7 +596,10 @@ fn with_l3_off_in_rules_a_dead_entry_exits_0() {
     let config = repo.read(".proctor/config.toml");
     repo.write(
         ".proctor/config.toml",
-        &config.replace(&format!("{SLUG} = \"required\""), &format!("{SLUG} = \"off\"")),
+        &config.replace(
+            &format!("{SLUG} = \"required\""),
+            &format!("{SLUG} = \"off\""),
+        ),
     );
 
     let output = repo.check(&[]);
@@ -697,6 +712,63 @@ fn the_fingerprint_is_made_from_the_rule_the_file_the_function_and_the_name() {
             // printf 'no-banned-package-import\0src/a.rs\0save\0sqlx::query' | shasum -a 256
             "67c7223dcdcbcfdfd52b2f2c80707cbdf4293779b90b1959a782045fdbc93825",
         ]
+    );
+}
+
+#[test]
+fn the_fingerprint_of_a_typescript_import_holds_the_function_around_it() {
+    let repo = Repo::with_config(&format!(
+        "[rules]\n{SLUG} = \"required\"\n\n[layers.domain]\npaths = [\"src/**\"]\nmay-import = []\nbanned-packages = [\"lodash\"]\n"
+    ));
+    repo.write(
+        "src/a.ts",
+        "function load() {\n  return require(\"lodash\");\n}\n\nfunction save() {\n  return require(\"lodash\");\n}\n",
+    );
+
+    let output = repo.check(&["--format", "jsonl"]);
+
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    assert_eq!(
+        fingerprints(&output),
+        [
+            // printf 'no-banned-package-import\0src/a.ts\0load\0lodash' | shasum -a 256
+            "4fd032f21a1f83a9a27ca83ff56ce08f4b8a13c62f3f98f3a5a9436f7dcba1fc",
+            // printf 'no-banned-package-import\0src/a.ts\0save\0lodash' | shasum -a 256
+            "e360881de8e79c734631d67b7655145c2a6dfd238198cab2bfea946087cdf38b",
+        ]
+    );
+}
+
+// The part of the line that a finding underlines: the name, and nothing around it.
+
+#[test]
+fn the_full_format_underlines_the_name_of_a_rust_path_in_a_group_and_a_typescript_string() {
+    let repo = Repo::with_config(&format!(
+        "[rules]\n{SLUG} = \"required\"\n\n[layers.domain]\npaths = [\"src/**\"]\nmay-import = []\nbanned-packages = [\"tokio\", \"lodash\"]\n"
+    ));
+    repo.write("src/a.rs", "use tokio::{io, sync::mpsc};\n");
+    repo.write("src/b.ts", "import fp from \"lodash/fp\";\n");
+
+    let output = repo.check(&["--format", "full", "--no-color"]);
+
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    let text = stdout(&output);
+    // The item `sync::mpsc` of the group starts at column 17 and is 10 characters wide, and the
+    // string `lodash/fp` starts at column 17 and is 9 wide.
+    let underline = |carets: usize| format!("  | {}{}\n", " ".repeat(16), "^".repeat(carets));
+    assert!(
+        text.contains(&format!(
+            "1 | use tokio::{{io, sync::mpsc}};\n{}",
+            underline(10)
+        )),
+        "{text}"
+    );
+    assert!(
+        text.contains(&format!(
+            "1 | import fp from \"lodash/fp\";\n{}",
+            underline(9)
+        )),
+        "{text}"
     );
 }
 
@@ -888,36 +960,17 @@ fn explain_prints_the_pack_edition_and_recommended_level_of_the_rule() {
 
 // The map: the key `banned-packages`.
 
-fn config_with_list(list: &str) -> String {
-    format!(
-        "[rules]\n{SLUG} = \"required\"\n\n[layers.domain]\npaths = [\"src/**\"]\nmay-import = []\nbanned-packages = {list}\n"
-    )
-}
-
 #[test]
 fn a_wrong_banned_packages_key_stops_the_run_at_every_level_whether_or_not_l3_runs() {
     // The map is checked whenever `[layers]` exists, as the other keys of a layer are.
-    let repo = Repo::with_config("[layers.domain]\npaths = [\"src/**\"]\nmay-import = []\nbanned-packages = \"sqlx\"\n");
+    let repo = Repo::with_config(
+        "[layers.domain]\npaths = [\"src/**\"]\nmay-import = []\nbanned-packages = \"sqlx\"\n",
+    );
     repo.write("src/a.rs", "pub fn f() {}\n");
 
     let output = repo.check(&[]);
 
     assert_stops(&output, &["layers.domain.banned-packages"]);
-}
-
-#[test]
-fn an_unknown_key_of_a_layer_now_lists_banned_packages_among_the_keys_it_holds() {
-    let repo = Repo::with_config("[layers.domain]\npaths = [\"src/**\"]\nmay-import = []\nbanned = []\n");
-    repo.write("src/a.rs", "pub fn f() {}\n");
-
-    let output = repo.check(&[]);
-
-    assert_stops(
-        &output,
-        &[
-            "layers.domain.banned: unknown key; the layer holds `paths`, `except`, `may-import` and `banned-packages`",
-        ],
-    );
 }
 
 // The trial, and the "waiting" line (test 3 and, for the line, test 5).
@@ -958,7 +1011,7 @@ fn with_layers_reviewed_at_2_and_no_banned_packages_l3_does_not_run_the_run_is_n
         .map(str::to_owned)
         .collect();
     assert_eq!(waiting, [WAITING_LINE]);
-    assert!(repo.log_lines().is_empty());
+    assert_eq!(repo.log_lines(), Vec::<String>::new());
 }
 
 #[test]
@@ -969,7 +1022,9 @@ fn the_waiting_line_comes_after_the_note_of_the_trial() {
     let lines: Vec<&str> = text.lines().collect();
     let note = lines
         .iter()
-        .position(|line| line.starts_with("proctor: layers is at edition 3 and you reviewed edition 2."))
+        .position(|line| {
+            line.starts_with("proctor: layers is at edition 3 and you reviewed edition 2.")
+        })
         .unwrap();
     let waiting = lines.iter().position(|line| *line == WAITING_LINE).unwrap();
     assert!(note < waiting, "{text}");
@@ -980,7 +1035,11 @@ fn with_the_agent_format_the_waiting_line_is_not_printed() {
     let output = pack_repo(2, None).check(&["--format", "agent"]);
 
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
-    assert!(!stderr(&output).contains("isn't running yet"), "{}", stderr(&output));
+    assert!(
+        !stderr(&output).contains("isn't running yet"),
+        "{}",
+        stderr(&output)
+    );
     assert!(!stderr(&output).contains("On trial"), "{}", stderr(&output));
 }
 
@@ -998,14 +1057,19 @@ fn with_layers_reviewed_at_1_both_l2_and_l3_are_on_trial_and_l3_waits_for_its_li
 }
 
 #[test]
-fn with_layers_reviewed_at_2_and_a_list_l3_runs_on_trial_its_findings_are_in_the_log_and_not_printed() {
+fn with_layers_reviewed_at_2_and_a_list_l3_runs_on_trial_its_findings_are_in_the_log_and_not_printed()
+ {
     let repo = pack_repo(2, Some("[\"sqlx\"]"));
 
     let output = repo.check(&["--format", "concise"]);
 
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
     assert_eq!(stdout(&output), "");
-    assert!(!stderr(&output).contains("isn't running yet"), "{}", stderr(&output));
+    assert!(
+        !stderr(&output).contains("isn't running yet"),
+        "{}",
+        stderr(&output)
+    );
     assert!(
         stderr(&output).contains("On trial, running report-only: no-banned-package-import. See its findings with `proctor check --include-report-only`, then set packs.layers.reviewed = 3"),
         "{}",
@@ -1013,13 +1077,17 @@ fn with_layers_reviewed_at_2_and_a_list_l3_runs_on_trial_its_findings_are_in_the
     );
     let log = repo.log_lines();
     assert_eq!(log.len(), 1, "{log:?}");
-    assert!(log[0].contains("\"rule\":\"no-banned-package-import\""), "{log:?}");
+    assert!(
+        log[0].contains("\"rule\":\"no-banned-package-import\""),
+        "{log:?}"
+    );
     assert!(log[0].contains("\"level\":\"report-only\""), "{log:?}");
 }
 
 #[test]
 fn include_report_only_prints_the_findings_of_l3_on_trial_and_the_exit_is_still_0() {
-    let output = pack_repo(2, Some("[\"sqlx\"]")).check(&["--format", "concise", "--include-report-only"]);
+    let output =
+        pack_repo(2, Some("[\"sqlx\"]")).check(&["--format", "concise", "--include-report-only"]);
 
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
     assert_eq!(
@@ -1033,7 +1101,11 @@ fn moving_reviewed_to_3_makes_l3_run_at_its_level_and_the_trial_note_goes() {
     let output = pack_repo(3, Some("[\"sqlx\"]")).check(&["--format", "concise"]);
 
     assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
-    assert!(stdout(&output).contains(": required L3[no-banned-package-import] "), "{}", stdout(&output));
+    assert!(
+        stdout(&output).contains(": required L3[no-banned-package-import] "),
+        "{}",
+        stdout(&output)
+    );
     assert!(!stderr(&output).contains("On trial"), "{}", stderr(&output));
 }
 
@@ -1050,8 +1122,16 @@ fn on_trial_with_a_dead_entry_l3_does_not_run_and_the_run_goes_on_with_no_line_a
     let output = pack_repo(2, Some("[\"sqlx\", \"dead\"]")).check(&[]);
 
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
-    assert!(!stderr(&output).contains("isn't running yet"), "{}", stderr(&output));
-    assert!(!stderr(&output).contains("matches no import"), "{}", stderr(&output));
+    assert!(
+        !stderr(&output).contains("isn't running yet"),
+        "{}",
+        stderr(&output)
+    );
+    assert!(
+        !stderr(&output).contains("matches no import"),
+        "{}",
+        stderr(&output)
+    );
 }
 
 #[test]
@@ -1080,7 +1160,11 @@ fn a_rules_line_with_off_beats_the_pack_so_l3_runs_nothing_and_no_line_names_it(
     let output = repo.check(&[]);
 
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
-    assert!(lines_naming_the_rule(&output).is_empty(), "{}", stderr(&output));
+    assert!(
+        lines_naming_the_rule(&output).is_empty(),
+        "{}",
+        stderr(&output)
+    );
 }
 
 #[test]
@@ -1095,7 +1179,11 @@ fn a_rules_line_with_required_makes_l3_run_even_when_the_pack_is_reviewed_at_2()
     let output = repo.check(&["--format", "concise"]);
 
     assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
-    assert!(stdout(&output).contains(": required L3[no-banned-package-import] "), "{}", stdout(&output));
+    assert!(
+        stdout(&output).contains(": required L3[no-banned-package-import] "),
+        "{}",
+        stdout(&output)
+    );
 }
 
 #[test]

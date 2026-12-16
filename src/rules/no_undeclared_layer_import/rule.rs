@@ -5,7 +5,9 @@
 use crate::boundary::Notes;
 use crate::config::EnabledRule;
 use crate::finding::{Finding, Level};
-use crate::rules::{AgentWords, Boundary, CaseWords, LAYERS, Membership, Reads, RuleKind, RuleSpec};
+use crate::rules::{
+    AgentWords, Boundary, CaseWords, LAYERS, Membership, Reads, RuleKind, RuleSpec,
+};
 use crate::words::{FilledWords, GapError};
 
 /// The rule. Its own words are for a target in another layer: `{layer}` is the layer of the

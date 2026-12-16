@@ -1239,6 +1239,25 @@ macro_rules! m { () => { crate::a::W } }
     }
 
     #[test]
+    fn a_package_path_has_the_width_of_its_written_path_and_the_function_around_it() {
+        let source = "use tokio::{io, sync::mpsc};\nfn run() {\n    sqlx::query(\"x\");\n}\n";
+
+        let found: Vec<(String, usize, Option<String>)> = rust_package_paths(source)
+            .into_iter()
+            .map(|found| (found.path, found.width, found.function))
+            .collect();
+
+        assert_eq!(
+            found,
+            [
+                ("tokio::io".to_owned(), 2, None),
+                ("tokio::sync::mpsc".to_owned(), 10, None),
+                ("sqlx::query".to_owned(), 11, Some("run".to_owned())),
+            ]
+        );
+    }
+
+    #[test]
     fn every_path_of_a_use_line_is_read_with_the_parts_of_its_groups() {
         let source = "use sqlx::Pool;\nuse tokio::{io, sync::mpsc};\nuse serde as s;\nuse rand::*;\nuse reqwest::{self};\nuse anyhow;\npub use clap::Parser;\n";
 

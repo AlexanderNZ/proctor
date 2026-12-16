@@ -66,9 +66,8 @@ pub struct Layer {
 /// (docs/design/layers.md, "L3 `no-banned-package-import`"). There are no wildcards.
 #[must_use]
 pub fn entry_bans(entry: &str, language: Language, name: &str) -> bool {
-    name.strip_prefix(entry).is_some_and(|rest| {
-        rest.is_empty() || rest.starts_with(language.package_separator())
-    })
+    name.strip_prefix(entry)
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with(language.package_separator()))
 }
 
 impl Layer {
