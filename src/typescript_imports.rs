@@ -194,7 +194,19 @@ fn target(importer: &str, specifier: &str, files: &BTreeSet<String>) -> Option<S
         return None;
     }
     let base = join(importer, specifier)?;
-    candidates(&base, names_folder(specifier))
+    committed_file(&base, names_folder(specifier), files)
+}
+
+/// The first file of `files` that an import of `base` can name, by the order of
+/// [`candidates`]. `base` is a path from the top of the repository, and `is_folder` is true
+/// when the import names a folder. The one place that turns a path into a file, for a relative
+/// import and for an alias.
+pub(crate) fn committed_file(
+    base: &str,
+    is_folder: bool,
+    files: &BTreeSet<String>,
+) -> Option<String> {
+    candidates(base, is_folder)
         .into_iter()
         .find(|candidate| files.contains(candidate))
 }
@@ -202,7 +214,7 @@ fn target(importer: &str, specifier: &str, files: &BTreeSet<String>) -> Option<S
 /// True when the relative `specifier` names a folder: it ends with `/`, or its last part is
 /// `.` or `..`. TypeScript resolves such a specifier as the index of that folder and never as
 /// a file of the same name beside the folder.
-fn names_folder(specifier: &str) -> bool {
+pub(crate) fn names_folder(specifier: &str) -> bool {
     specifier.ends_with('/') || matches!(specifier.rsplit('/').next(), Some("." | ".."))
 }
 
