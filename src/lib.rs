@@ -30,5 +30,6 @@ pub mod reads;
 pub mod rules;
 pub mod rust_imports;
 pub mod shell;
+pub mod tsconfig;
 pub mod typescript_imports;
 pub mod words;
