@@ -620,10 +620,14 @@ pub(crate) struct FollowedTarget {
 
 /// The file that each import of `source` names, in source order, for every import that proctor
 /// follows to a file of `files`: the first pass of `proctor layers draft`, which needs only
-/// where each import leads (docs/design/layers.md, "What 'depends on' means").
-pub(crate) fn followed_targets(source: &Source, files: &BTreeSet<String>) -> Vec<FollowedTarget> {
-    // The draft does not follow aliases yet (docs/design/ts-aliases.md, "The work", ticket 4).
-    read_imports(source, files, &AliasMap::default())
+/// where each import leads (docs/design/layers.md, "What 'depends on' means"). `aliases` holds
+/// what the `tsconfig` files say about the imports of TypeScript files, as for `proctor check`.
+pub(crate) fn followed_targets(
+    source: &Source,
+    files: &BTreeSet<String>,
+    aliases: &AliasMap,
+) -> Vec<FollowedTarget> {
+    read_imports(source, files, aliases)
         .into_iter()
         .filter_map(|import| {
             import.target.map(|file| FollowedTarget {
