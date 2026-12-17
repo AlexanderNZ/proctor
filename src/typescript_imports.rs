@@ -210,10 +210,17 @@ fn names_folder(specifier: &str) -> bool {
 /// worked out. `None` when the path leaves the top of the repository. A path at the top is the
 /// empty string.
 fn join(importer: &str, specifier: &str) -> Option<String> {
-    let mut parts: Vec<&str> = importer.split('/').collect();
     // The last part is the file itself, so what stays is its folder.
-    let _ = parts.pop();
-    for part in specifier.split('/') {
+    let folder = importer.rsplit_once('/').map_or("", |(folder, _)| folder);
+    join_folder(folder, specifier)
+}
+
+/// The path of `relative` from `folder`, with `.` and `..` worked out. `folder` is a path from
+/// the top of the repository, and the empty string is the top. `None` when the path leaves the
+/// top of the repository.
+pub(crate) fn join_folder(folder: &str, relative: &str) -> Option<String> {
+    let mut parts: Vec<&str> = folder.split('/').filter(|part| !part.is_empty()).collect();
+    for part in relative.split('/') {
         match part {
             "" | "." => {}
             ".." => {
