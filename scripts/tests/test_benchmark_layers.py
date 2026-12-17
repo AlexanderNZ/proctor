@@ -5,6 +5,7 @@ that it writes. The expected counts come from the design, not from the script.
 """
 
 import hashlib
+import json
 import os
 import re
 import subprocess
@@ -75,7 +76,7 @@ def test_the_tree_is_pinned_by_one_digest_so_a_change_is_a_visible_diff(tree):
     digest = hashlib.sha256()
     for path in sorted(files):
         digest.update(path.encode() + b"\0" + files[path] + b"\0")
-    assert digest.hexdigest() == "70b9245a07b5c7f4cd79cb20c6bae6f5c752d97d3032d0feacf70a0b88caf656"
+    assert digest.hexdigest() == "87a2b2da4c5f680fe62c43d70eb4a7a10dc7ed94e499b85e9edaaa22184e3385"
 
 
 def test_the_tree_is_a_git_repository(tree):
@@ -89,10 +90,11 @@ def test_500_source_files_in_each_language(tree, language):
     assert len(source_files(files, language)) == 500
 
 
-def test_2000_source_files_and_one_configuration_file(tree):
+def test_2000_source_files_one_configuration_file_and_one_tsconfig(tree):
     _directory, files = tree
-    assert len(files) == 2001
+    assert len(files) == 2002
     assert ".proctor/config.toml" in files
+    assert "ts/tsconfig.json" in files
 
 
 @pytest.mark.parametrize("language", sorted(EXTENSIONS))
@@ -129,25 +131,43 @@ def relative_imports(text: str) -> list[str]:
     return re.findall(r'^import \{ \w+ \} from "(\.[^"]*)";$', text, flags=re.MULTILINE)
 
 
+def aliased_imports(text: str) -> list[str]:
+    """The names of the imports that go through `@/`, with the `@/` taken off."""
+    return re.findall(r'^import \{ \w+ \} from "@/([^"]*)";$', text, flags=re.MULTILINE)
+
+
+def alias_folder(files: dict[str, bytes]) -> str:
+    """The folder that `@/` stands for, read from `ts/tsconfig.json`: the target `./src/*` of the file in `ts` is `ts/src`."""
+    paths = json.loads(files["ts/tsconfig.json"].decode())["compilerOptions"]["paths"]
+    (target,) = paths["@/*"]
+    return os.path.normpath(Path("ts") / target.removesuffix("*")).replace(os.sep, "/")
+
+
 def crate_imports(text: str) -> list[str]:
     return re.findall(r"^use (crate::[\w:]+)::\w+;$", text, flags=re.MULTILINE)
 
 
-def targets(path: str, text: str) -> list[str]:
-    """The files that the Rust or TypeScript imports of one file lead to, written out by hand from the design."""
+def targets(path: str, text: str, aliased_to: str) -> list[str]:
+    """The files that the Rust or TypeScript imports of one file lead to, written out by hand from the design.
+
+    A TypeScript import through `@/` leads to a file under `aliased_to`, the folder that the alias names.
+    """
     if path.startswith("rust/"):
         return [f"rust/src/{'/'.join(use.split('::')[1:])}.rs" for use in crate_imports(text)]
     folder = Path(path).parent
-    return [os.path.normpath(folder / f"{name}.ts").replace(os.sep, "/") for name in relative_imports(text)]
+    relative = [os.path.normpath(folder / f"{name}.ts").replace(os.sep, "/") for name in relative_imports(text)]
+    aliased = [f"{aliased_to}/{name}.ts" for name in aliased_imports(text)]
+    return relative + aliased
 
 
 @pytest.mark.parametrize("language", ["rust", "ts"])
 def test_imports_lead_to_files_inside_the_layer_and_in_other_layers_and_to_libraries(tree, language):
     _directory, files = tree
     layers = tomllib.loads(files[".proctor/config.toml"].decode())["layers"]
+    aliased_to = alias_folder(files)
     inside = across = libraries = 0
     for path, text in source_files(files, language).items():
-        led_to = targets(path, text)
+        led_to = targets(path, text, aliased_to)
         for target in led_to:
             assert target in files, f"{path} imports {target}, which is not in the tree"
             source_layer, target_layer = layer_of(path, layers), layer_of(target, layers)
@@ -162,6 +182,23 @@ def test_imports_lead_to_files_inside_the_layer_and_in_other_layers_and_to_libra
     assert across == 4 * (500 - 62)
     assert inside == 3 * 500 + 4 * 62
     assert libraries == 3 * 500
+
+
+def test_ts_files_import_lower_layers_through_the_alias_and_the_tsconfig_holds_the_mapping(tree):
+    _directory, files = tree
+    assert json.loads(files["ts/tsconfig.json"].decode()) == {"compilerOptions": {"paths": {"@/*": ["./src/*"]}}}
+    layers = tomllib.loads(files[".proctor/config.toml"].decode())["layers"]
+    aliased = relative = 0
+    for path, text in source_files(files, "ts").items():
+        for name in aliased_imports(text):
+            # A file of the same layer is imported by a relative path, so each aliased import leaves the layer.
+            assert layer_of(f"ts/src/{name}", layers) != layer_of(path, layers), f"{path} imports its own layer through @/"
+            aliased += 1
+        relative += len(relative_imports(text))
+    # Each file imports four files of lower layers, except that the last layer has none below it:
+    # its four stay inside the layer, by relative paths, with the three others of the layer.
+    assert aliased == 4 * (500 - 62)
+    assert relative == 3 * 500 + 4 * 62
 
 
 def test_the_layers_pack_flag_changes_the_configuration_and_nothing_else(tmp_path, tree):
