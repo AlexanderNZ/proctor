@@ -823,17 +823,15 @@ mod tests {
     }
 
     #[test]
-    fn an_extends_of_one_dot_names_the_tsconfig_of_the_same_folder() {
-        let tree = Tree::new(&[
-            (
-                "a/b/tsconfig.json",
-                r#"{ "compilerOptions": { "paths": { "@/*": ["src/*"] } } }"#,
-            ),
-            ("a/b/tsconfig.app.json", r#"{ "extends": "." }"#),
-        ]);
+    fn an_extends_of_one_dot_names_the_tsconfig_of_its_own_folder_so_it_is_a_circle() {
+        let tree = Tree::new(&[("a/b/tsconfig.json", r#"{ "extends": "." }"#)]);
         assert_eq!(
-            tree.aliases("a/b").paths,
-            vec![alias("@/*", &["a/b/src/*"])]
+            tree.read("a/b"),
+            Err(TsconfigError::Circular {
+                chain: ["a/b/tsconfig.json", "a/b/tsconfig.json"]
+                    .map(str::to_owned)
+                    .to_vec()
+            })
         );
     }
 
