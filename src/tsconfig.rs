@@ -17,6 +17,10 @@ use crate::typescript_imports::join_folder;
 pub struct TsconfigAliases {
     /// The governing `tsconfig.json`: the file that the chain starts from.
     pub config: String,
+    /// Every file that the chain read: the governing file, and each relative base that it
+    /// extends, however deep. A `tsconfig*.json` that is not in this list is not part of the
+    /// answer.
+    pub chain: Vec<String>,
     /// The folder that `compilerOptions.baseUrl` names, worked out against the file that wrote
     /// it. `None` when no file of the chain sets it, and also when it names a folder outside
     /// the repository: no committed file is there, so no import can lead to one.
@@ -137,6 +141,26 @@ where
     Ok(Some(merged.finish(config, &config_dir)))
 }
 
+/// The key of a `tsconfig` that sets path aliases. A file that proctor does not read as a chain
+/// is searched for this text and for nothing else.
+pub const ALIAS_KEY_TEXT: &str = "\"paths\"";
+
+/// True when the file at `path` is a `tsconfig*.json`: its name starts with `tsconfig` and ends
+/// with `.json`.
+#[must_use]
+pub fn is_tsconfig(path: &str) -> bool {
+    let name = path.rsplit_once('/').map_or(path, |(_, name)| name);
+    name.strip_prefix("tsconfig")
+        .is_some_and(|rest| rest.strip_suffix(".json").is_some())
+}
+
+/// True when the bytes of a `tsconfig` hold [`ALIAS_KEY_TEXT`].
+#[must_use]
+pub fn sets_paths(bytes: &[u8]) -> bool {
+    let key = ALIAS_KEY_TEXT.as_bytes();
+    bytes.windows(key.len()).any(|window| window == key)
+}
+
 /// The name of the file that governs a folder.
 const NAME: &str = "tsconfig.json";
 
@@ -146,12 +170,14 @@ const CONFIG_DIR: &str = "${configDir}";
 
 /// The folder of the file `path`: the part before the last `/`, and the empty string for a file
 /// at the top.
-fn folder_of(path: &str) -> &str {
+pub(crate) fn folder_of(path: &str) -> &str {
     path.rsplit_once('/').map_or("", |(folder, _)| folder)
 }
 
-/// The nearest `tsconfig.json` in `folder` or a folder above it, among `files`.
-fn governing(folder: &str, files: &BTreeSet<String>) -> Option<String> {
+/// The nearest `tsconfig.json` in `folder` or a folder above it, among `files`: the file that
+/// governs the TypeScript files of `folder`.
+#[must_use]
+pub fn governing(folder: &str, files: &BTreeSet<String>) -> Option<String> {
     let mut folder = folder.trim_matches('/');
     loop {
         let candidate = if folder.is_empty() {
@@ -198,6 +224,8 @@ impl Place {
 struct Merged {
     base_url: Option<Place>,
     paths: Option<WrittenPaths>,
+    /// The files read so far, a base before the file that extends it.
+    chain: Vec<String>,
 }
 
 /// The `paths` of one file, with the folder of the file that wrote them.
@@ -210,6 +238,7 @@ struct WrittenPaths {
 impl Merged {
     /// Lets `later` override what is here, key by key.
     fn overlay(&mut self, later: Self) {
+        self.chain.extend(later.chain);
         if later.base_url.is_some() {
             self.base_url = later.base_url;
         }
@@ -245,6 +274,7 @@ impl Merged {
         });
         TsconfigAliases {
             config,
+            chain: self.chain,
             base_url: match self.base_url {
                 Some(Place::Inside(folder)) => Some(folder),
                 Some(Place::Outside) | None => None,
@@ -286,12 +316,14 @@ where
             }
         }
         let _ = stack.pop();
+        merged.chain.push(file.to_owned());
         let folder = folder_of(file);
         if let Some(written) = &own.base_url {
             let at_folder = Place::Inside(folder.to_owned());
             merged.overlay(Merged {
                 base_url: Some(Place::resolve(written, &at_folder, self.config_dir)),
                 paths: None,
+                chain: Vec::new(),
             });
         }
         if let Some(entries) = own.paths {
@@ -301,6 +333,7 @@ where
                     folder: folder.to_owned(),
                     entries,
                 }),
+                chain: Vec::new(),
             });
         }
         Ok(merged)
@@ -471,6 +504,7 @@ mod tests {
             tree.aliases(""),
             TsconfigAliases {
                 config: "tsconfig.json".to_owned(),
+                chain: vec!["tsconfig.json".to_owned()],
                 base_url: None,
                 paths: Vec::new(),
             }
@@ -578,6 +612,22 @@ mod tests {
             tree.aliases("app").paths,
             vec![alias("@/*", &["app/src/*"])]
         );
+    }
+
+    #[test]
+    fn the_chain_lists_every_file_that_was_read_and_no_other_tsconfig() {
+        let tree = Tree::new(&[
+            ("root.json", "{}"),
+            ("base.json", r#"{ "extends": "./root.json" }"#),
+            ("tsconfig.json", r#"{ "extends": "./base.json" }"#),
+            (
+                "tsconfig.app.json",
+                r#"{ "compilerOptions": { "paths": {} } }"#,
+            ),
+        ]);
+        let mut chain = tree.aliases("").chain;
+        chain.sort();
+        assert_eq!(chain, ["base.json", "root.json", "tsconfig.json"]);
     }
 
     #[test]

@@ -16,7 +16,7 @@ A cycle between two layers gives two findings, one for each direction. proctor c
 
 An import that isn't on a `may-import` list and closes a circle can carry two findings, one from L1 and one from L2. They say two true things, and each needs its own `allow`.
 
-proctor works out the target of an import from its text and the paths of the files git would commit, as L1 does: it follows `crate::`, `super::` and `self::` paths in Rust, and relative imports in TypeScript and TSX. It runs no compiler and reads no build file.
+proctor works out the target of an import from its text and the paths of the files git would commit, as L1 does: it follows `crate::`, `super::` and `self::` paths in Rust, and relative imports in TypeScript and TSX. In TypeScript it also follows the `paths` and `baseUrl` of the nearest `tsconfig.json` and of the files it extends. It runs no compiler.
 
 A TypeScript `import type …` and `export type … from` make no arrow. A circle of types alone doesn't break anything at run time. A line that mixes the two, such as `import { type A, b }`, makes an arrow.
 
@@ -41,7 +41,7 @@ An `allow` on an L2 finding can go stale when someone adds an earlier import acr
 - **A cycle between folders inside one layer.**
 - **A cycle that passes through a file in no layer.** L1 flags the import of that file.
 - **Java and C#.** An import there names a package or a namespace, not a file.
-- **Everything proctor can't follow:** a Rust path that starts with a name from an earlier `use`, another crate's name, a path inside a macro call, and a file outside `src/` or in `src/bin/`; a TypeScript path alias or workspace package name; dependency injection, names in strings and re-exports. When each layer is its own crate, the imports between the crates aren't followed.
+- **Everything proctor can't follow:** a Rust path that starts with a name from an earlier `use`, another crate's name, a path inside a macro call, and a file outside `src/` or in `src/bin/`; an alias set only in a bundler's configuration, the `"imports"` map of a `package.json`, or a workspace package name in TypeScript; dependency injection, names in strings and re-exports. When each layer is its own crate, the imports between the crates aren't followed.
 
 ## It needs the whole repository
 

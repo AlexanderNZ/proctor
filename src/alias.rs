@@ -1,11 +1,18 @@
 //! The alias resolver of the path-alias design (docs/design/ts-aliases.md, "Resolving an
 //! alias"). It turns an import string that is not relative into the committed file that
 //! `paths` or `baseUrl` of the governing `tsconfig.json` leads to, in the order that
-//! TypeScript uses.
+//! TypeScript uses. [`AliasMap`] reads the `tsconfig.json` files that govern the TypeScript
+//! files of a run, once for each governing file, and gives the resolver the right one for a
+//! folder.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
+use std::io;
 
-use crate::tsconfig::{PathAlias, TsconfigAliases};
+use crate::tsconfig::{
+    ALIAS_KEY_TEXT, PathAlias, TsconfigAliases, TsconfigError, folder_of, governing, is_tsconfig,
+    read_aliases, sets_paths,
+};
 use crate::typescript_imports::{committed_file, is_relative, join_folder, names_folder};
 
 /// The folder name that holds the packages of a library, which git does not commit.
@@ -100,10 +107,191 @@ fn committed(written: &str, files: &BTreeSet<String>) -> Option<String> {
     committed_file(&base, names_folder(written), files)
 }
 
+/// The aliases that govern the TypeScript files of one run: the `tsconfig.json` of each folder
+/// that holds one of those files, read once for each governing file, however many folders it
+/// governs (docs/design/ts-aliases.md, "Speed").
+#[derive(Debug, Default)]
+pub struct AliasMap {
+    /// The aliases of each governing `tsconfig.json`, by its path.
+    configs: BTreeMap<String, TsconfigAliases>,
+    /// The governing `tsconfig.json` of each folder that holds a TypeScript file, `None` when
+    /// no `tsconfig.json` is in the folder or above it.
+    governing: BTreeMap<String, Option<String>>,
+}
+
+/// Why the aliases of the TypeScript files of a run cannot be read. The text of
+/// [`fmt::Display`] names the file and says what is wrong, and never says how to leave a rule
+/// out of the run.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AliasError {
+    /// A file of a governing chain cannot be read, is not JSON, or is not a chain.
+    Chain(TsconfigError),
+    /// A `tsconfig*.json` over a TypeScript file has a `"paths"` key, and the governing chain
+    /// does not include it: proctor would miss its aliases.
+    NotInChain {
+        /// The file with the key.
+        tsconfig: String,
+        /// The `tsconfig.json` that governs `typescript_file`, when one does.
+        governing: Option<String>,
+        /// A TypeScript file that `tsconfig` covers.
+        typescript_file: String,
+    },
+}
+
+impl fmt::Display for AliasError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Chain(error) => error.fmt(formatter),
+            Self::NotInChain {
+                tsconfig,
+                governing,
+                typescript_file,
+            } => {
+                let nearest = match governing {
+                    Some(governing) => format!(
+                        "the nearest tsconfig.json, {governing}, does not extend it, so proctor does not read it"
+                    ),
+                    None => {
+                        "no tsconfig.json is in its folder or above it, so proctor does not read it"
+                            .to_owned()
+                    }
+                };
+                write!(
+                    formatter,
+                    "{tsconfig}: the file has a `{ALIAS_KEY_TEXT}` key, and it covers the TypeScript file {typescript_file}, but {nearest}; imports of that file may use aliases that proctor can't follow, so a clean result would prove nothing. Put the key in the nearest tsconfig.json, or have that file extend {tsconfig}"
+                )
+            }
+        }
+    }
+}
+
+impl std::error::Error for AliasError {}
+
+impl AliasMap {
+    /// Reads the aliases that govern each of the TypeScript files `typescript`: the checked ones
+    /// that are in a layer. `files` is the set of files that git would commit, and `read` gives
+    /// the bytes of one of them.
+    ///
+    /// # Errors
+    ///
+    /// An [`AliasError`] when a file of a governing chain cannot be read, is not strict JSON, or
+    /// is not a chain (a relative `extends` that names no committed file, or a circle); or when
+    /// a `tsconfig*.json` in the folder of a TypeScript file, or above it, has a `"paths"` key
+    /// and the governing chain of that file does not include it. The last check is a search for
+    /// the text of the key: a file that no chain reads is not parsed.
+    pub fn read<F>(
+        typescript: &[&str],
+        files: &BTreeSet<String>,
+        read: F,
+    ) -> Result<Self, AliasError>
+    where
+        F: Fn(&str) -> io::Result<Vec<u8>>,
+    {
+        let mut map = Self::default();
+        // The first TypeScript file of each folder, for the message about a file out of a chain.
+        let mut first_file: BTreeMap<&str, &str> = BTreeMap::new();
+        for path in typescript {
+            let folder = folder_of(path);
+            if first_file.contains_key(folder) {
+                continue;
+            }
+            let _ = first_file.insert(folder, path);
+            let config = governing(folder, files);
+            if let Some(config) = &config
+                && !map.configs.contains_key(config)
+                && let Some(aliases) =
+                    read_aliases(folder, files, &read).map_err(AliasError::Chain)?
+            {
+                let _ = map.configs.insert(config.clone(), aliases);
+            }
+            let _ = map.governing.insert(folder.to_owned(), config);
+        }
+        map.check_every_tsconfig_is_read(files, &first_file, &read)?;
+        Ok(map)
+    }
+
+    /// The row of "When proctor can't read it" for a `tsconfig*.json` that no chain reads.
+    /// `first_file` holds the first TypeScript file of each folder that holds one.
+    fn check_every_tsconfig_is_read<F>(
+        &self,
+        files: &BTreeSet<String>,
+        first_file: &BTreeMap<&str, &str>,
+        read: &F,
+    ) -> Result<(), AliasError>
+    where
+        F: Fn(&str) -> io::Result<Vec<u8>>,
+    {
+        let mut tsconfigs_by_folder: BTreeMap<&str, Vec<&String>> = BTreeMap::new();
+        for file in files.iter().filter(|file| is_tsconfig(file)) {
+            tsconfigs_by_folder
+                .entry(folder_of(file))
+                .or_default()
+                .push(file);
+        }
+        // Whether a file sets `"paths"`, found once for each file.
+        let mut sets: BTreeMap<&String, bool> = BTreeMap::new();
+        for (folder, typescript_file) in first_file {
+            let governing = self.governing.get(*folder).and_then(Option::as_ref);
+            let chain: &[String] = governing
+                .and_then(|config| self.configs.get(config))
+                .map_or(&[], |aliases| aliases.chain.as_slice());
+            let mut above = *folder;
+            loop {
+                for tsconfig in tsconfigs_by_folder.get(above).into_iter().flatten() {
+                    if chain.contains(tsconfig) {
+                        continue;
+                    }
+                    let found = match sets.get(tsconfig) {
+                        Some(known) => *known,
+                        None => {
+                            let bytes = read(tsconfig).map_err(|error| {
+                                AliasError::Chain(TsconfigError::Unreadable {
+                                    file: (*tsconfig).clone(),
+                                    message: error.to_string(),
+                                })
+                            })?;
+                            let found = sets_paths(&bytes);
+                            let _ = sets.insert(tsconfig, found);
+                            found
+                        }
+                    };
+                    if found {
+                        return Err(AliasError::NotInChain {
+                            tsconfig: (*tsconfig).clone(),
+                            governing: governing.cloned(),
+                            typescript_file: (*typescript_file).to_owned(),
+                        });
+                    }
+                }
+                if above.is_empty() {
+                    break;
+                }
+                above = folder_of(above);
+            }
+        }
+        Ok(())
+    }
+
+    /// The file that the import `specifier`, written in a file of `folder`, names through the
+    /// aliases that govern that folder, or `None` ([`resolve_alias`]). A folder that no
+    /// `tsconfig.json` governs, and a folder that [`AliasMap::read`] did not see, have no alias.
+    #[must_use]
+    pub fn resolve(
+        &self,
+        folder: &str,
+        specifier: &str,
+        files: &BTreeSet<String>,
+    ) -> Option<String> {
+        let config = self.governing.get(folder)?.as_ref()?;
+        resolve_alias(specifier, self.configs.get(config)?, files)
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    //! Unit tests of a pure function: no rule uses the resolver yet, so no output of the built
-    //! binary shows what it reads.
+    //! Unit tests of pure functions: the resolver, and the choice of the `tsconfig.json` that
+    //! governs a folder. The binary shows the result of both, so the tests here pin the cases
+    //! that its output alone does not tell apart.
 
     use super::*;
     use crate::tsconfig::PathAlias;
@@ -122,6 +310,7 @@ mod tests {
     fn aliases(base_url: Option<&str>, paths: Vec<PathAlias>) -> TsconfigAliases {
         TsconfigAliases {
             config: "tsconfig.json".to_owned(),
+            chain: vec!["tsconfig.json".to_owned()],
             base_url: base_url.map(str::to_owned),
             paths,
         }
@@ -372,6 +561,173 @@ mod tests {
         assert_eq!(
             resolve("@/../../a", None, paths, &["a.ts", "src/a.ts"]),
             None
+        );
+    }
+
+    use std::cell::RefCell;
+
+    /// A tree of files, each with its text, and the files that `AliasMap::read` asked for.
+    struct Tree {
+        texts: BTreeMap<&'static str, &'static str>,
+        asked: RefCell<Vec<String>>,
+    }
+
+    impl Tree {
+        fn new(texts: &[(&'static str, &'static str)]) -> Self {
+            Self {
+                texts: texts.iter().copied().collect(),
+                asked: RefCell::new(Vec::new()),
+            }
+        }
+
+        fn read(&self, typescript: &[&str]) -> Result<AliasMap, AliasError> {
+            let files: BTreeSet<String> = self.texts.keys().map(|key| (*key).to_owned()).collect();
+            AliasMap::read(typescript, &files, |file| {
+                self.asked.borrow_mut().push(file.to_owned());
+                self.texts
+                    .get(file)
+                    .map(|text| text.as_bytes().to_vec())
+                    .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no such file"))
+            })
+        }
+
+        fn files(&self) -> BTreeSet<String> {
+            self.texts.keys().map(|key| (*key).to_owned()).collect()
+        }
+    }
+
+    const AT_SRC: &str = r#"{ "compilerOptions": { "paths": { "@/*": ["./src/*"] } } }"#;
+
+    #[test]
+    fn a_folder_is_resolved_with_the_nearest_tsconfig_and_not_the_one_above() {
+        let tree = Tree::new(&[
+            ("tsconfig.json", AT_SRC),
+            (
+                "app/tsconfig.json",
+                r#"{ "extends": "../tsconfig.json", "compilerOptions": { "paths": { "@/*": ["./lib/*"] } } }"#,
+            ),
+            ("src/a.ts", ""),
+            ("app/lib/a.ts", ""),
+            ("app/x.ts", ""),
+            ("y.ts", ""),
+        ]);
+        let map = tree.read(&["app/x.ts", "y.ts"]).expect("the chains read");
+        let files = tree.files();
+        assert_eq!(
+            map.resolve("app", "@/a", &files),
+            Some("app/lib/a.ts".to_owned())
+        );
+        assert_eq!(map.resolve("", "@/a", &files), Some("src/a.ts".to_owned()));
+    }
+
+    #[test]
+    fn a_folder_that_no_tsconfig_json_governs_has_no_alias() {
+        let tree = Tree::new(&[("x/a.ts", ""), ("x/b.ts", ""), ("tsconfig.app.json", "{}")]);
+        let map = tree.read(&["x/a.ts"]).expect("nothing to read");
+        assert_eq!(map.resolve("x", "@/b", &tree.files()), None);
+        // A folder that the map did not see has none either.
+        assert_eq!(map.resolve("other", "@/b", &tree.files()), None);
+    }
+
+    #[test]
+    fn a_governing_tsconfig_is_read_once_however_many_folders_it_governs() {
+        let tree = Tree::new(&[
+            ("tsconfig.json", AT_SRC),
+            ("src/a/x.ts", ""),
+            ("src/b/y.ts", ""),
+            ("src/b/c/z.ts", ""),
+        ]);
+        let _ = tree
+            .read(&["src/a/x.ts", "src/b/y.ts", "src/b/c/z.ts"])
+            .expect("the chain reads");
+        let asked = tree.asked.borrow();
+        assert_eq!(
+            asked.iter().filter(|file| *file == "tsconfig.json").count(),
+            1,
+            "{asked:?}"
+        );
+    }
+
+    #[test]
+    fn a_tsconfig_with_paths_out_of_the_chain_names_both_files_and_the_first_file_it_covers() {
+        let tree = Tree::new(&[
+            ("app/tsconfig.json", "{}"),
+            ("app/tsconfig.app.json", AT_SRC),
+            ("app/a/x.ts", ""),
+            ("app/b/y.ts", ""),
+        ]);
+        assert_eq!(
+            tree.read(&["app/a/x.ts", "app/b/y.ts"]).unwrap_err(),
+            AliasError::NotInChain {
+                tsconfig: "app/tsconfig.app.json".to_owned(),
+                governing: Some("app/tsconfig.json".to_owned()),
+                typescript_file: "app/a/x.ts".to_owned(),
+            }
+        );
+    }
+
+    #[test]
+    fn with_no_governing_tsconfig_the_error_has_no_governing_file() {
+        let tree = Tree::new(&[("tsconfig.base.json", AT_SRC), ("x.ts", "")]);
+        assert_eq!(
+            tree.read(&["x.ts"]).unwrap_err(),
+            AliasError::NotInChain {
+                tsconfig: "tsconfig.base.json".to_owned(),
+                governing: None,
+                typescript_file: "x.ts".to_owned(),
+            }
+        );
+    }
+
+    #[test]
+    fn a_tsconfig_in_a_folder_below_or_beside_the_file_is_not_looked_at() {
+        let tree = Tree::new(&[
+            ("tsconfig.json", "{}"),
+            ("app/x.ts", ""),
+            ("app/deep/tsconfig.paths.json", AT_SRC),
+            ("other/tsconfig.other.json", AT_SRC),
+        ]);
+        assert!(tree.read(&["app/x.ts"]).is_ok());
+    }
+
+    #[test]
+    fn a_tsconfig_in_the_chain_or_without_paths_is_no_error() {
+        let tree = Tree::new(&[
+            ("tsconfig.json", r#"{ "extends": "./tsconfig.base.json" }"#),
+            ("tsconfig.base.json", AT_SRC),
+            ("tsconfig.node.json", r#"{ "compilerOptions": {} }"#),
+            ("x.ts", ""),
+        ]);
+        assert!(tree.read(&["x.ts"]).is_ok());
+    }
+
+    #[test]
+    fn a_tsconfig_that_no_chain_reads_and_cannot_be_read_is_an_error_naming_it() {
+        let files: BTreeSet<String> = ["tsconfig.json", "tsconfig.app.json", "x.ts"]
+            .iter()
+            .map(|file| (*file).to_owned())
+            .collect();
+        let error = AliasMap::read(&["x.ts"], &files, |file| {
+            if file == "tsconfig.json" {
+                Ok(b"{}".to_vec())
+            } else {
+                Err(io::Error::new(io::ErrorKind::PermissionDenied, "denied"))
+            }
+        })
+        .unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "tsconfig.app.json: cannot read the file: denied"
+        );
+    }
+
+    #[test]
+    fn a_chain_error_is_shown_as_the_chain_shows_it() {
+        let tree = Tree::new(&[("tsconfig.json", "{"), ("x.ts", "")]);
+        let message = tree.read(&["x.ts"]).unwrap_err().to_string();
+        assert!(
+            message.starts_with("tsconfig.json: the file is not valid JSON"),
+            "{message}"
         );
     }
 }

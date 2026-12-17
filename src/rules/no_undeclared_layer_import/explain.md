@@ -11,7 +11,7 @@ An import in a file of layer A, when the file it names is:
 - in a layer B that isn't A and isn't in A's `may-import` list;
 - in no layer, whatever A's list says.
 
-proctor works this out from the text of the import and the paths of the files git would commit. It runs no compiler and reads no build file.
+proctor works this out from the text of the import and the paths of the files git would commit. It runs no compiler. The one build file it reads is `tsconfig.json`, for the path aliases of TypeScript.
 
 In Rust: every path that starts with `crate::`, `super::`, `self::`, or the name of a module that the same file declares with `mod name;`, in a `use` line or anywhere else in the code. A `use` group is one import for each path in it, and the finding is on the line of the offending path. `crate` is the nearest `src/` folder above the file. `crate::a::b::Item` names the file of the longest leading part that is a module (`src/a/b.rs` or `src/a/b/mod.rs`, then `src/a.rs` or `src/a/mod.rs`), or else the crate's first file, `src/lib.rs` or `src/main.rs`.
 
@@ -40,7 +40,7 @@ An import of a file in no layer is a finding too. Without that, a file outside t
 - **Java and C#.** An import there names a package or a namespace, not a file.
 - **A file in no layer.** Nothing it imports is checked.
 - **Rust paths it doesn't follow:** a path that starts with a name from an earlier `use`, another crate's name, a path inside a macro call, and a file outside `src/` or in `src/bin/`. When each layer is its own crate, the imports between the crates aren't followed.
-- **TypeScript imports that aren't relative:** a path alias or a workspace package name.
+- **TypeScript imports that aren't relative:** proctor follows the `paths` and `baseUrl` of the nearest `tsconfig.json` and of the files it extends. It doesn't follow an alias set only in a bundler's configuration, the `"imports"` map of a `package.json`, or a workspace package name.
 - **Dependency injection, names in strings and re-exports.** proctor sees the import, not the value that arrives at run time.
 
 ## Bad

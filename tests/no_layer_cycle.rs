@@ -384,6 +384,68 @@ fn an_arrow_is_flagged_once_at_its_first_import_by_file_path_then_line() {
     );
 }
 
+/// The two layers of `TWO_LAYERS`, with TypeScript files that close a circle only through an
+/// import that is not relative: `a` imports `b` by a relative path, and `b` imports `a` by
+/// `specifier`.
+fn circle_through(specifier: &str, tsconfig: &str) -> Repo {
+    let repo = Repo::with_config(TWO_LAYERS);
+    repo.write("tsconfig.json", tsconfig);
+    repo.write("src/a/m.ts", "import { one } from \"../b/one\";\n");
+    repo.write(
+        "src/b/one.ts",
+        &format!("import {{ m }} from \"{specifier}\";\n"),
+    );
+    repo
+}
+
+#[test]
+fn a_circle_closed_only_through_a_path_alias_is_found() {
+    let repo = circle_through(
+        "@/a/m",
+        "{ \"compilerOptions\": { \"paths\": { \"@/*\": [\"./src/*\"] } } }\n",
+    );
+
+    let output = repo.check(&["--format", "concise"]);
+
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    assert_eq!(
+        stdout(&output),
+        [
+            concise("src/a/m.ts:1:22", &arrow("a", "b", "a → b → a")),
+            concise("src/b/one.ts:1:20", &arrow("b", "a", "b → a → b")),
+        ]
+        .concat()
+    );
+}
+
+#[test]
+fn a_circle_closed_only_through_a_base_url_is_found() {
+    let repo = circle_through("a/m", "{ \"compilerOptions\": { \"baseUrl\": \"src\" } }\n");
+
+    let output = repo.check(&["--format", "concise"]);
+
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    assert_eq!(
+        stdout(&output),
+        [
+            concise("src/a/m.ts:1:22", &arrow("a", "b", "a → b → a")),
+            concise("src/b/one.ts:1:20", &arrow("b", "a", "b → a → b")),
+        ]
+        .concat()
+    );
+}
+
+#[test]
+fn the_same_import_with_no_alias_closes_no_circle() {
+    // The string `@/a/m` names no file, so it is a library and `b` leads nowhere.
+    let repo = circle_through("@/a/m", "{}\n");
+
+    let output = repo.check(&["--format", "concise"]);
+
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    assert_eq!(stdout(&output), "");
+}
+
 /// The fingerprint of each finding of a `jsonl` output, in order.
 fn fingerprints(output: &Output) -> Vec<String> {
     stdout(output)
@@ -964,7 +1026,7 @@ fn on_trial_with_l1_off_and_no_import_that_leads_to_a_file_l2_does_not_run_and_o
 }
 
 #[test]
-fn on_trial_with_l1_off_and_a_tsconfig_with_paths_over_a_layer_l2_does_not_run_and_only_the_note_names_it()
+fn on_trial_with_l1_off_and_a_tsconfig_that_proctor_cannot_read_over_a_layer_l2_does_not_run_and_only_the_note_names_it()
  {
     let repo = Repo::with_config(&trial_config(
         1,
@@ -972,10 +1034,8 @@ fn on_trial_with_l1_off_and_a_tsconfig_with_paths_over_a_layer_l2_does_not_run_a
     ));
     repo.write("src/a/m.ts", "import { b } from \"../b/m\";\n");
     repo.write("src/b/m.ts", "export const b = 1;\n");
-    repo.write(
-        "tsconfig.json",
-        "{ \"compilerOptions\": { \"paths\": { \"@/*\": [\"src/*\"] } } }\n",
-    );
+    // Not strict JSON: a row of "When proctor can't read it" that stops a rule asked for.
+    repo.write("tsconfig.json", "{ \"compilerOptions\": \n");
 
     let output = repo.check(&[]);
 

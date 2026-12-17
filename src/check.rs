@@ -12,8 +12,9 @@ use std::path::Path;
 use std::process::Command;
 use std::time::{Instant, SystemTime};
 
+use crate::alias::AliasMap;
 use crate::allow;
-use crate::boundary::{self, Stop, Tsconfig};
+use crate::boundary::{self, Aliases, Stop};
 use crate::config::{self, EnabledRule, Environment};
 use crate::finding::{Finding, Fingerprint, Level};
 use crate::language::Language;
@@ -141,19 +142,17 @@ pub fn run(cwd: &Path, options: Options, environment: &Environment) -> Report {
         Ok(sources) => sources,
         Err(error) => return Report::failed(&error),
     };
-    let aliased = match aliased_tsconfigs(&top_level, &settings, &sources, &files) {
-        Ok(aliased) => aliased,
-        Err(error) => return Report::failed(&error),
-    };
+    let aliases = read_aliases(&top_level, &settings, &sources, &files);
     let found = match find(
         &settings.rules,
         &sources,
         settings.layers.as_ref(),
         &files,
-        &aliased,
+        &aliases,
     ) {
         Ok(found) => found,
         Err(FindError::Broken(error)) => return Report::failed(&error),
+        Err(FindError::Tsconfig(message)) => return Report::failed(&message),
         Err(FindError::Blind(message)) => {
             return Report::failed(&config::config_error(
                 &config::repository_file(&top_level),
@@ -202,48 +201,32 @@ fn notes_text(format: Format, notes: &[String]) -> String {
         .collect()
 }
 
-/// The `tsconfig*.json` files with a `"paths"` key that cover a TypeScript file in a layer
-/// (docs/design/layers.md, "A rule that would see nothing"). Nothing is read when no boundary
-/// rule runs, or when the repository has no layer map. `check.exclude` does not apply to a
-/// `tsconfig`.
-///
-/// # Errors
-///
-/// A [`CheckError`] when a `tsconfig` that may matter cannot be read.
-fn aliased_tsconfigs(
+/// The aliases of the TypeScript files in layers, from the `tsconfig*.json` files that govern
+/// them (docs/design/ts-aliases.md). Nothing is read when no boundary rule that follows imports
+/// runs, or when the repository has no layer map. `check.exclude` does not apply to a
+/// `tsconfig`: it is not a source file. A file that cannot be read gives
+/// [`Aliases::Stopped`]: whether that stops the run depends on the rules, and the boundary
+/// rules decide.
+fn read_aliases(
     top_level: &Path,
     settings: &config::CheckConfig,
     sources: &[Source],
     files: &[String],
-) -> Result<Vec<Tsconfig>, CheckError> {
+) -> Aliases {
     let Some(map) = &settings.layers else {
-        return Ok(Vec::new());
+        return Aliases::default();
     };
     if !boundary::follows_imports(&settings.rules) {
-        return Ok(Vec::new());
+        return Aliases::default();
     }
-    let mut aliased = Vec::new();
-    for tsconfig in boundary::tsconfigs_over_layers(map, sources, files) {
-        let bytes = match fs::read(top_level.join(&tsconfig.path)) {
-            Ok(bytes) => bytes,
-            // Only rules on trial run, and they never stop the run. A file that proctor cannot
-            // read may hold the key, so the rules count it as aliased and do not run.
-            Err(_) if !boundary::asked_to_follow_imports(&settings.rules) => {
-                aliased.push(tsconfig);
-                continue;
-            }
-            Err(error) => {
-                return Err(CheckError(format!(
-                    "{}: cannot read the file: {error}",
-                    tsconfig.path
-                )));
-            }
-        };
-        if boundary::sets_paths(&bytes) {
-            aliased.push(tsconfig);
-        }
+    let typescript = boundary::typescript_files_in_layers(map, sources);
+    let file_set: BTreeSet<String> = files.iter().cloned().collect();
+    match AliasMap::read(&typescript, &file_set, |path| {
+        fs::read(top_level.join(path))
+    }) {
+        Ok(aliases) => Aliases::Known(aliases),
+        Err(error) => Aliases::Stopped(error.to_string()),
     }
-    Ok(aliased)
 }
 
 /// Append the report-only findings to the findings log. Nothing is written,
@@ -353,8 +336,8 @@ pub fn sources(
 /// applied (`allow::apply`), sorted by file, line and rule (then by column).
 /// Each pattern is parsed once. The boundary rules judge the imports of the sources
 /// against `layers`, the layer map, with `files` (from [`committable_files`]) as the files
-/// that an import can name, and `aliased` as the `tsconfig` files with a `"paths"` key
-/// (`boundary::find`).
+/// that an import can name, and `aliases` as what the `tsconfig` files say about the imports of
+/// TypeScript files (`boundary::find`).
 ///
 /// # Errors
 ///
@@ -366,7 +349,7 @@ pub fn find<'a>(
     sources: &'a [Source],
     layers: Option<&'a LayerMap>,
     files: &[String],
-    aliased: &[Tsconfig],
+    aliases: &Aliases,
 ) -> Result<Found<'a>, FindError> {
     let mut compiled: Vec<(EnabledRule, Vec<(Language, Pattern)>)> = Vec::new();
     for entry in enabled {
@@ -414,7 +397,7 @@ pub fn find<'a>(
             }
         }
     }
-    let boundary = boundary::find(enabled, sources, layers, files, aliased)?;
+    let boundary = boundary::find(enabled, sources, layers, files, aliases)?;
     findings.extend(boundary.findings);
     let mut findings = allow::apply(sources, enabled, findings)?;
     findings.sort_by(|a, b| {
@@ -442,6 +425,10 @@ pub enum FindError {
     /// A boundary rule that the repository asked for would see nothing. The message names the
     /// key of the configuration file at fault.
     Blind(String),
+    /// A `tsconfig*.json` that the TypeScript imports depend on cannot be read, or sets
+    /// `"paths"` outside the chain that proctor reads. The message names the file and what is
+    /// wrong. It is about a build file, so it does not name the configuration file.
+    Tsconfig(String),
 }
 
 impl From<CheckError> for FindError {
@@ -467,6 +454,7 @@ impl From<Stop> for FindError {
         match stop {
             Stop::Gap(error) => error.into(),
             Stop::Blind(message) => Self::Blind(message),
+            Stop::Tsconfig(message) => Self::Tsconfig(message),
         }
     }
 }
@@ -530,7 +518,7 @@ mod tests {
             },
         ];
 
-        let found = find(&enabled, &sources, None, &[], &[])
+        let found = find(&enabled, &sources, None, &[], &Aliases::default())
             .expect("the patterns parse")
             .findings;
 
@@ -566,7 +554,7 @@ mod tests {
             },
         ];
 
-        let found = find(&enabled, &sources, None, &[], &[])
+        let found = find(&enabled, &sources, None, &[], &Aliases::default())
             .expect("the patterns parse")
             .findings;
 

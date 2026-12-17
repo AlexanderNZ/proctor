@@ -172,14 +172,17 @@ impl Input {
 fn tsconfigs_with_paths(top_level: &Path, files: &[String]) -> Result<Vec<String>, String> {
     let typescript: Vec<&String> = files.iter().filter(|file| is_typescript(file)).collect();
     let mut found = Vec::new();
-    for file in files.iter().filter(|file| boundary::is_tsconfig(file)) {
+    for file in files
+        .iter()
+        .filter(|file| crate::tsconfig::is_tsconfig(file))
+    {
         let folder = folder_of(file);
         if !typescript.iter().any(|path| is_under(path, folder)) {
             continue;
         }
         let bytes = fs::read(top_level.join(file))
             .map_err(|error| format!("{file}: cannot read the file: {error}"))?;
-        if boundary::sets_paths(&bytes) {
+        if crate::tsconfig::sets_paths(&bytes) {
             found.push(file.clone());
         }
     }

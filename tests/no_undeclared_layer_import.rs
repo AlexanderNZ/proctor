@@ -217,7 +217,7 @@ fn the_rust_example_repository_flags_exactly_its_marked_lines() {
 
 #[test]
 fn the_typescript_example_repository_flags_exactly_its_marked_lines() {
-    assert_flags_exactly_the_marked_lines("typescript", 14);
+    assert_flags_exactly_the_marked_lines("typescript", 17);
 }
 
 /// What `--format concise` prints for the Rust example repository. Each line was read against
@@ -257,9 +257,17 @@ fn rust_example_concise() -> String {
 fn typescript_example_concise() -> String {
     let web = another_layer("domain", "web");
     [
+        // The alias `@/*` of `site/tsconfig.json` leads to the `src/` folder of another package.
+        concise("site/page.ts:7:23", &another_layer("site", "web")),
         concise(
             "src/app/main.ts:2:25",
             &no_layer("app", "src/bridge/session.ts"),
+        ),
+        // The alias `@/*` of the top `tsconfig.json` is `src/*`.
+        concise("src/domain/aliased.ts:9:26", &web),
+        concise(
+            "src/domain/aliased.ts:10:25",
+            &no_layer("domain", "src/bridge/session.ts"),
         ),
         concise("src/domain/order.ts:13:26", &web),
         concise("src/domain/order.ts:14:9", &web),
@@ -754,6 +762,55 @@ fn the_fingerprint_of_a_typescript_import_in_a_function_holds_the_name_of_the_fu
             18
         )]
     );
+}
+
+#[test]
+fn the_fingerprint_of_an_aliased_import_holds_the_string_as_written() {
+    let repo = typescript_repo("function load() {\n  return import(\"@/web/session\");\n}\n");
+    repo.write(
+        "tsconfig.json",
+        "{ \"compilerOptions\": { \"paths\": { \"@/*\": [\"./src/*\"] } } }\n",
+    );
+
+    let output = repo.check(&["--format", "jsonl"]);
+
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    assert_eq!(
+        fingerprints(&output),
+        [(
+            // printf 'no-undeclared-layer-import\0src/domain/order.ts\0load\0@/web/session' | shasum -a 256
+            "4733d5ceda44744841b6fd35590f1d294994ef1efc20f8a69568d777c2b78d0d".to_owned(),
+            18
+        )]
+    );
+}
+
+#[test]
+fn a_bare_import_under_the_base_url_of_a_tsconfig_with_no_paths_is_followed() {
+    let repo = typescript_repo("import { Session } from \"web/session\";\n");
+    repo.write(
+        "tsconfig.json",
+        "{ \"compilerOptions\": { \"baseUrl\": \"src\" } }\n",
+    );
+
+    let output = repo.check(&["--format", "concise"]);
+
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    assert_eq!(
+        stdout(&output),
+        concise("src/domain/order.ts:1:26", &another_layer("domain", "web"))
+    );
+}
+
+#[test]
+fn the_same_bare_import_with_no_tsconfig_is_a_library_so_no_import_leads_to_a_file() {
+    let repo = typescript_repo("import { Session } from \"web/session\";\n");
+
+    let output = repo.check(&["--format", "concise"]);
+
+    // The only import leads to no file, so the rule would see nothing and the run stops.
+    assert_eq!(output.status.code(), Some(2), "{}", stderr(&output));
+    assert_eq!(stdout(&output), "");
 }
 
 #[test]
