@@ -1213,9 +1213,9 @@ fn a_nested_root_is_not_under_the_except_of_the_layer_of_the_files_directly_in_t
 }
 
 #[test]
-fn an_aliased_file_inside_a_nested_root_is_taken_out_by_the_nested_root_and_by_its_own_layer() {
+fn a_left_out_file_inside_a_nested_root_is_taken_out_by_the_nested_root_and_by_its_own_layer() {
     let repo = Repo::with_files(&[
-        ("tsconfig.json", WITH_PATHS),
+        ("tsconfig.json", STOPPED),
         ("src/domain/order.rs", ""),
         ("src/web/page.rs", ""),
         ("src/web/src/inner.rs", ""),
@@ -1262,11 +1262,16 @@ fn a_nested_root_makes_a_draft_that_saved_as_the_map_gives_no_error_and_no_findi
 
 const WITH_PATHS: &str = "{ \"compilerOptions\": { \"paths\": { \"@/*\": [\"src/*\"] } } }\n";
 const WITHOUT_PATHS: &str = "{ \"compilerOptions\": { \"strict\": true } }\n";
+/// A `tsconfig` that a row of "When proctor can't read it" stops: its `extends` names no file.
+const STOPPED: &str = "{ \"extends\": \"./gone.json\" }\n";
+/// What the review line of a [`STOPPED`] file says after its path.
+const STOPPED_REASON: &str =
+    "`extends` names `./gone.json`, which is not a file that git would commit.";
 
 #[test]
-fn a_repository_whose_one_tsconfig_sets_paths_gets_the_fixed_lines_that_review_line_and_no_table() {
+fn a_repository_whose_one_tsconfig_is_stopped_gets_the_fixed_lines_that_review_line_and_no_table() {
     let repo = Repo::with_files(&[
-        ("tsconfig.json", WITH_PATHS),
+        ("tsconfig.json", STOPPED),
         ("src/a.ts", ""),
         ("src/web/b.tsx", ""),
     ]);
@@ -1278,25 +1283,25 @@ fn a_repository_whose_one_tsconfig_sets_paths_gets_the_fixed_lines_that_review_l
     assert_eq!(
         stdout(&output),
         format!(
-            "# proctor layers draft: 0 layers, with the imports as they are today.\n{FIXED_LINES}# review: tsconfig.json sets \"paths\", so the 2 TypeScript files under the top of the repository aren't in this draft. proctor can't follow path aliases yet.\n"
+            "# proctor layers draft: 0 layers, with the imports as they are today.\n{FIXED_LINES}# review: tsconfig.json: {STOPPED_REASON} The 2 TypeScript files under the top of the repository aren't in this draft.\n"
         )
     );
 }
 
 #[test]
 fn a_tsconfig_over_one_typescript_file_uses_the_singular_words() {
-    let repo = Repo::with_files(&[("src/web/tsconfig.json", WITH_PATHS), ("src/web/a.ts", "")]);
+    let repo = Repo::with_files(&[("src/web/tsconfig.json", STOPPED), ("src/web/a.ts", "")]);
 
     assert_eq!(
         repo.draft_text(),
         format!(
-            "# proctor layers draft: 0 layers, with the imports as they are today.\n{FIXED_LINES}# review: src/web/tsconfig.json sets \"paths\", so the 1 TypeScript file under src/web/ isn't in this draft. proctor can't follow path aliases yet.\n"
+            "# proctor layers draft: 0 layers, with the imports as they are today.\n{FIXED_LINES}# review: src/web/tsconfig.json: {STOPPED_REASON} The 1 TypeScript file under src/web/ isn't in this draft.\n"
         )
     );
 }
 
 #[test]
-fn a_tsconfig_without_paths_changes_nothing() {
+fn a_tsconfig_that_sets_no_paths_gives_no_line_and_leaves_no_file_out() {
     let repo = Repo::with_files(&[
         ("tsconfig.json", WITHOUT_PATHS),
         ("src/web/a.ts", ""),
@@ -1311,9 +1316,9 @@ fn a_tsconfig_without_paths_changes_nothing() {
 }
 
 #[test]
-fn a_tsconfig_with_paths_over_no_typescript_file_gives_no_line() {
+fn a_stopped_tsconfig_over_no_typescript_file_gives_no_line() {
     let repo = Repo::with_files(&[
-        ("tools/tsconfig.json", WITH_PATHS),
+        ("tools/tsconfig.json", STOPPED),
         ("src/web/a.rs", ""),
         ("src/domain/b.rs", ""),
     ]);
@@ -1327,7 +1332,7 @@ fn a_tsconfig_with_paths_over_no_typescript_file_gives_no_line() {
 #[test]
 fn a_folder_that_holds_typescript_beside_other_files_gets_one_except_for_each_ending() {
     let repo = Repo::with_files(&[
-        ("src/web/tsconfig.json", WITH_PATHS),
+        ("src/web/tsconfig.json", STOPPED),
         ("src/web/a.ts", ""),
         ("src/web/forms/b.tsx", ""),
         ("src/web/forms/c.tsx", ""),
@@ -1341,7 +1346,7 @@ fn a_folder_that_holds_typescript_beside_other_files_gets_one_except_for_each_en
         text,
         format!(
             r#"# proctor layers draft: 2 layers, with the imports as they are today.
-{FIXED_LINES}# review: src/web/tsconfig.json sets "paths", so the 3 TypeScript files under src/web/ aren't in this draft. proctor can't follow path aliases yet.
+{FIXED_LINES}# review: src/web/tsconfig.json: {STOPPED_REASON} The 3 TypeScript files under src/web/ aren't in this draft.
 
 [layers.domain]
 paths = ["src/domain/**"]
@@ -1359,7 +1364,7 @@ may-import = []
 #[test]
 fn a_tsconfig_above_the_layers_folder_puts_the_except_at_the_layers_folder() {
     let repo = Repo::with_files(&[
-        ("tsconfig.json", WITH_PATHS),
+        ("tsconfig.json", STOPPED),
         ("src/web/a.ts", ""),
         ("src/web/handler.rs", ""),
         ("src/domain/b.mts", ""),
@@ -1372,7 +1377,7 @@ fn a_tsconfig_above_the_layers_folder_puts_the_except_at_the_layers_folder() {
         text,
         format!(
             r#"# proctor layers draft: 2 layers, with the imports as they are today.
-{FIXED_LINES}# review: tsconfig.json sets "paths", so the 2 TypeScript files under the top of the repository aren't in this draft. proctor can't follow path aliases yet.
+{FIXED_LINES}# review: tsconfig.json: {STOPPED_REASON} The 2 TypeScript files under the top of the repository aren't in this draft.
 
 [layers.domain]
 paths = ["src/domain/**"]
@@ -1391,7 +1396,7 @@ may-import = []
 #[test]
 fn a_tsconfig_inside_the_layers_folder_puts_the_except_at_the_tsconfigs_folder() {
     let repo = Repo::with_files(&[
-        ("src/web/forms/tsconfig.json", WITH_PATHS),
+        ("src/web/forms/tsconfig.json", STOPPED),
         ("src/web/forms/f.ts", ""),
         ("src/web/g.ts", ""),
         ("src/domain/order.rs", ""),
@@ -1403,7 +1408,7 @@ fn a_tsconfig_inside_the_layers_folder_puts_the_except_at_the_tsconfigs_folder()
         text,
         format!(
             r#"# proctor layers draft: 2 layers, with the imports as they are today.
-{FIXED_LINES}# review: src/web/forms/tsconfig.json sets "paths", so the 1 TypeScript file under src/web/forms/ isn't in this draft. proctor can't follow path aliases yet.
+{FIXED_LINES}# review: src/web/forms/tsconfig.json: {STOPPED_REASON} The 1 TypeScript file under src/web/forms/ isn't in this draft.
 
 [layers.domain]
 paths = ["src/domain/**"]
@@ -1419,9 +1424,9 @@ may-import = []
 }
 
 #[test]
-fn a_folder_whose_only_typescript_files_are_aliased_makes_no_layer() {
+fn a_folder_whose_only_typescript_files_are_left_out_makes_no_layer() {
     let repo = Repo::with_files(&[
-        ("src/web/tsconfig.json", WITH_PATHS),
+        ("src/web/tsconfig.json", STOPPED),
         ("src/web/a.ts", ""),
         ("src/domain/order.rs", ""),
         ("src/data/store.rs", ""),
@@ -1434,9 +1439,9 @@ fn a_folder_whose_only_typescript_files_are_aliased_makes_no_layer() {
 }
 
 #[test]
-fn the_files_directly_in_a_root_that_a_tsconfig_covers_are_left_out_of_its_root_layer() {
+fn the_files_directly_in_a_root_that_a_stopped_tsconfig_covers_are_left_out_of_its_root_layer() {
     let repo = Repo::with_files(&[
-        ("tsconfig.json", WITH_PATHS),
+        ("tsconfig.json", STOPPED),
         ("src/index.ts", ""),
         ("src/main.rs", ""),
         ("src/web/handler.rs", ""),
@@ -1456,12 +1461,12 @@ fn the_files_directly_in_a_root_that_a_tsconfig_covers_are_left_out_of_its_root_
 }
 
 #[test]
-fn each_tsconfig_with_paths_gets_its_line_in_the_byte_order_of_its_path() {
+fn each_stopped_tsconfig_gets_its_line_in_the_byte_order_of_its_path() {
     let repo = Repo::with_files(&[
-        ("tsconfig.json", WITH_PATHS),
-        ("tsconfig.app.json", WITH_PATHS),
+        ("tsconfig.json", STOPPED),
         ("tsconfig.build.json", WITHOUT_PATHS),
-        ("apps/web/tsconfig.json", WITH_PATHS),
+        ("index.ts", ""),
+        ("apps/web/tsconfig.json", STOPPED),
         ("apps/web/index.ts", ""),
     ]);
 
@@ -1469,22 +1474,25 @@ fn each_tsconfig_with_paths_gets_its_line_in_the_byte_order_of_its_path() {
 
     let lines: Vec<&str> = text
         .lines()
-        .filter(|line| line.contains("sets \"paths\""))
+        .filter(|line| line.starts_with("# review: ") && line.contains("TypeScript file"))
         .collect();
     assert_eq!(
         lines,
         [
-            "# review: apps/web/tsconfig.json sets \"paths\", so the 1 TypeScript file under apps/web/ isn't in this draft. proctor can't follow path aliases yet.",
-            "# review: tsconfig.app.json sets \"paths\", so the 1 TypeScript file under the top of the repository isn't in this draft. proctor can't follow path aliases yet.",
-            "# review: tsconfig.json sets \"paths\", so the 1 TypeScript file under the top of the repository isn't in this draft. proctor can't follow path aliases yet.",
+            format!(
+                "# review: apps/web/tsconfig.json: {STOPPED_REASON} The 1 TypeScript file under apps/web/ isn't in this draft."
+            ),
+            format!(
+                "# review: tsconfig.json: {STOPPED_REASON} The 2 TypeScript files under the top of the repository aren't in this draft."
+            ),
         ]
     );
 }
 
 #[test]
-fn the_tsconfig_lines_come_after_the_root_lines_and_the_java_line() {
+fn the_stopped_tsconfig_lines_come_after_the_root_lines_and_the_java_line() {
     let repo = Repo::with_files(&[
-        ("src/web/tsconfig.json", WITH_PATHS),
+        ("src/web/tsconfig.json", STOPPED),
         ("src/web/a.ts", ""),
         ("src/web/handler.rs", ""),
         ("src/lib.rs", ""),
@@ -1503,7 +1511,7 @@ fn the_tsconfig_lines_come_after_the_root_lines_and_the_java_line() {
         [
             "# review: 1 file sits directly in src/ and is one layer",
             "# review: 1 Java or C# file isn't in this draft. Its layer is written by hand.",
-            "# review: src/web/tsconfig.json sets \"paths\"",
+            "# review: src/web/tsconfig.json: `extends` names `./gone.json`",
         ]
     );
 }
@@ -1532,7 +1540,7 @@ fn the_draft_with_aliased_typescript_saved_as_the_map_gives_no_error_and_no_find
 #[test]
 fn the_one_l1_finding_of_the_saved_draft_is_a_relative_import_of_a_left_out_typescript_file() {
     let repo = Repo::with_files(&[
-        ("src/web/tsconfig.json", WITH_PATHS),
+        ("src/web/tsconfig.json", STOPPED),
         ("src/web/a.ts", ""),
         ("src/web/handler.rs", ""),
         (
@@ -1573,6 +1581,282 @@ fn a_tsconfig_that_cannot_be_read_stops_the_draft_as_it_stops_check() {
         "{}",
         stderr(&draft)
     );
+}
+
+// Test 6 of docs/design/ts-aliases.md: the draft drafts aliased TypeScript files.
+
+#[test]
+fn an_import_through_an_alias_is_an_arrow_like_a_relative_one() {
+    let repo = Repo::with_files(&[
+        ("tsconfig.json", WITH_PATHS),
+        (
+            "src/web/page.ts",
+            "import { order } from \"@/domain/order\";\n",
+        ),
+        ("src/domain/order.ts", ""),
+    ]);
+
+    assert_eq!(
+        repo.draft_text(),
+        format!(
+            r#"# proctor layers draft: 2 layers, with the imports as they are today.
+{FIXED_LINES}
+[layers.domain]
+paths = ["src/domain/**"]
+may-import = []
+
+[layers.web]
+paths = ["src/web/**"]
+may-import = [
+  "domain",
+]
+"#
+        )
+    );
+}
+
+#[test]
+fn the_draft_of_aliased_files_saved_as_the_map_gives_no_error_and_no_finding() {
+    let repo = Repo::with_files(&[
+        ("tsconfig.json", WITH_PATHS),
+        ("src/web/page.ts", "import \"@/domain/order\";\n"),
+        ("src/domain/order.ts", "import \"@/store/db\";\n"),
+        ("src/store/db.ts", ""),
+    ]);
+
+    save_draft_as_the_map(&repo);
+    let output = repo.check();
+
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    assert_eq!(stdout(&output), "");
+}
+
+#[test]
+fn deleting_the_line_of_an_aliased_arrow_makes_the_aliased_import_an_l1_finding() {
+    let repo = Repo::with_files(&[
+        ("tsconfig.json", WITH_PATHS),
+        ("src/web/page.ts", "import \"@/domain/order\";\n"),
+        ("src/domain/order.ts", ""),
+    ]);
+    save_draft_as_the_map(&repo);
+    let saved = fs::read_to_string(repo.path().join(".proctor/config.toml")).unwrap();
+    let edited = saved.replacen("  \"domain\",\n", "", 1);
+    assert_ne!(saved, edited);
+    repo.write(".proctor/config.toml", &edited);
+
+    let output = repo.check();
+
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    let found = stdout(&output);
+    assert_eq!(found.lines().count(), 1, "{found}");
+    assert!(found.starts_with("src/web/page.ts:1:"), "{found}");
+}
+
+#[test]
+fn a_cycle_that_only_an_alias_closes_is_marked_and_found_by_l2() {
+    let repo = Repo::with_files(&[
+        ("tsconfig.json", WITH_PATHS),
+        ("src/web/page.ts", "import \"@/domain/order\";\n"),
+        ("src/domain/order.ts", "import \"@/web/page\";\n"),
+    ]);
+
+    assert_eq!(assert_saved_draft_gives_the_marked_arrows(&repo), 2);
+}
+
+#[test]
+fn an_alias_across_packages_makes_an_arrow_between_their_layers() {
+    let repo = Repo::with_files(&[
+        (
+            "shop/tsconfig.json",
+            "{ \"compilerOptions\": { \"paths\": { \"@/*\": [\"../app/src/*\"] } } }\n",
+        ),
+        ("shop/src/ui/page.ts", "import \"@/lib/money\";\n"),
+        ("app/src/lib/money.ts", ""),
+    ]);
+
+    let text = repo.draft_text();
+
+    assert!(
+        text.contains("[layers.ui]\npaths = [\"shop/src/ui/**\"]\nmay-import = [\n  \"lib\",\n]\n"),
+        "{text}"
+    );
+    save_draft_as_the_map(&repo);
+    let output = repo.check();
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+}
+
+#[test]
+fn an_alias_to_a_library_or_to_no_file_makes_no_arrow() {
+    let repo = Repo::with_files(&[
+        (
+            "tsconfig.json",
+            "{ \"compilerOptions\": { \"paths\": { \"@lib/*\": [\"node_modules/lib/*\"], \"@/*\": [\"src/*\"] } } }\n",
+        ),
+        (
+            "src/web/page.ts",
+            "import \"@lib/x\";\nimport \"@/nowhere/y\";\n",
+        ),
+        ("src/domain/order.ts", ""),
+    ]);
+
+    let text = repo.draft_text();
+
+    assert!(
+        text.contains("[layers.web]\npaths = [\"src/web/**\"]\nmay-import = []\n"),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_tsconfig_with_only_a_base_url_makes_a_bare_import_of_a_committed_file_an_arrow() {
+    let repo = Repo::with_files(&[
+        (
+            "tsconfig.json",
+            "{ \"compilerOptions\": { \"baseUrl\": \"src\" } }\n",
+        ),
+        ("src/web/page.ts", "import \"domain/order\";\n"),
+        ("src/domain/order.ts", ""),
+    ]);
+
+    let text = repo.draft_text();
+
+    assert!(
+        text.contains("[layers.web]\npaths = [\"src/web/**\"]\nmay-import = [\n  \"domain\",\n]\n"),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_tsconfig_that_sets_paths_gives_no_review_line_when_a_chain_reads_it() {
+    let repo = Repo::with_files(&[
+        (
+            "tsconfig.json",
+            "{ \"extends\": \"./tsconfig.base.json\" }\n",
+        ),
+        ("tsconfig.base.json", WITH_PATHS),
+        ("src/web/page.ts", "import \"@/domain/order\";\n"),
+        ("src/domain/order.ts", ""),
+    ]);
+
+    let text = repo.draft_text();
+
+    assert!(!text.contains("tsconfig"), "{text}");
+    assert!(
+        text.contains("may-import = [\n  \"domain\",\n]\n"),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_paths_key_that_no_chain_reads_leaves_out_the_files_under_it_and_names_the_file() {
+    let repo = Repo::with_files(&[
+        ("tsconfig.json", WITHOUT_PATHS),
+        ("tsconfig.app.json", WITH_PATHS),
+        ("src/web/a.ts", ""),
+        ("src/domain/order.rs", ""),
+        ("src/data/store.rs", ""),
+    ]);
+
+    let text = repo.draft_text();
+
+    assert!(
+        text.contains(
+            "\n# review: tsconfig.app.json sets \"paths\", and no tsconfig.json that governs these files reads it. The 1 TypeScript file under the top of the repository isn't in this draft.\n"
+        ),
+        "{text}"
+    );
+    assert!(!text.contains("[layers.web]"), "{text}");
+}
+
+#[test]
+fn a_tsconfig_that_is_not_json_leaves_out_the_files_under_it_and_says_so() {
+    let repo = Repo::with_files(&[
+        ("app/tsconfig.json", "{ // a comment\n}\n"),
+        ("app/src/web/a.ts", ""),
+        ("app/src/web/b.ts", ""),
+        ("app/src/domain/order.rs", ""),
+    ]);
+
+    let text = repo.draft_text();
+
+    let line = text
+        .lines()
+        .find(|line| line.starts_with("# review: app/tsconfig.json"))
+        .unwrap_or_else(|| panic!("no line for the file in {text}"));
+    assert!(
+        line.starts_with("# review: app/tsconfig.json: the file is not valid JSON ("),
+        "{line}"
+    );
+    assert!(
+        line.ends_with(
+            "proctor reads strict JSON, so comments and trailing commas are not allowed. The 2 TypeScript files under app/ aren't in this draft."
+        ),
+        "{line}"
+    );
+    assert!(!text.contains("[layers.web]"), "{text}");
+}
+
+#[test]
+fn an_extends_circle_leaves_out_the_files_under_it_and_names_the_chain() {
+    let repo = Repo::with_files(&[
+        ("tsconfig.json", "{ \"extends\": \"./base.json\" }\n"),
+        ("base.json", "{ \"extends\": \"./tsconfig.json\" }\n"),
+        ("src/web/a.ts", ""),
+        ("src/domain/order.rs", ""),
+    ]);
+
+    let text = repo.draft_text();
+
+    assert!(
+        text.contains(
+            "\n# review: the `extends` chain goes round in a circle: tsconfig.json -> base.json -> tsconfig.json. The 1 TypeScript file under the top of the repository isn't in this draft.\n"
+        ),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_stopped_tsconfig_leaves_out_its_own_files_and_not_those_of_a_tsconfig_that_reads_fine() {
+    let repo = Repo::with_files(&[
+        ("tsconfig.json", WITH_PATHS),
+        ("src/web/page.ts", "import \"@/domain/order\";\n"),
+        ("src/domain/order.ts", ""),
+        ("legacy/tsconfig.json", STOPPED),
+        ("legacy/old.ts", ""),
+    ]);
+
+    let text = repo.draft_text();
+
+    let review: Vec<&str> = text
+        .lines()
+        .filter(|line| line.starts_with("# review:"))
+        .collect();
+    assert_eq!(
+        review,
+        [format!(
+            "# review: legacy/tsconfig.json: {STOPPED_REASON} The 1 TypeScript file under legacy/ isn't in this draft."
+        )]
+    );
+    assert!(
+        text.contains("may-import = [\n  \"domain\",\n]\n"),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_stopped_tsconfig_that_covers_no_drafted_typescript_file_gives_no_line() {
+    let repo = Repo::with_files(&[
+        ("tools/tsconfig.json", STOPPED),
+        ("tools/run.rs", ""),
+        ("src/web/a.ts", ""),
+        ("src/domain/b.ts", ""),
+    ]);
+
+    let text = repo.draft_text();
+
+    assert!(!text.contains("tsconfig"), "{text}");
+    assert!(text.contains("# proctor layers draft: 3 layers,"), "{text}");
+    assert!(text.contains("[layers.web]"), "{text}");
 }
 
 // The Java and C# line.

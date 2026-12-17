@@ -9,12 +9,14 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
 
+use crate::alias::{AliasError, AliasMap};
 use crate::boundary;
 use crate::check::{self, Report, Source};
 use crate::config;
 use crate::language::Language;
 use crate::layers::{ANY, is_name_character};
 use crate::rules::no_layer_cycle::rule::{LeadsTo, spell_cycle};
+use crate::tsconfig::TsconfigError;
 
 /// The two fixed lines after the first one: who adopts a draft, and what to do to forbid an
 /// import.
@@ -97,7 +99,11 @@ struct Input {
     files: Vec<String>,
     sources: Vec<Source>,
     java_and_csharp: usize,
-    tsconfigs: Vec<String>,
+    /// What the `tsconfig` files say about the imports of the TypeScript files.
+    aliases: AliasMap,
+    /// The `tsconfig` files that stop the TypeScript files under them, in byte order of their
+    /// paths.
+    stopped: Vec<StoppedTsconfig>,
     /// The hidden folders that hold a file that git would commit, less those inside another
     /// hidden folder, in byte order.
     hidden_folders: Vec<String>,
@@ -135,7 +141,7 @@ impl Input {
             .collect();
         let sources =
             check::sources(top_level, &drafted, &exclude).map_err(|error| error.to_string())?;
-        let tsconfigs = tsconfigs_with_paths(top_level, &files)?;
+        let (aliases, stopped) = read_aliases(top_level, &files, &sources)?;
         let java_and_csharp = files
             .iter()
             .filter(|file| {
@@ -149,7 +155,8 @@ impl Input {
             files,
             sources,
             java_and_csharp,
-            tsconfigs,
+            aliases,
+            stopped,
             hidden_folders: hidden_folders.into_iter().collect(),
         })
     }
@@ -160,34 +167,70 @@ impl Input {
             &self.files,
             &self.sources,
             self.java_and_csharp,
-            &self.tsconfigs,
+            &self.aliases,
+            &self.stopped,
             &self.hidden_folders,
         )
     }
 }
 
-/// The `tsconfig*.json` files of `files` that hold the key `"paths"` and sit in the folder of a
-/// TypeScript file, or above it, in byte order of their paths. `check.exclude` does not apply to
-/// a `tsconfig`: it is not a source file.
-fn tsconfigs_with_paths(top_level: &Path, files: &[String]) -> Result<Vec<String>, String> {
-    let typescript: Vec<&String> = files.iter().filter(|file| is_typescript(file)).collect();
-    let mut found = Vec::new();
-    for file in files
+/// A `tsconfig*.json` that one of the rows of "When proctor can't read it" stops
+/// (docs/design/ts-aliases.md). The draft leaves out the TypeScript files under it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct StoppedTsconfig {
+    /// The file, from the top of the repository.
+    path: String,
+    /// What is wrong with it, as a sentence that names a file and ends with a full stop.
+    reason: String,
+}
+
+/// The aliases of the TypeScript files of `sources`, and the `tsconfig` files that stop some of
+/// them, one for each file, in byte order of the paths (docs/design/ts-aliases.md, "The
+/// draft"). A folder that a row stops has no alias, and the draft leaves out the files under
+/// the `tsconfig` that the row names: the nearest `tsconfig.json` for a chain that cannot be
+/// read, and the file with the `"paths"` key for a key that no chain includes. `check.exclude`
+/// does not apply to a `tsconfig`: it is not a source file.
+///
+/// A `tsconfig` that cannot be read at all is not a row: it is an error, and the draft stops with
+/// it, as `proctor check` stops.
+fn read_aliases(
+    top_level: &Path,
+    files: &[String],
+    sources: &[Source],
+) -> Result<(AliasMap, Vec<StoppedTsconfig>), String> {
+    let typescript: Vec<&str> = sources
         .iter()
-        .filter(|file| crate::tsconfig::is_tsconfig(file))
-    {
-        let folder = folder_of(file);
-        if !typescript.iter().any(|path| is_under(path, folder)) {
-            continue;
-        }
-        let bytes = fs::read(top_level.join(file))
-            .map_err(|error| format!("{file}: cannot read the file: {error}"))?;
-        if crate::tsconfig::sets_paths(&bytes) {
-            found.push(file.clone());
-        }
+        .filter(|source| is_typescript(&source.path))
+        .map(|source| source.path.as_str())
+        .collect();
+    let file_set: BTreeSet<String> = files.iter().cloned().collect();
+    let (aliases, errors) = AliasMap::read_each_folder(&typescript, &file_set, |path| {
+        fs::read(top_level.join(path))
+    });
+    let mut stopped: BTreeMap<String, String> = BTreeMap::new();
+    for (folder, error) in errors {
+        let (path, reason) = match error {
+            AliasError::Chain(TsconfigError::Unreadable { .. }) => return Err(error.to_string()),
+            AliasError::Chain(chain) => {
+                let Some(nearest) = crate::tsconfig::governing(&folder, &file_set) else {
+                    return Err(chain.to_string());
+                };
+                (nearest, format!("{chain}."))
+            }
+            AliasError::NotInChain { tsconfig, .. } => {
+                let reason = format!(
+                    "{tsconfig} sets \"paths\", and no tsconfig.json that governs these files reads it."
+                );
+                (tsconfig, reason)
+            }
+        };
+        let _ = stopped.entry(path).or_insert(reason);
     }
-    found.sort();
-    Ok(found)
+    let stopped = stopped
+        .into_iter()
+        .map(|(path, reason)| StoppedTsconfig { path, reason })
+        .collect();
+    Ok((aliases, stopped))
 }
 
 /// The first hidden folder in the path of `file`, from the top of the repository: `app/.cache`
@@ -229,12 +272,12 @@ fn is_under(file: &str, folder: &str) -> bool {
             .is_some_and(|rest| rest.starts_with('/'))
 }
 
-/// A TypeScript file that a `tsconfig` with `"paths"` covers. The draft leaves it out: its imports
-/// may use aliases that proctor cannot follow.
+/// A TypeScript file that a stopped `tsconfig` covers. The draft leaves it out: its imports may
+/// use aliases that proctor cannot read.
 #[derive(Debug, Clone)]
 struct AliasedFile {
     path: String,
-    /// The folders of the `tsconfig` files with `"paths"` that cover the file, in byte order.
+    /// The folders of the stopped `tsconfig` files that cover the file, in byte order.
     tsconfig_folders: Vec<String>,
 }
 
@@ -287,19 +330,22 @@ impl AliasedFile {
 /// checked Rust and TypeScript files among them. The draft covers the sources, and each file
 /// that one of them imports (a JavaScript file, or a file that `check.exclude` skips), so that no
 /// import of the draft leads outside the map. `java_and_csharp` is the number of checked Java and
-/// C# files, which the draft leaves out, `tsconfigs` the `tsconfig*.json` files with `"paths"`
-/// (the TypeScript files under them are left out too), and `hidden_folders` the hidden folders
-/// that hold a file of the repository. A folder layer above one takes it out with an `except`
+/// C# files, which the draft leaves out, `path_aliases` what the `tsconfig` files say about the
+/// imports of TypeScript files, `stopped` the `tsconfig*.json` files that a row of "When proctor
+/// can't read it" stops (the TypeScript files under them are left out), and `hidden_folders` the
+/// hidden folders that hold a file of the repository. A folder layer above one takes it out with an `except`
 /// glob, unless a nested root above it does.
 fn draft(
     files: &[String],
     sources: &[Source],
     java_and_csharp: usize,
-    tsconfigs: &[String],
+    path_aliases: &AliasMap,
+    stopped: &[StoppedTsconfig],
     hidden_folders: &[String],
 ) -> Draft {
     let file_set: BTreeSet<String> = files.iter().cloned().collect();
-    let aliased = AliasedFile::of(files, tsconfigs);
+    let tsconfigs: Vec<String> = stopped.iter().map(|stopped| stopped.path.clone()).collect();
+    let aliased = AliasedFile::of(files, &tsconfigs);
     let left_out: BTreeSet<&str> = aliased.iter().map(|file| file.path.as_str()).collect();
     let drafted: Vec<&Source> = sources
         .iter()
@@ -309,7 +355,12 @@ fn draft(
     let mut arrows: Vec<FileArrow<'_>> = Vec::new();
     let targets: Vec<(&Source, Vec<boundary::FollowedTarget>)> = drafted
         .iter()
-        .map(|source| (*source, boundary::followed_targets(source, &file_set)))
+        .map(|source| {
+            (
+                *source,
+                boundary::followed_targets(source, &file_set, path_aliases),
+            )
+        })
         .collect();
     for (source, targets) in &targets {
         for target in targets {
@@ -338,7 +389,7 @@ fn draft(
         "# proctor layers draft: {}, with the imports as they are today.\n{FIXED_LINES}",
         counted(layers.len(), "layer", "layers")
     );
-    let alias_lines = alias_review_lines(&aliased, tsconfigs);
+    let alias_lines = alias_review_lines(&aliased, stopped);
     for line in review_lines(&layers, java_and_csharp, alias_lines) {
         text.push_str(&line);
         text.push('\n');
@@ -377,7 +428,7 @@ fn counted(count: usize, one: &str, many: &str) -> String {
 
 /// The `# review:` lines of the top of the draft, in the order of the design's table, each one
 /// without a line break. `java_and_csharp` is the number of Java and C# files that the draft
-/// leaves out, and `alias_lines` the lines about `tsconfig` files with `"paths"`.
+/// leaves out, and `alias_lines` the lines about `tsconfig` files that a row stops.
 fn review_lines(
     layers: &[DraftLayer],
     java_and_csharp: usize,
@@ -428,15 +479,15 @@ fn review_lines(
     lines
 }
 
-/// The `# review:` line of each of `tsconfigs`, in byte order of the paths. Each `tsconfig`
-/// covers at least one TypeScript file of `aliased`: [`tsconfigs_with_paths`] gives no other.
-fn alias_review_lines(aliased: &[AliasedFile], tsconfigs: &[String]) -> Vec<String> {
-    let mut paths: Vec<&String> = tsconfigs.iter().collect();
-    paths.sort();
-    paths
+/// The `# review:` line of each of `stopped`, in byte order of the paths. Each `tsconfig`
+/// covers at least one TypeScript file of `aliased`: [`read_aliases`] gives no other.
+fn alias_review_lines(aliased: &[AliasedFile], stopped: &[StoppedTsconfig]) -> Vec<String> {
+    let mut stopped: Vec<&StoppedTsconfig> = stopped.iter().collect();
+    stopped.sort_by(|left, right| left.path.cmp(&right.path));
+    stopped
         .into_iter()
-        .map(|tsconfig| {
-            let folder = folder_of(tsconfig);
+        .map(|StoppedTsconfig { path, reason }| {
+            let folder = folder_of(path);
             let count = aliased
                 .iter()
                 .filter(|file| is_under(&file.path, folder))
@@ -446,7 +497,7 @@ fn alias_review_lines(aliased: &[AliasedFile], tsconfigs: &[String]) -> Vec<Stri
                 many => (format!("{many} TypeScript files"), "aren't"),
             };
             format!(
-                "# review: {tsconfig} sets \"paths\", so the {number} under {} {verb} in this draft. proctor can't follow path aliases yet.",
+                "# review: {reason} The {number} under {} {verb} in this draft.",
                 spoken_folder(folder)
             )
         })
