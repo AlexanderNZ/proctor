@@ -24,3 +24,7 @@ may-import = []
 [layers.web]
 paths = ["src/web/**"]
 may-import = ["domain", "shared"]
+
+[layers.site]
+paths = ["site/**"]
+may-import = ["shared"]

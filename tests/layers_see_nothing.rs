@@ -245,10 +245,11 @@ fn a_file_in_no_layer_adds_no_import_to_the_count() {
     assert_stops(&output, &["layers: across all the layers"]);
 }
 
-// Row: a `tsconfig*.json` with a `"paths"` key.
+// Rows of docs/design/ts-aliases.md, "When proctor can't read it": a `tsconfig*.json` that
+// proctor needs and cannot read.
 
 /// Two layers of TypeScript files that import each other by relative paths, so the only error
-/// that these tests can meet is the `tsconfig` row.
+/// that these tests can meet is a `tsconfig` row.
 fn typescript_repo() -> TempDir {
     let repo = repo_with(&format!("{PACK}{APP_LAYERS}"));
     write(&repo, "app/domain/a.ts", "export const a = 1;\n");
@@ -260,8 +261,27 @@ fn typescript_repo() -> TempDir {
     repo
 }
 
+/// `proctor check` must exit 2 with nothing on stdout, and its message must name each of
+/// `fragments`. The message is about a build file, so it names no configuration file. No
+/// message may tell the reader to switch a rule off.
+fn assert_stops_on_tsconfig(output: &Output, fragments: &[&str]) {
+    let message = stderr(output);
+    assert_eq!(output.status.code(), Some(2), "{message}");
+    assert_eq!(stdout(output), "");
+    assert!(message.starts_with("proctor: error: "), "{message}");
+    for fragment in fragments {
+        assert!(message.contains(fragment), "{fragment:?} not in {message}");
+    }
+    for word in ["off", "disable", "turn", "switch", "[rules]"] {
+        assert!(
+            !message.contains(word),
+            "the message must not mention {word:?}: {message}"
+        );
+    }
+}
+
 #[test]
-fn a_tsconfig_with_paths_in_the_folder_of_a_layer_file_exits_2_and_names_the_file_and_the_key() {
+fn a_governing_tsconfig_with_paths_does_not_stop_the_run() {
     let repo = typescript_repo();
     write(
         &repo,
@@ -271,11 +291,141 @@ fn a_tsconfig_with_paths_in_the_folder_of_a_layer_file_exits_2_and_names_the_fil
 
     let output = check_in(repo.path(), &[]);
 
-    assert_stops(&output, &["app/web/tsconfig.json", "\"paths\""]);
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
 }
 
 #[test]
-fn a_tsconfig_with_paths_in_a_folder_above_a_layer_file_exits_2() {
+fn a_tsconfig_that_is_not_json_exits_2_and_names_the_file_and_what_is_wrong() {
+    let repo = typescript_repo();
+    write(
+        &repo,
+        "app/tsconfig.json",
+        "// \"paths\" is not set\n{ \"compilerOptions\": {} }\n",
+    );
+
+    let output = check_in(repo.path(), &[]);
+
+    assert_stops_on_tsconfig(
+        &output,
+        &["app/tsconfig.json", "not valid JSON", "strict JSON"],
+    );
+}
+
+#[test]
+fn a_base_that_is_not_json_is_named_and_not_the_file_that_extends_it() {
+    let repo = typescript_repo();
+    write(
+        &repo,
+        "app/tsconfig.json",
+        "{ \"extends\": \"./tsconfig.base.json\" }\n",
+    );
+    write(&repo, "app/tsconfig.base.json", "{ \"compilerOptions\": ");
+
+    let output = check_in(repo.path(), &[]);
+
+    assert_stops_on_tsconfig(&output, &["app/tsconfig.base.json", "not valid JSON"]);
+    assert!(
+        !stderr(&output).contains("app/tsconfig.json"),
+        "{}",
+        stderr(&output)
+    );
+}
+
+#[test]
+fn a_relative_extends_that_names_no_committed_file_exits_2_and_names_both_files() {
+    let repo = typescript_repo();
+    write(
+        &repo,
+        "app/tsconfig.json",
+        "{ \"extends\": \"../config/base.json\" }\n",
+    );
+
+    let output = check_in(repo.path(), &[]);
+
+    assert_stops_on_tsconfig(
+        &output,
+        &["app/tsconfig.json", "../config/base.json", "not a file"],
+    );
+}
+
+#[test]
+fn an_extends_that_goes_round_in_a_circle_exits_2_and_names_the_files() {
+    let repo = typescript_repo();
+    write(
+        &repo,
+        "app/tsconfig.json",
+        "{ \"extends\": \"./tsconfig.base.json\" }\n",
+    );
+    write(
+        &repo,
+        "app/tsconfig.base.json",
+        "{ \"extends\": \"./tsconfig.json\" }\n",
+    );
+
+    let output = check_in(repo.path(), &[]);
+
+    assert_stops_on_tsconfig(
+        &output,
+        &[
+            "circle",
+            "app/tsconfig.json -> app/tsconfig.base.json -> app/tsconfig.json",
+        ],
+    );
+}
+
+#[test]
+fn a_paths_key_of_the_wrong_kind_exits_2_and_names_the_file_and_the_key() {
+    let repo = typescript_repo();
+    write(
+        &repo,
+        "app/tsconfig.json",
+        "{ \"compilerOptions\": { \"paths\": [\"src/*\"] } }\n",
+    );
+
+    let output = check_in(repo.path(), &[]);
+
+    assert_stops_on_tsconfig(&output, &["app/tsconfig.json", "compilerOptions.paths"]);
+}
+
+#[test]
+fn a_tsconfig_with_paths_that_the_nearest_tsconfig_does_not_extend_exits_2_and_names_both() {
+    let repo = typescript_repo();
+    write(&repo, "app/tsconfig.json", "{}\n");
+    write(&repo, "app/tsconfig.app.json", "{ \"paths\": {} }\n");
+
+    let output = check_in(repo.path(), &[]);
+
+    assert_stops_on_tsconfig(
+        &output,
+        &[
+            "app/tsconfig.app.json",
+            "\"paths\"",
+            "app/tsconfig.json",
+            "app/domain/a.ts",
+        ],
+    );
+}
+
+#[test]
+fn a_tsconfig_with_paths_above_the_nearest_tsconfig_exits_2_when_that_one_does_not_extend_it() {
+    let repo = typescript_repo();
+    write(
+        &repo,
+        "tsconfig.json",
+        "{ \"compilerOptions\": { \"paths\": { \"@/*\": [\"app/*\"] } } }\n",
+    );
+    write(&repo, "app/tsconfig.json", "{}\n");
+
+    let output = check_in(repo.path(), &[]);
+
+    assert_stops_on_tsconfig(
+        &output,
+        &["tsconfig.json", "\"paths\"", "app/tsconfig.json"],
+    );
+}
+
+#[test]
+fn a_tsconfig_with_paths_that_no_tsconfig_json_governs_exits_2_and_says_so() {
     let repo = typescript_repo();
     write(
         &repo,
@@ -285,11 +435,14 @@ fn a_tsconfig_with_paths_in_a_folder_above_a_layer_file_exits_2() {
 
     let output = check_in(repo.path(), &[]);
 
-    assert_stops(&output, &["tsconfig.base.json", "\"paths\""]);
+    assert_stops_on_tsconfig(
+        &output,
+        &["tsconfig.base.json", "\"paths\"", "no tsconfig.json"],
+    );
 }
 
 #[test]
-fn a_tsconfig_with_paths_above_a_tsx_file_in_a_layer_exits_2() {
+fn a_tsx_file_in_a_layer_meets_the_same_row() {
     let repo = repo_with(&format!("{PACK}{APP_LAYERS}"));
     write(&repo, "app/domain/a.tsx", "export const a = 1;\n");
     write(
@@ -301,11 +454,30 @@ fn a_tsconfig_with_paths_above_a_tsx_file_in_a_layer_exits_2() {
 
     let output = check_in(repo.path(), &[]);
 
-    assert_stops(&output, &["app/tsconfig.app.json", "\"paths\""]);
+    assert_stops_on_tsconfig(&output, &["app/tsconfig.app.json", "\"paths\""]);
 }
 
 #[test]
-fn a_tsconfig_that_check_exclude_skips_still_exits_2() {
+fn a_tsconfig_with_paths_that_the_nearest_tsconfig_extends_does_not_stop_the_run() {
+    let repo = typescript_repo();
+    write(
+        &repo,
+        "app/tsconfig.app.json",
+        "{ \"compilerOptions\": { \"paths\": { \"@/*\": [\"./*\"] } } }\n",
+    );
+    write(
+        &repo,
+        "app/tsconfig.json",
+        "{ \"extends\": \"./tsconfig.app.json\" }\n",
+    );
+
+    let output = check_in(repo.path(), &[]);
+
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+}
+
+#[test]
+fn a_tsconfig_that_check_exclude_skips_is_still_read() {
     let repo = repo_with(&format!(
         "{PACK}{APP_LAYERS}\n[check]\nexclude = [\"**/tsconfig*.json\"]\n"
     ));
@@ -315,25 +487,11 @@ fn a_tsconfig_that_check_exclude_skips_still_exits_2() {
         "app/web/b.ts",
         "import { a } from \"../domain/a\";\n",
     );
-    write(&repo, "app/tsconfig.json", "{ \"paths\": {} }\n");
+    write(&repo, "app/tsconfig.json", "{ \"compilerOptions\": \n");
 
     let output = check_in(repo.path(), &[]);
 
-    assert_stops(&output, &["app/tsconfig.json", "\"paths\""]);
-}
-
-#[test]
-fn a_tsconfig_that_also_holds_the_key_in_a_comment_exits_2() {
-    let repo = typescript_repo();
-    write(
-        &repo,
-        "app/tsconfig.json",
-        "// \"paths\" is not set\n{ \"compilerOptions\": {} }\n",
-    );
-
-    let output = check_in(repo.path(), &[]);
-
-    assert_stops(&output, &["app/tsconfig.json"]);
+    assert_stops_on_tsconfig(&output, &["app/tsconfig.json", "not valid JSON"]);
 }
 
 #[test]
@@ -431,13 +589,11 @@ fn with_l1_off_in_rules_no_row_is_checked_and_no_layers_table_is_needed() {
 }
 
 #[test]
-fn with_l1_off_in_rules_a_tsconfig_with_paths_exits_0_and_no_line_is_printed() {
+fn with_l1_off_in_rules_a_tsconfig_that_proctor_cannot_read_exits_0_and_no_line_is_printed() {
     let repo = typescript_repo();
-    write(
-        &repo,
-        "app/tsconfig.json",
-        "{ \"compilerOptions\": { \"paths\": {} } }\n",
-    );
+    // L2 is on trial in this pack: it does not run on a `tsconfig` that stops a rule, and it
+    // says nothing.
+    write(&repo, "app/tsconfig.json", "{ \"compilerOptions\": \n");
     write(&repo, "app/domain/B.java", "class B {}\n");
     let config = format!("{PACK}{APP_LAYERS}\n[rules]\nno-undeclared-layer-import = \"off\"\n");
     write(&repo, ".proctor/config.toml", &config);

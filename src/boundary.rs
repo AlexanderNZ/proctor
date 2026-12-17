@@ -5,8 +5,9 @@
 //! runs judges those notes. A file is read for each kind of note once, however many boundary
 //! rules run.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
+use crate::alias::AliasMap;
 use crate::check::Source;
 use crate::config::EnabledRule;
 use crate::finding::{Finding, Fingerprint};
@@ -16,6 +17,7 @@ use crate::package_imports::package_imports;
 use crate::pattern::first_line_width;
 use crate::rules::{Boundary, Reads, RuleKind};
 use crate::rust_imports::{crate_src_folder, rust_imports, rust_package_paths};
+use crate::tsconfig::folder_of;
 use crate::typescript_imports::{is_relative, typescript_imports};
 use crate::words::{FilledWords, GapError};
 
@@ -298,6 +300,11 @@ pub enum Stop {
     /// that would see nothing"). The message names the key at fault, for the configuration
     /// file.
     Blind(String),
+    /// A `tsconfig*.json` that the TypeScript imports depend on cannot be read, or has a
+    /// `"paths"` key that proctor does not follow (docs/design/ts-aliases.md, "When proctor
+    /// can't read it"). The message names the file and what is wrong. It is about a build
+    /// file, not about the configuration file.
+    Tsconfig(String),
 }
 
 impl From<GapError> for Stop {
@@ -306,78 +313,37 @@ impl From<GapError> for Stop {
     }
 }
 
-/// A `tsconfig*.json` file with a `"paths"` key, in the folder of a TypeScript file that is in
-/// a layer, or in a folder above it.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Tsconfig {
-    /// The file, from the top of the repository.
-    pub path: String,
-    /// The first TypeScript file in a layer that the `tsconfig` covers, in the order of the
-    /// paths.
-    pub typescript_file: String,
+/// What the first pass knows about the aliases of the TypeScript files in layers
+/// (docs/design/ts-aliases.md).
+#[derive(Debug)]
+pub enum Aliases {
+    /// The aliases of each governing `tsconfig.json`, read.
+    Known(AliasMap),
+    /// A `tsconfig*.json` that proctor needs cannot be read, so a result about the imports of
+    /// TypeScript files would prove nothing. The text says which file and what is wrong. A rule
+    /// that follows imports and that the repository asked for stops the run with it
+    /// ([`Stop::Tsconfig`]); a rule on trial does not run.
+    Stopped(String),
 }
 
-/// The key of a `tsconfig` that sets path aliases. proctor looks for this text in the file and
-/// reads nothing else from it.
-pub const ALIAS_KEY_TEXT: &str = "\"paths\"";
-
-/// True when the file at `path` is a `tsconfig*.json`: its name starts with `tsconfig` and ends
-/// with `.json`.
-#[must_use]
-pub fn is_tsconfig(path: &str) -> bool {
-    let name = path.rsplit_once('/').map_or(path, |(_, name)| name);
-    name.strip_prefix("tsconfig")
-        .is_some_and(|rest| rest.strip_suffix(".json").is_some())
-}
-
-/// True when the bytes of a `tsconfig` hold [`ALIAS_KEY_TEXT`].
-#[must_use]
-pub fn sets_paths(bytes: &[u8]) -> bool {
-    let key = ALIAS_KEY_TEXT.as_bytes();
-    bytes.windows(key.len()).any(|window| window == key)
-}
-
-/// The `tsconfig*.json` files among `files` that cover a checked TypeScript file in a layer of
-/// `map`: the file sits in the folder of the `tsconfig` or below it. `check.exclude` does not
-/// apply to a `tsconfig`, but it does to the TypeScript file, because proctor reads the imports
-/// of a checked file only. The caller reads each one for [`ALIAS_KEY_TEXT`] and gives the ones
-/// that hold it to [`find`]. The result is in the order of `files`.
-#[must_use]
-pub fn tsconfigs_over_layers(
-    map: &LayerMap,
-    sources: &[Source],
-    files: &[String],
-) -> Vec<Tsconfig> {
-    // Each folder above a TypeScript file in a layer, from the top down, and the first such
-    // file below it.
-    let mut first_file_below: BTreeMap<&str, &str> = BTreeMap::new();
-    for source in sources {
-        if !matches!(source.language, Language::TypeScript | Language::Tsx)
-            || map.layer_of(&source.path).is_none()
-        {
-            continue;
-        }
-        let mut folder = source.path.as_str();
-        while let Some((parent, _)) = folder.rsplit_once('/') {
-            let _ = first_file_below.entry(parent).or_insert(&source.path);
-            folder = parent;
-        }
-        let _ = first_file_below.entry("").or_insert(&source.path);
+impl Default for Aliases {
+    /// No alias: what a run has when no rule follows imports.
+    fn default() -> Self {
+        Self::Known(AliasMap::default())
     }
-    files
+}
+
+/// The TypeScript files among `sources`, the checked files, that are in a layer of `map`, in the
+/// order of the sources. Only their imports are read, so only their aliases are.
+#[must_use]
+pub fn typescript_files_in_layers<'a>(map: &LayerMap, sources: &'a [Source]) -> Vec<&'a str> {
+    sources
         .iter()
-        .filter_map(|file| {
-            if !is_tsconfig(file) {
-                return None;
-            }
-            let folder = file.rsplit_once('/').map_or("", |(folder, _)| folder);
-            first_file_below
-                .get(folder)
-                .map(|typescript_file| Tsconfig {
-                    path: file.clone(),
-                    typescript_file: (*typescript_file).to_owned(),
-                })
+        .filter(|source| {
+            matches!(source.language, Language::TypeScript | Language::Tsx)
+                && map.layer_of(&source.path).is_some()
         })
+        .map(|source| source.path.as_str())
         .collect()
 }
 
@@ -410,8 +376,8 @@ const WAITING_FOR: &str = "banned-packages in at least one layer";
 /// The findings of the boundary rules of `enabled` in `sources`, the checked files, against
 /// `map`. `files` is every file that git would commit: an import's target is one of them,
 /// found by its path, so a file that `check.exclude` skips, or a JavaScript file, can still
-/// be a target. `aliased` holds the `tsconfig` files with a `"paths"` key
-/// ([`tsconfigs_over_layers`]). No `allow` comment is applied.
+/// be a target. `aliases` holds what the `tsconfig` files say about the imports of the
+/// TypeScript files in layers ([`Aliases`]). No `allow` comment is applied.
 ///
 /// Nothing is read when no boundary rule runs. A rule that follows imports (L1, L2) and a rule
 /// that reads package names (L3) have rows of their own in "A rule that would see nothing", and
@@ -420,8 +386,7 @@ const WAITING_FOR: &str = "banned-packages in at least one layer";
 /// # Errors
 ///
 /// [`Stop::Blind`] when a boundary rule that the repository asked for would see nothing: for a
-/// rule that follows imports, the map is missing or has fewer than two layers, a `tsconfig` of
-/// `aliased` covers a layer file, or no import of any layer file leads to a file; for a rule
+/// rule that follows imports, the map is missing or has fewer than two layers, or no import of any layer file leads to a file; for a rule
 /// that reads package names, no layer has a `banned-packages` entry, or an entry matches no
 /// import of any checked file. [`Stop::Gap`] when the words of a rule and the values of its
 /// findings do not fit together.
@@ -430,7 +395,7 @@ pub fn find<'a>(
     sources: &'a [Source],
     map: Option<&'a LayerMap>,
     files: &[String],
-    aliased: &[Tsconfig],
+    aliases: &Aliases,
 ) -> Result<Found<'a>, Stop> {
     let judges: Vec<(EnabledRule, Boundary)> = enabled
         .iter()
@@ -453,7 +418,7 @@ pub fn find<'a>(
     let mut lines = Vec::new();
     let mut running: Vec<EnabledRule> = Vec::new();
     if !following.is_empty()
-        && let Some(followed) = follow(&following, sources, map, files, aliased)?
+        && let Some(followed) = follow(&following, sources, map, files, aliases)?
     {
         notes = followed;
         running.extend(following);
@@ -504,7 +469,7 @@ fn follow<'a>(
     sources: &'a [Source],
     map: Option<&'a LayerMap>,
     files: &[String],
-    aliased: &[Tsconfig],
+    aliases: &Aliases,
 ) -> Result<Option<Notes<'a>>, Stop> {
     let asked = asked_rules(group);
     let rules = asked.join(", ");
@@ -519,14 +484,15 @@ fn follow<'a>(
         Ok(map) => map,
         Err(stop) => return halt(stop),
     };
-    if let Some(config) = aliased.first() {
-        return halt(Stop::Blind(alias_message(config, map)));
-    }
-    let notes = collect(sources, map, files);
+    let aliases = match aliases {
+        Aliases::Known(aliases) => aliases,
+        Aliases::Stopped(message) => return halt(Stop::Tsconfig(message.clone())),
+    };
+    let notes = collect(sources, map, files, aliases);
     let counts = notes.counts();
     if counts.followed() == 0 {
         return halt(Stop::Blind(format!(
-            "{LAYERS_KEY}: across all the layers, no import of a Rust or TypeScript file leads to a file ({} read, none followed), so {rules} would see nothing; proctor follows `crate::`, `super::` and `self::` paths in Rust and relative imports in TypeScript, and it does not follow Java and C# imports. Put files whose imports name files in the layers",
+            "{LAYERS_KEY}: across all the layers, no import of a Rust or TypeScript file leads to a file ({} read, none followed), so {rules} would see nothing; proctor follows `crate::`, `super::` and `self::` paths in Rust and relative imports and `tsconfig.json` path aliases in TypeScript, and it does not follow Java and C# imports. Put files whose imports name files in the layers",
             counts.total(),
         )));
     }
@@ -608,20 +574,14 @@ fn map_of_two_layers<'a>(map: Option<&'a LayerMap>, rules: &str) -> Result<&'a L
     )))
 }
 
-/// The message for a `tsconfig` with a `"paths"` key over a TypeScript file in a layer.
-fn alias_message(config: &Tsconfig, map: &LayerMap) -> String {
-    let layer = map
-        .layer_of(&config.typescript_file)
-        .map_or("", |layer| layer.name.as_str());
-    format!(
-        "{}: the file has a `{ALIAS_KEY_TEXT}` key, and it covers the TypeScript file {}, which is in layer `{layer}`; imports of that file may use aliases that proctor can't follow, so a clean result would prove nothing. Keep every TypeScript file under that file out of the layers",
-        config.path, config.typescript_file
-    )
-}
-
 /// The first pass: the imports of each source in a layer, each with its target and the layer
 /// of its target. A file in no layer is not read: no boundary rule checks it.
-fn collect<'a>(sources: &'a [Source], map: &'a LayerMap, files: &[String]) -> Notes<'a> {
+fn collect<'a>(
+    sources: &'a [Source],
+    map: &'a LayerMap,
+    files: &[String],
+    aliases: &AliasMap,
+) -> Notes<'a> {
     let file_set: BTreeSet<String> = files.iter().cloned().collect();
     // Many imports name the same file, so the layer of each target is found once.
     let mut layer_of_target: HashMap<String, Option<&'a Layer>> = HashMap::new();
@@ -630,7 +590,7 @@ fn collect<'a>(sources: &'a [Source], map: &'a LayerMap, files: &[String]) -> No
         let Some(layer) = map.layer_of(&source.path) else {
             continue;
         };
-        let imports = read_imports(source, &file_set)
+        let imports = read_imports(source, &file_set, aliases)
             .into_iter()
             .map(|read| Import {
                 target: read.target.map(|file| {
@@ -672,7 +632,8 @@ pub(crate) struct FollowedTarget {
 /// follows to a file of `files`: the first pass of `proctor layers draft`, which needs only
 /// where each import leads (docs/design/layers.md, "What 'depends on' means").
 pub(crate) fn followed_targets(source: &Source, files: &BTreeSet<String>) -> Vec<FollowedTarget> {
-    read_imports(source, files)
+    // The draft does not follow aliases yet (docs/design/ts-aliases.md, "The work", ticket 4).
+    read_imports(source, files, &AliasMap::default())
         .into_iter()
         .filter_map(|import| {
             import.target.map(|file| FollowedTarget {
@@ -697,7 +658,7 @@ struct ReadImport {
 /// The imports of `source` that the reader of its language reads. Java and C# imports name a
 /// package, not a file, so L1 and L2 do not follow them (docs/design/layers.md, "What's in,
 /// and what's out").
-fn read_imports(source: &Source, files: &BTreeSet<String>) -> Vec<ReadImport> {
+fn read_imports(source: &Source, files: &BTreeSet<String>, aliases: &AliasMap) -> Vec<ReadImport> {
     match source.language {
         Language::Rust => rust_imports(&source.path, &source.text, files)
             .into_iter()
@@ -712,16 +673,21 @@ fn read_imports(source: &Source, files: &BTreeSet<String>) -> Vec<ReadImport> {
             })
             .collect(),
         Language::TypeScript | Language::Tsx => {
+            let folder = folder_of(&source.path);
             typescript_imports(&source.path, &source.text, files)
                 .into_iter()
                 .map(|import| ReadImport {
+                    // A relative import has its target already. Any other string may be an
+                    // alias of the `tsconfig.json` that governs the folder of the file.
+                    target: import
+                        .target
+                        .or_else(|| aliases.resolve(folder, &import.specifier, files)),
                     code: import.specifier,
                     line: import.line,
                     column: import.column,
                     width: import.width,
                     function: import.function,
                     type_only: import.type_only,
-                    target: import.target,
                 })
                 .collect()
         }

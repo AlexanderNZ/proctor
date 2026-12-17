@@ -8,6 +8,9 @@ files are in eight layers. Each file has ten imports: three lead to other files
 of its own layer, four to files of lower layers, and three name a library. The
 file `.proctor/config.toml` holds the `core` pack and the `[layers]` table. With
 `--layers-pack` it also switches the `layers` pack on, and nothing else changes.
+The TypeScript half has a `ts/tsconfig.json` that maps `"@/*"` to `./src/*`, and a
+TypeScript file imports the files of lower layers through `@/`, so the speed of the
+path aliases of docs/design/ts-aliases.md is part of the measure.
 
 The script writes the same bytes each time it runs, on each machine: it uses no
 random number, no clock and no network, and it reads nothing but its arguments.
@@ -120,6 +123,10 @@ ROOTS: dict[str, str] = {
 }
 EXTENSIONS: dict[str, str] = {"rust": "rs", "java": "java", "ts": "ts", "csharp": "cs"}
 
+# The `tsconfig.json` of the TypeScript half: `@/` is the `src/` folder beside it.
+TSCONFIG_PATH: str = "ts/tsconfig.json"
+TSCONFIG_TEXT: str = '{\n  "compilerOptions": {\n    "paths": {\n      "@/*": ["./src/*"]\n    }\n  }\n}\n'
+
 # A file is named by its layer and its number: (layer index, file index).
 FileRef = tuple[int, int]
 
@@ -209,7 +216,9 @@ def render_rust(source: FileRef, targets: list[FileRef], libraries: list[str]) -
 def render_ts(source: FileRef, targets: list[FileRef], libraries: list[str]) -> str:
     lines = [f"// Benchmark file {LAYERS[source[0]]}/{stem('ts', source)}, written by scripts/benchmark_layers.py."]
     for target in targets:
-        where = "." if target[0] == source[0] else f"../{LAYERS[target[0]]}"
+        # A file of the same layer is imported by a relative path, a file of a lower layer through
+        # the alias.
+        where = "." if target[0] == source[0] else f"@/{LAYERS[target[0]]}"
         lines.append(f'import {{ {class_name(target)} }} from "{where}/{stem("ts", target)}";')
     for number_of, library in enumerate(libraries):
         lines.append(f'import * as lib{number_of} from "{library}";')
@@ -264,7 +273,7 @@ def config(layers_pack: bool) -> str:
 
 def tree(layers_pack: bool) -> dict[str, str]:
     """Every file of the benchmark repository: its path from the top, and its text."""
-    files: dict[str, str] = {".proctor/config.toml": config(layers_pack)}
+    files: dict[str, str] = {".proctor/config.toml": config(layers_pack), TSCONFIG_PATH: TSCONFIG_TEXT}
     for language in ROOTS:
         for layer, count in enumerate(FILES_IN_LAYER):
             for index in range(count):
@@ -289,7 +298,8 @@ def write_tree(directory: Path, layers_pack: bool) -> int:
         raise BenchmarkError("git is not installed or not on PATH") from error
     if done.returncode != 0:
         raise BenchmarkError(f"git init failed in {directory}: {done.stderr.strip()}")
-    return len(files) - 1
+    # The two files that are not source files: the configuration and the `tsconfig.json`.
+    return len(files) - 2
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -310,7 +320,7 @@ def main(argv: list[str] | None = None) -> int:
     except BenchmarkError as error:
         print(f"benchmark_layers.py: error: {error}", file=sys.stderr)
         return 1
-    print(f"wrote {count} source files and .proctor/config.toml to {args.directory}")
+    print(f"wrote {count} source files, .proctor/config.toml and {TSCONFIG_PATH} to {args.directory}")
     return 0
 
 
