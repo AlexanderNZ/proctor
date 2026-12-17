@@ -179,7 +179,11 @@ pub(crate) fn folder_of(path: &str) -> &str {
 #[must_use]
 pub fn governing(folder: &str, files: &BTreeSet<String>) -> Option<String> {
     let mut folder = folder.trim_matches('/');
-    loop {
+    // The walk looks at the start folder and at each folder above it. A folder with N `/` has
+    // N + 1 parts, so the walk looks at no more than N + 2 folders, the top included. The bound
+    // makes the walk end even if `folder_of` gives a wrong value.
+    let steps = folder.matches('/').count() + 2;
+    for _ in 0..steps {
         let candidate = if folder.is_empty() {
             NAME.to_owned()
         } else {
@@ -193,6 +197,7 @@ pub fn governing(folder: &str, files: &BTreeSet<String>) -> Option<String> {
         }
         folder = folder_of(folder);
     }
+    None
 }
 
 /// A place in the repository, or a place outside it. Nothing outside the repository is a
@@ -569,6 +574,8 @@ mod tests {
             r#"{ "compilerOptions": { "paths": { "@/*": ["src/*"] } } }"#,
         )]);
         assert_eq!(tree.aliases("a/b/c").config, "tsconfig.json");
+        // A folder with no `/` is one step below the top: the walk must reach the top from it.
+        assert_eq!(tree.aliases("a").config, "tsconfig.json");
     }
 
     #[test]
@@ -844,10 +851,7 @@ mod tests {
             ),
             ("a/b/tsconfig.json", r#"{ "extends": ".." }"#),
         ]);
-        assert_eq!(
-            tree.aliases("a/b").paths,
-            vec![alias("@/*", &["a/src/*"])]
-        );
+        assert_eq!(tree.aliases("a/b").paths, vec![alias("@/*", &["a/src/*"])]);
     }
 
     #[test]
