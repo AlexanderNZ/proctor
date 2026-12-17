@@ -359,16 +359,6 @@ pub fn follows_imports(enabled: &[EnabledRule]) -> bool {
     enabled.iter().any(|entry| reads(entry, Reads::Imports))
 }
 
-/// True when a boundary rule that follows imports of `enabled` runs because the repository asked
-/// for it: it is not on trial. A rule on trial never stops the run (docs/design/layers.md, "A
-/// rule that would see nothing").
-#[must_use]
-pub fn asked_to_follow_imports(enabled: &[EnabledRule]) -> bool {
-    enabled
-        .iter()
-        .any(|entry| reads(entry, Reads::Imports) && !entry.on_trial)
-}
-
 /// What a rule that reads package names waits for, in the "waiting" line of a rule on trial
 /// (docs/design/packs.md, "A rule that arrives later"): the words after `it needs`.
 const WAITING_FOR: &str = "banned-packages in at least one layer";
@@ -764,7 +754,7 @@ fn read_package_names(source: &Source, no_files: &BTreeSet<String>) -> Vec<Packa
 
 #[cfg(test)]
 mod tests {
-    //! Unit tests of two pure functions: which of the rules that run follow imports. No run of
+    //! Unit tests of a pure function: which of the rules that run follow imports. No run of
     //! the binary shows the answer alone, because a rule that reads package names ignores the
     //! `tsconfig` files that a wrong "yes" makes proctor read.
 
@@ -808,21 +798,5 @@ mod tests {
         assert!(!follows_imports(&[enabled(L3, false)]));
         assert!(!follows_imports(&[enabled(R1, false)]));
         assert!(!follows_imports(&[enabled(L3, false), enabled(R1, false)]));
-    }
-
-    #[test]
-    fn only_a_rule_that_follows_imports_and_is_not_on_trial_was_asked_for() {
-        assert!(asked_to_follow_imports(&[enabled(L1, false)]));
-        assert!(asked_to_follow_imports(&[
-            enabled(L2, true),
-            enabled(L1, false)
-        ]));
-        assert!(!asked_to_follow_imports(&[enabled(L1, true)]));
-        assert!(!asked_to_follow_imports(&[
-            enabled(L2, true),
-            enabled(L3, false)
-        ]));
-        assert!(!asked_to_follow_imports(&[enabled(R1, false)]));
-        assert!(!asked_to_follow_imports(&[]));
     }
 }
