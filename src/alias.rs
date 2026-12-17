@@ -10,8 +10,8 @@ use std::fmt;
 use std::io;
 
 use crate::tsconfig::{
-    ALIAS_KEY_TEXT, PathAlias, TsconfigAliases, TsconfigError, folder_of, governing, is_tsconfig,
-    read_aliases, sets_paths,
+    ALIAS_KEY_TEXT, PathAlias, TsconfigAliases, TsconfigError, folder_of, folders_up, governing,
+    is_tsconfig, read_aliases, sets_paths,
 };
 use crate::typescript_imports::{committed_file, is_relative, join_folder, names_folder};
 
@@ -295,8 +295,7 @@ impl AliasMap {
         let chain: &[String] = governing
             .and_then(|config| self.configs.get(config))
             .map_or(&[], |aliases| aliases.chain.as_slice());
-        let mut above = folder;
-        loop {
+        for above in folders_up(folder) {
             for tsconfig in check.by_folder.get(above).into_iter().flatten() {
                 if chain.contains(tsconfig) {
                     continue;
@@ -322,10 +321,6 @@ impl AliasMap {
                     });
                 }
             }
-            if above.is_empty() {
-                break;
-            }
-            above = folder_of(above);
         }
         Ok(())
     }
