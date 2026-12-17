@@ -1748,6 +1748,30 @@ fn a_tsconfig_that_sets_paths_gives_no_review_line_when_a_chain_reads_it() {
 }
 
 #[test]
+fn a_base_tsconfig_in_a_hidden_folder_is_read_and_its_paths_make_an_arrow() {
+    let repo = Repo::with_files(&[
+        (
+            "tsconfig.json",
+            "{ \"extends\": \"./.config/base.json\" }\n",
+        ),
+        (
+            ".config/base.json",
+            "{ \"compilerOptions\": { \"paths\": { \"@/*\": [\"${configDir}/src/*\"] } } }\n",
+        ),
+        ("src/web/page.ts", "import \"@/domain/order\";\n"),
+        ("src/domain/order.ts", ""),
+    ]);
+
+    let text = repo.draft_text();
+
+    assert!(!text.contains("# review: tsconfig.json"), "{text}");
+    assert!(
+        text.contains("may-import = [\n  \"domain\",\n]\n"),
+        "{text}"
+    );
+}
+
+#[test]
 fn a_paths_key_that_no_chain_reads_leaves_out_the_files_under_it_and_names_the_file() {
     let repo = Repo::with_files(&[
         ("tsconfig.json", WITHOUT_PATHS),

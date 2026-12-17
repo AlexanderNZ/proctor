@@ -120,12 +120,13 @@ impl Input {
         // nested root above it does.
         let mut files = Vec::new();
         let mut hidden_folders = BTreeSet::new();
-        for file in check::committable_files(top_level).map_err(|error| error.to_string())? {
-            match outermost_hidden_folder(&file) {
+        let committable = check::committable_files(top_level).map_err(|error| error.to_string())?;
+        for file in &committable {
+            match outermost_hidden_folder(file) {
                 Some(folder) => {
                     let _ = hidden_folders.insert(folder);
                 }
-                None => files.push(file),
+                None => files.push(file.clone()),
             }
         }
         // Java and C# files are not drafted, so they are not read.
@@ -141,7 +142,7 @@ impl Input {
             .collect();
         let sources =
             check::sources(top_level, &drafted, &exclude).map_err(|error| error.to_string())?;
-        let (aliases, stopped) = read_aliases(top_level, &files, &sources)?;
+        let (aliases, stopped) = read_aliases(top_level, &committable, &sources)?;
         let java_and_csharp = files
             .iter()
             .filter(|file| {
@@ -191,11 +192,14 @@ struct StoppedTsconfig {
 /// read, and the file with the `"paths"` key for a key that no chain includes. `check.exclude`
 /// does not apply to a `tsconfig`: it is not a source file.
 ///
+/// `committable` is every file that git would commit, those in a hidden folder too: a `tsconfig`
+/// chain can name a base in a hidden folder, as it can for `proctor check`.
+///
 /// A `tsconfig` that cannot be read at all is not a row: it is an error, and the draft stops with
 /// it, as `proctor check` stops.
 fn read_aliases(
     top_level: &Path,
-    files: &[String],
+    committable: &[String],
     sources: &[Source],
 ) -> Result<(AliasMap, Vec<StoppedTsconfig>), String> {
     let typescript: Vec<&str> = sources
@@ -203,7 +207,7 @@ fn read_aliases(
         .filter(|source| is_typescript(&source.path))
         .map(|source| source.path.as_str())
         .collect();
-    let file_set: BTreeSet<String> = files.iter().cloned().collect();
+    let file_set: BTreeSet<String> = committable.iter().cloned().collect();
     let (aliases, errors) = AliasMap::read_each_folder(&typescript, &file_set, |path| {
         fs::read(top_level.join(path))
     });
