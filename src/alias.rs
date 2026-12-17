@@ -1,18 +1,103 @@
 //! The alias resolver of the path-alias design (docs/design/ts-aliases.md, "Resolving an
-//! alias").
+//! alias"). It turns an import string that is not relative into the committed file that
+//! `paths` or `baseUrl` of the governing `tsconfig.json` leads to, in the order that
+//! TypeScript uses.
 
 use std::collections::BTreeSet;
 
-use crate::tsconfig::TsconfigAliases;
+use crate::tsconfig::{PathAlias, TsconfigAliases};
+use crate::typescript_imports::{committed_file, is_relative, join_folder, names_folder};
 
-/// Stub.
+/// The folder name that holds the packages of a library, which git does not commit.
+const LIBRARY_FOLDER: &str = "node_modules";
+
+/// The file that the import `specifier` names through the aliases of a `tsconfig.json`, or
+/// `None` when no committed file is named: a library, or a string that no alias leads out of.
+///
+/// `files` is the set of files that git would commit. A relative `specifier` is never
+/// touched: it has no target here, and the relative-import resolution of
+/// [`typescript_imports`](crate::typescript_imports::typescript_imports) is the one place that
+/// reads it.
+///
+/// The order is the one of TypeScript:
+///
+/// 1. `paths`. The pattern with the longest prefix before its `*` is the only one used, and
+///    the first pattern wins a tie. A pattern with no `*` matches only itself. The `*` binds
+///    to the rest of the string and is put into each target. Each target is tried in order,
+///    and resolves as a relative import does. The first target that names a committed file
+///    is the answer.
+/// 2. `baseUrl`, when no entry of `paths` gives a target: the string resolves against
+///    that folder as a relative import does.
+///
+/// A target in a `node_modules` folder is a library, and so is a target that names no
+/// committed file: neither gives an answer.
 #[must_use]
 pub fn resolve_alias(
-    _specifier: &str,
-    _aliases: &TsconfigAliases,
-    _files: &BTreeSet<String>,
+    specifier: &str,
+    aliases: &TsconfigAliases,
+    files: &BTreeSet<String>,
 ) -> Option<String> {
-    None
+    if is_relative(specifier) || specifier.starts_with('/') {
+        return None;
+    }
+    let from_paths = best_match(specifier, &aliases.paths).and_then(|(alias, bound)| {
+        alias.targets.iter().find_map(|target| {
+            let written = match bound {
+                Some(rest) => target.replacen('*', rest, 1),
+                None => target.clone(),
+            };
+            committed(&written, files)
+        })
+    });
+    from_paths.or_else(|| {
+        let base_url = aliases.base_url.as_deref()?;
+        committed(&format!("{base_url}/{specifier}"), files)
+    })
+}
+
+/// The entry whose pattern has the longest prefix before its `*` among those that match
+/// `specifier`, the first one on a tie, with the part of the string that its `*` binds to
+/// (`None` for a pattern with no `*`, which matches only itself).
+fn best_match<'a>(
+    specifier: &'a str,
+    paths: &'a [PathAlias],
+) -> Option<(&'a PathAlias, Option<&'a str>)> {
+    let mut best: Option<(&PathAlias, Option<&str>, usize)> = None;
+    for alias in paths {
+        let (prefix_length, bound) = match alias.pattern.split_once('*') {
+            None => {
+                if alias.pattern != specifier {
+                    continue;
+                }
+                (alias.pattern.len(), None)
+            }
+            Some((prefix, suffix)) => {
+                // The prefix and the suffix must not share a character of the string.
+                let Some(rest) = specifier
+                    .strip_prefix(prefix)
+                    .and_then(|rest| rest.strip_suffix(suffix))
+                else {
+                    continue;
+                };
+                (prefix.len(), Some(rest))
+            }
+        };
+        if best.is_none_or(|(_, _, longest)| prefix_length > longest) {
+            best = Some((alias, bound, prefix_length));
+        }
+    }
+    best.map(|(alias, bound, _)| (alias, bound))
+}
+
+/// The committed file that the path `written` names, as a relative import names it. `None`
+/// when no committed file is named, when the path leaves the repository, and when it is in a
+/// `node_modules` folder.
+fn committed(written: &str, files: &BTreeSet<String>) -> Option<String> {
+    let base = join_folder("", written)?;
+    if base.split('/').any(|part| part == LIBRARY_FOLDER) {
+        return None;
+    }
+    committed_file(&base, names_folder(written), files)
 }
 
 #[cfg(test)]
@@ -83,7 +168,12 @@ mod tests {
 
     #[test]
     fn the_empty_rest_of_a_star_pattern_names_the_index_of_the_target_folder() {
-        let found = resolve("@/", None, vec![alias("@/*", &["src/*"])], &["src/index.ts"]);
+        let found = resolve(
+            "@/",
+            None,
+            vec![alias("@/*", &["src/*"])],
+            &["src/index.ts"],
+        );
         assert_eq!(found, Some("src/index.ts".to_owned()));
     }
 
@@ -98,7 +188,11 @@ mod tests {
             "@/lib/money",
             None,
             paths,
-            &["fallback/@/lib/money.ts", "short/lib/money.ts", "long/money.ts"],
+            &[
+                "fallback/@/lib/money.ts",
+                "short/lib/money.ts",
+                "long/money.ts",
+            ],
         );
         assert_eq!(found, Some("long/money.ts".to_owned()));
     }
@@ -120,7 +214,10 @@ mod tests {
     #[test]
     fn a_pattern_with_a_suffix_must_match_the_suffix() {
         let paths = vec![alias("@/*.svg", &["icons/*.ts"])];
-        assert_eq!(resolve("@/a.png", None, paths.clone(), &["icons/a.ts"]), None);
+        assert_eq!(
+            resolve("@/a.png", None, paths.clone(), &["icons/a.ts"]),
+            None
+        );
         assert_eq!(
             resolve("@/a.svg", None, paths, &["icons/a.ts"]),
             Some("icons/a.ts".to_owned())
@@ -199,12 +296,20 @@ mod tests {
     #[test]
     fn a_string_that_no_pattern_matches_and_no_base_url_covers_has_no_target() {
         let paths = vec![alias("@/*", &["src/*"])];
-        assert_eq!(resolve("react", None, paths, &["src/react.ts", "react.ts"]), None);
+        assert_eq!(
+            resolve("react", None, paths, &["src/react.ts", "react.ts"]),
+            None
+        );
     }
 
     #[test]
     fn base_url_is_tried_when_no_path_matches() {
-        let found = resolve("lib/money", Some("app/src"), Vec::new(), &["app/src/lib/money.ts"]);
+        let found = resolve(
+            "lib/money",
+            Some("app/src"),
+            Vec::new(),
+            &["app/src/lib/money.ts"],
+        );
         assert_eq!(found, Some("app/src/lib/money.ts".to_owned()));
     }
 
@@ -239,7 +344,12 @@ mod tests {
 
     #[test]
     fn a_base_url_in_node_modules_is_a_library() {
-        let found = resolve("a", Some("node_modules/x"), Vec::new(), &["node_modules/x/a.ts"]);
+        let found = resolve(
+            "a",
+            Some("node_modules/x"),
+            Vec::new(),
+            &["node_modules/x/a.ts"],
+        );
         assert_eq!(found, None);
     }
 
@@ -259,6 +369,9 @@ mod tests {
     #[test]
     fn a_rest_that_climbs_out_of_the_repository_names_no_file() {
         let paths = vec![alias("@/*", &["src/*"])];
-        assert_eq!(resolve("@/../../a", None, paths, &["a.ts", "src/a.ts"]), None);
+        assert_eq!(
+            resolve("@/../../a", None, paths, &["a.ts", "src/a.ts"]),
+            None
+        );
     }
 }
