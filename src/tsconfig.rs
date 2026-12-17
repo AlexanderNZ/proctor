@@ -326,7 +326,10 @@ where
         let path = join_folder(folder_of(file), base).ok_or_else(missing)?;
         // TypeScript adds `.json` when the name has no such ending, and reads the
         // `tsconfig.json` of a folder.
-        let candidates = if path.ends_with(".json") {
+        let has_json_ending = std::path::Path::new(&path)
+            .extension()
+            .is_some_and(|extension| extension.eq_ignore_ascii_case("json"));
+        let candidates = if has_json_ending {
             vec![path]
         } else {
             vec![format!("{path}.json"), format!("{path}/{NAME}")]
