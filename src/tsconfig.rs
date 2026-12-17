@@ -808,6 +808,51 @@ mod tests {
     }
 
     #[test]
+    fn an_extends_that_starts_with_a_slash_is_a_missing_base_even_when_such_a_file_is_committed() {
+        let tree = Tree::new(&[
+            ("tsconfig.json", r#"{ "extends": "/base.json" }"#),
+            ("base.json", "{}"),
+        ]);
+        assert_eq!(
+            tree.read(""),
+            Err(TsconfigError::MissingBase {
+                file: "tsconfig.json".to_owned(),
+                extends: "/base.json".to_owned(),
+            })
+        );
+    }
+
+    #[test]
+    fn an_extends_of_one_dot_names_the_tsconfig_of_the_same_folder() {
+        let tree = Tree::new(&[
+            (
+                "a/b/tsconfig.json",
+                r#"{ "compilerOptions": { "paths": { "@/*": ["src/*"] } } }"#,
+            ),
+            ("a/b/tsconfig.app.json", r#"{ "extends": "." }"#),
+        ]);
+        assert_eq!(
+            tree.aliases("a/b").paths,
+            vec![alias("@/*", &["a/b/src/*"])]
+        );
+    }
+
+    #[test]
+    fn an_extends_of_two_dots_names_the_tsconfig_of_the_folder_above() {
+        let tree = Tree::new(&[
+            (
+                "a/tsconfig.json",
+                r#"{ "compilerOptions": { "paths": { "@/*": ["src/*"] } } }"#,
+            ),
+            ("a/b/tsconfig.json", r#"{ "extends": ".." }"#),
+        ]);
+        assert_eq!(
+            tree.aliases("a/b").paths,
+            vec![alias("@/*", &["a/src/*"])]
+        );
+    }
+
+    #[test]
     fn a_relative_base_above_the_top_of_the_repository_is_missing() {
         let tree = Tree::new(&[("tsconfig.json", r#"{ "extends": "../shared/base.json" }"#)]);
         assert!(matches!(
