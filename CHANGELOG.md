@@ -6,6 +6,18 @@ An entry starts with the subsection `### Consumer impact` when the release needs
 
 ## [Unreleased]
 
+### Consumer impact
+
+- **New L1 and L2 findings for a repository whose `tsconfig.json` sets only `baseUrl`** (no `paths`). A bare import that names a committed file under `baseUrl` (`import { Order } from "domain/order"` with `"baseUrl": "src"`) now has a target, so L1 and L2 judge it as they judge a relative import. The findings arrive at the rule's level, with no trial, as `docs/design/packs.md` allows for a rule that learns a new form. Read the first run of `proctor check` in such a repository before you merge it.
+- **New L1 and L2 findings for a repository whose layers hold aliased TypeScript.** A file that a `tsconfig.json` with `paths` governs used to stop the run, so no such repository had its aliased files in layers. Now an import through an alias (`@/lib/money`) is followed to the file it names, and judged like a relative one.
+- **A `tsconfig.json` over a TypeScript file in a layer must be strict JSON now.** proctor reads the nearest `tsconfig.json` of each such file and the files it `extends`, and it stops with exit code 2 on a file with a comment or a trailing comma, naming the file. Before, only the key `"paths"` was looked for in the text. A relative `extends` must name a committed file, and the chain must not go round in a circle: each is an exit code 2 that names the file. A `tsconfig*.json` with a `"paths"` key that the nearest `tsconfig.json` does not extend (for example `tsconfig.app.json` beside a `tsconfig.json` that only holds `references`) still stops the run, and the message now names both files. A rule on trial never stops the run: L2 on trial does not run, and says nothing.
+- **The count line on stderr changes** for a repository with aliases: the imports that proctor now follows move from `not followed` to the other counts.
+
+### Notes
+
+- L1 `no-undeclared-layer-import` and L2 `no-layer-cycle` follow TypeScript path aliases (`docs/design/ts-aliases.md`). proctor reads `compilerOptions.paths` and `compilerOptions.baseUrl` of the nearest `tsconfig.json` and of the files it `extends` (a string or a list, relative paths from the file that wrote them, `${configDir}`), and resolves an import that is not relative in the order of TypeScript: `paths` (the longest prefix wins, targets in order), then `baseUrl`. A target in `node_modules` or one that names no committed file is a library. The rule L3 reads the string as written and is unchanged. It does not read an alias that only a bundler sets, the `"imports"` map of a `package.json`, `paths` in a base inside a package, or a workspace package name. `proctor layers draft` does not follow aliases yet.
+- The TypeScript example repository of L1 has an aliased tree, and the benchmark repository has a `ts/tsconfig.json` with `"@/*"`.
+
 ## [0.4.0] - 2026-12-16
 
 ### Consumer impact
