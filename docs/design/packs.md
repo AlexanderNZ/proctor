@@ -75,7 +75,7 @@ New words:
 | Out | Why, and what it costs |
 |---|---|
 | **Every other pack** | Each needs a design of its own. `layers` is next ([layers](layers.md)). An `event-sourcing` pack is deferred (§ Not in this design). The research also names `ddd`, `services`, `messaging`, `observability`, `api` and `containers` |
-| **Putting a rule's new language, or new form, on trial** | A pack gives a new *rule* a trial. An earlier draft did the same for a rule that learns a language. It was cut, because no rule designed so far learns a language after it ships. The cost is named in "A rule that arrives later" |
+| **Putting a rule's new language, or new form, on trial** | A pack gives a new *rule* a trial. An earlier draft did the same for a rule that learns a language. It was cut, because no rule designed so far learns a language after it ships. The cost is named in "A rule that arrives later". (Now in for Java in the `layers` pack, by a language edition: [Java imports](java-imports.md), accepted 2026-12-21.) |
 | `no-config-secret-in-code` | It's the research's top-ranked candidate, and it's a pattern rule. It needs its own argued design (a word list, placeholder values, test paths), as each rule in the limits design got. It depends on nothing here except a `core` pack to join, so it's a natural first rule to arrive in `core` *after* the pack exists |
 | Packs that a repository defines itself | `[rules]` already lets a repository list any rules it likes |
 
@@ -153,7 +153,7 @@ So the trial that the accepted designs ask for happens without anyone rememberin
 
 **The promise, exactly.** In a repository that uses packs, an upgrade of proctor never runs a rule that's later than `reviewed` above `report-only`, and never stops the run over configuration that only a rule on trial needs. Two things an upgrade can still do. Neither is new with packs, and no rule in this design does the first:
 
-- An existing rule can learn a new **form** (R7b learning another HTTP library), or a new **language**. Its findings arrive at the rule's level. The day a fifth language joins proctor, that design has to say how its findings get a trial.
+- An existing rule can learn a new **form** (R7b learning another HTTP library), or a new **language**. Its findings arrive at the rule's level. The day a fifth language joins proctor, that design has to say how its findings get a trial. Java in the `layers` pack does it by a language edition ([Java imports](java-imports.md)).
 - A bug fix in a rule can add or remove findings.
 
 The same reasoning binds proctor's side:
@@ -262,7 +262,7 @@ The coordinator (the maintainer's lead agent, which alone may change these files
 - **The `layers` pack.** It's in [layers](layers.md), which builds on this design.
 - **An `event-sourcing` pack.** Deferred by the maintainer's decision. It needs a design of its own.
 - The other packs the research names, and `no-config-secret-in-code`.
-- A trial for a rule's new language or new form.
+- A trial for a rule's new language or new form. (Java in the `layers` pack has one: [Java imports](java-imports.md).)
 - Packs that a repository defines itself.
 
 ## Questions for the maintainer

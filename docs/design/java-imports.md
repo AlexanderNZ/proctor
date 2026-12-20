@@ -1,6 +1,6 @@
 # Design: L1 and L2 follow Java imports
 
-Status: **proposed**, for #75. It adds no dependency: the Java grammar is already in proctor. It builds on [layers](layers.md) and [packs](packs.md). A change to the design is a change to this document first.
+Status: **accepted** 2026-12-21, for #75. The maintainer took the recommended answer to each question (§ Questions for the maintainer). It adds no dependency: the Java grammar is already in proctor. It builds on [layers](layers.md) and [packs](packs.md). A change to the design is a change to this document first.
 
 A Java import names a type, not a file. [Layers](layers.md) put Java out for that reason: "Following one needs an index of every file's package or namespace, and brings its own false alarms." This design follows a Java import without the index. Java puts a package in a folder of the same name, so an import names a path after all, once proctor knows where the package folders start.
 
@@ -150,6 +150,8 @@ The coordinator makes these edits when the design is accepted:
 - **[Packs](packs.md).** "Putting a rule's new language … on trial" moves from "Out" to "In", pointing here. The sentence "The day a fifth language joins proctor, that design has to say how its findings get a trial" gains: "Java in the `layers` pack does it by a language edition ([Java imports](java-imports.md))."
 
 ## Questions for the maintainer
+
+**Ruled, 2026-12-21.** The maintainer took the recommended answer to each of the five. They stay below as the record of what was asked. Nothing in this design is open.
 
 1. **Roots from the code, or an index of every file.** This design reads the package lines of the checked files, which proctor already parses, and finds a target by its path. An index would read the package line of every committed Java file, excluded ones too, and would follow the 4 files whose folder disagrees with their package. Recommended: roots. It keeps "the path is enough", reads nothing new, and the cost is 4 files in 932.
 2. **The trial by a language edition.** The other choice is the one [TypeScript path aliases](ts-aliases.md) took for `baseUrl`: findings arrive at the rule's level, and the changelog says so. That fit a handful of bare imports. Java is 919 files in one repository, and a mixed repository with L1 `required` would fail its build on the day it upgrades. Recommended: the language edition.

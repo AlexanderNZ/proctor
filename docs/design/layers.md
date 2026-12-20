@@ -84,13 +84,13 @@ New words:
 | In | Why |
 |---|---|
 | The boundary rule kind and the layer map | They solve the problem |
-| L1 `no-undeclared-layer-import` and L2 `no-layer-cycle`, **for Rust and TypeScript** | The smallest proof of "depends on": in Rust and TypeScript an import names a file, so proctor can follow it from the list of files alone |
+| L1 `no-undeclared-layer-import` and L2 `no-layer-cycle`, **for Rust and TypeScript**, and for Java ([Java imports](java-imports.md), accepted 2026-12-21) | The smallest proof of "depends on": in Rust and TypeScript an import names a file, so proctor can follow it from the list of files alone |
 | L3 `no-banned-package-import`, for all four languages | It only reads the name an import is written with, so it follows nothing, and it works the same in every language |
 | `proctor layers draft` | Nobody should have to write the first map from memory, and nobody should have it guessed for them |
 
 | Out | Why, and what it costs |
 |---|---|
-| **L1 and L2 for Java and C#** | A Java import names a package and a C# `using` names a namespace. Neither names a file. Following one needs an index of every file's package or namespace, and brings its own false alarms: code that's in scope with no import at all, a `using` that applies to a whole project, a namespace shared with a library. That's an argued design of its own. The cost: in a repository with only Java or C# in its layers, L1 and L2 can't run, and `proctor check` stops with an error that says so (§ When the map is wrong). Such a repository gets L3 by naming it in `[rules]`, or by switching the pack on and turning L1 and L2 `off` in `[rules]`. In a mixed repository, a note says how many files the layer rules skipped. This is a new exception to "a rule covers every supported language", and the maintainer ruled for it (question 1). The design that brings L1 and L2 to Java and C# has to say how those findings get a trial, because a pack gives a trial to a new rule and not to an old rule's new language (packs.md, "A rule that arrives later") |
+| **L1 and L2 for Java and C#** (Java now in: [Java imports](java-imports.md), accepted 2026-12-21; C# is #76) | A Java import names a package and a C# `using` names a namespace. Neither names a file. Following one needs an index of every file's package or namespace, and brings its own false alarms: code that's in scope with no import at all, a `using` that applies to a whole project, a namespace shared with a library. That's an argued design of its own. The cost: in a repository with only Java or C# in its layers, L1 and L2 can't run, and `proctor check` stops with an error that says so (§ When the map is wrong). Such a repository gets L3 by naming it in `[rules]`, or by switching the pack on and turning L1 and L2 `off` in `[rules]`. In a mixed repository, a note says how many files the layer rules skipped. This is a new exception to "a rule covers every supported language", and the maintainer ruled for it (question 1). The design that brings L1 and L2 to Java and C# has to say how those findings get a trial, because a pack gives a trial to a new rule and not to an old rule's new language (packs.md, "A rule that arrives later") |
 | **TypeScript path aliases** (now in: [TypeScript path aliases](ts-aliases.md), accepted 2026-12-17), **and one Rust crate importing another by name** | Both are set in a build file (`tsconfig.json`, `Cargo.toml`), and proctor doesn't read build files yet. R2 is waiting for the same capability. An earlier draft had a table where a repository copied those names out by hand. It was cut: a hand-kept copy that proctor can't check is a new way to be wrong. Two costs. (A TypeScript codebase that uses aliases could not put those files in layers when this was written; [TypeScript path aliases](ts-aliases.md) closed that gap.) And in a Rust workspace with one crate per layer, which is the most common way to layer Rust, L1 and L2 check nothing *between* the crates: they pass, and a note says why (§ What proctor can't see). Cargo's manifests are what hold the line there until proctor reads them |
 | A `ddd` pack, and `domain-layer-isolated` | A domain layer with `may-import = []` is L1 already. A second rule would be a second copy of it |
 | **An `event-sourcing` pack** | Deferred by the maintainer's decision. It needs a design of its own, and it would build on this layer map |
@@ -176,6 +176,7 @@ Each import has at most one **target**: the file it names. An import with no tar
 |---|---|---|
 | Rust | Every path that starts with `crate::`, `super::`, `self::`, or the name of a module that the same file declares with `mod name;`. In a `use` line or anywhere else in the code. A `use` group (`use crate::{a, b::c}`) is one import for each path in it. A path inside a visibility marker, `pub(in crate::a)`, isn't an import | `crate` is the nearest `src/` folder above the file. `super` and `self` are worked out from where the path is written: the file's own module, plus any `mod name { … }` blocks around the path. So `use super::*` inside `mod tests { … }` is the file itself. `crate::a::b::Item` is the file of the longest leading part that is a module: `src/a/b.rs` or `src/a/b/mod.rs`, else `src/a.rs` or `src/a/mod.rs`, else the crate's first file: `src/lib.rs`, or `src/main.rs` when there's no `lib.rs`. A Rust file with no `src/` folder above it has no targets |
 | TypeScript | `import … from "x"`, `import "x"`, `export … from "x"`, `import x = require("x")`, and `import("x")` and `require("x")` when `x` is written out as a string | Only a relative `x` (`./`, `../`), resolved against the importing file's folder. The target is the first of these that exists: `x` as written, when it ends as a TypeScript or JavaScript file does (`./order.ts`, and `./order.js` is `order.js` when that file exists, even beside an `order.ts`; the TypeScript compiler may choose the other one, which only matters if a map puts the two in different layers); then `x.ts`, `x.tsx`, `x.mts`, `x.cts`, `x.d.ts`, `x/index` with one of those endings (an ending of `.js`, `.jsx`, `.mjs` or `.cjs` on `x` is read as its TypeScript twin), and then `x` with `.js`, `.jsx`, `.mjs` or `.cjs` added. A file of any other kind (a stylesheet, a JSON file) is never a target |
+| Java | Every `import` and `import static` line, wildcards too, and a type's full name written in the code ([Java imports](java-imports.md)) | Under a **source root**, the folder of a checked Java file less its package's path: the longest leading part of the name that is a committed `.java` file, the importing file's root first. A wildcard of a package leads to every layer that holds a file of its folder. The details are in [Java imports](java-imports.md) § Resolving an import |
 
 **`check.exclude` and files proctor doesn't read.** A file that `check.exclude` skips is never the *source* of a finding, and L2 doesn't count its imports. It can still be a *target*, because a target is found by its path. The same goes for a JavaScript file. So an import of a file under `**/generated/**`, or of a `.js` file, leads to whichever layer that path is in, or to none.
 
@@ -185,7 +186,7 @@ Named once here, because they apply to both rules that follow imports, L1 and L2
 
 **Missed, by design:**
 
-- **Java and C#.** L1 and L2 don't read their imports at all (§ What's in, and what's out). When L1 or L2 runs and a Java or C# file is in a layer, proctor says so on stderr (not with `--format agent`): `proctor: 212 Java and C# files are in layers; L1 and L2 don't follow their imports yet`.
+- **C#, and Java without an import.** L1 and L2 follow Java imports ([Java imports](java-imports.md)), and what Java code can use with no import is in its § What proctor still can't see. They don't read C# usings at all (§ What's in, and what's out). When L1 or L2 runs and a C# file is in a layer, proctor says so on stderr (not with `--format agent`): `proctor: 212 C# files are in layers; L1 and L2 don't follow their usings yet`.
 - **A file in no layer.** Nothing it imports is checked.
 - **Dependency injection.** A web class that asks for an `OrderStore` interface from `domain` imports only `domain`. That the object it gets at run time comes from `storage` is the point of the technique, and it isn't a finding. The file that wires the two together imports both: put it in a layer that may, or in no layer.
 - **Names in strings:** a framework that finds its parts by name, or a module path built at run time.
@@ -211,7 +212,7 @@ proctor: 412 imports: 96 to another layer, 181 inside one layer, 4 to no layer, 
 
 ## L1 `no-undeclared-layer-import`
 
-**The rule in one line:** a layer imports only the layers its `may-import` list names. Recommended level: `required`. Languages: Rust and TypeScript.
+**The rule in one line:** a layer imports only the layers its `may-import` list names. Recommended level: `required`. Languages: Rust, TypeScript and Java ([Java imports](java-imports.md); Java is on trial until the pack's `reviewed` is 4).
 
 **Flagged,** for an import in a checked file of layer A:
 
@@ -295,7 +296,7 @@ Keep that layer small, and let no other layer list it.
 
 ## L2 `no-layer-cycle`
 
-**The rule in one line:** layers don't import each other in a circle. Recommended level: `required`. Languages: Rust and TypeScript.
+**The rule in one line:** layers don't import each other in a circle. Recommended level: `required`. Languages: Rust, TypeScript and Java ([Java imports](java-imports.md); Java is on trial until the pack's `reviewed` is 4).
 
 Martin states the rule flat, in *Clean Architecture* ("Eliminating Dependency Cycles"):
 
