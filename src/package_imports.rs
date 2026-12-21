@@ -82,7 +82,7 @@ fn read_name(directive: &SyntaxNode<'_>) -> Option<PackageImport> {
 /// Adds the identifiers of the name `node` to `parts`, left to right. A node that is not a name
 /// (a tuple type, a pointer type, a nullable type) adds nothing. A C# `global::` and the type
 /// arguments of a generic name add nothing either.
-fn name_parts<'r>(node: &SyntaxNode<'r>, parts: &mut Vec<SyntaxNode<'r>>) {
+pub(crate) fn name_parts<'r>(node: &SyntaxNode<'r>, parts: &mut Vec<SyntaxNode<'r>>) {
     match &*node.kind() {
         "identifier" => parts.push(node.clone()),
         // A Java name is a `scoped_identifier`, and a C# name is a `qualified_name`.

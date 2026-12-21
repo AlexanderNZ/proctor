@@ -17,6 +17,7 @@ pub mod gate;
 pub mod harness;
 pub mod hash;
 pub mod hook;
+pub mod java_imports;
 pub mod language;
 pub mod layers;
 pub mod log;
