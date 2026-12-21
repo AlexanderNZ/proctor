@@ -100,9 +100,9 @@ New words:
 
 | Pack | For | Needs from the repository | Rules |
 |---|---|---|---|
-| `layers` | a repository that names its layers | `[layers]` | L1 (edition 1), L2 (edition 2), L3 (edition 3) |
+| `layers` | a repository that names its layers | `[layers]` | L1 (edition 1), L2 (edition 2), L3 (edition 3); Java for L1 and L2 (edition 4, [Java imports](java-imports.md)) |
 
-The editions are numbered within this pack, as packs.md says: the pack is created with L1, and each later ticket adds one rule and one edition. So a repository that switches the pack on when it holds only L1 writes `reviewed = 1`, and meets L2 and L3 on trial.
+The editions are numbered within this pack, as packs.md says: the pack is created with L1, and each later ticket adds one rule and one edition. Edition 4 adds no rule: Java joins L1 and L2 ([Java imports](java-imports.md) § The trial). So a repository that switches the pack on when it holds only L1 writes `reviewed = 1`, and meets L2 and L3 on trial.
 
 Two things this pack adds to commands that packs.md defines:
 
@@ -110,9 +110,9 @@ Two things this pack adds to commands that packs.md defines:
 - **`proctor packs`** gets this pack's block, with its own `found` line: the number of files a draft covers, the draft's number of layers, and its number of arrows on a cycle. With nothing to draft, it says `nothing found`. The line counts checked files, so from the ticket that adds this block, a bad `check.exclude` stops `proctor packs` with exit code 2, as it stops the draft. The block itself comes earlier. `proctor packs` prints a block for every pack proctor holds, so the ticket that creates the pack (ticket 2) gives it one. Until ticket 6, that block's `found` line was the fixed `not counted yet`.
 
   ```
-  layers (edition 3): a repository that names its layers
+  layers (edition 4): a repository that names its layers
     needs: [layers]
-    here: on, level required, reviewed 2; on trial: no-banned-package-import
+    here: on, level required, reviewed 3; on trial: no-undeclared-layer-import (Java), no-layer-cycle (Java)
     found: 143 Rust and TypeScript files; a draft has 5 layers; 2 arrows on a cycle today. See `proctor layers draft`
   ```
 
