@@ -1093,7 +1093,7 @@ fn at_reviewed_3_the_java_finding_is_report_only_and_the_typescript_finding_keep
     let note = stderr(&output);
     assert!(
         note.contains(
-            "proctor: layers is at edition 4 and you reviewed edition 3. On trial, running report-only: no-undeclared-layer-import for Java."
+            "proctor: layers is at edition 4 and you reviewed edition 3. On trial, running report-only: no-undeclared-layer-import for Java, no-layer-cycle for Java. See its findings with `proctor check --include-report-only`, then set packs.layers.reviewed = 4"
         ),
         "{note}"
     );
@@ -1159,7 +1159,13 @@ fn a_rules_line_gives_the_java_finding_its_level_at_reviewed_3() {
         ]
         .concat()
     );
-    assert!(!stderr(&output).contains("On trial"), "{}", stderr(&output));
+    // The line names L1 no more, and L2 is still on trial for Java.
+    let note = stderr(&output);
+    assert!(
+        note.contains("On trial, running report-only: no-layer-cycle for Java. See its"),
+        "{note}"
+    );
+    assert!(!note.contains("no-undeclared-layer-import for Java"), "{note}");
 }
 
 #[test]
@@ -1176,7 +1182,7 @@ fn proctor_packs_shows_java_on_trial_for_a_repository_that_reviewed_edition_3() 
 
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
     assert!(
-        stdout(&output).contains("; on trial: no-undeclared-layer-import (Java)"),
+        stdout(&output).contains("; on trial: no-undeclared-layer-import (Java), no-layer-cycle (Java)"),
         "{}",
         stdout(&output)
     );
