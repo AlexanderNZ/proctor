@@ -27,7 +27,7 @@ const EXPECT: &str = "// proctor: expect";
 const SLUG: &str = "no-layer-cycle";
 
 /// The note about the rules on trial, for the pack `layers` reviewed at edition 1: L2 and L3.
-const TRIAL_NOTE: &str = "proctor: layers is at edition 3 and you reviewed edition 1. On trial, running report-only: no-layer-cycle, no-banned-package-import. See its findings with `proctor check --include-report-only`, then set packs.layers.reviewed = 3";
+const TRIAL_NOTE: &str = "proctor: layers is at edition 4 and you reviewed edition 1. On trial, running report-only: no-layer-cycle, no-banned-package-import. See its findings with `proctor check --include-report-only`, then set packs.layers.reviewed = 4";
 
 /// The words of a finding for the arrow from `from` to `to`, and the way back `cycle`.
 fn arrow(from: &str, to: &str, cycle: &str) -> String {
@@ -934,7 +934,7 @@ fn a_rules_line_beats_the_pack_for_a_rule_on_trial_and_the_note_stops_listing_it
         assert_eq!(
             notes,
             [
-                "proctor: layers is at edition 3 and you reviewed edition 1. On trial, running report-only: no-banned-package-import. See its findings with `proctor check --include-report-only`, then set packs.layers.reviewed = 3"
+                "proctor: layers is at edition 4 and you reviewed edition 1. On trial, running report-only: no-banned-package-import. See its findings with `proctor check --include-report-only`, then set packs.layers.reviewed = 4"
             ],
             "{word}"
         );
@@ -1106,4 +1106,27 @@ fn on_trial_beside_l1_that_runs_l2_runs_report_only_and_the_count_line_is_printe
         "{}",
         stderr(&output)
     );
+}
+
+// Java: L2 does not follow Java imports yet (docs/design/java-imports.md, ticket 4). A circle
+// that only Java imports close is no finding, so a Java import can fail no build through L2.
+
+#[test]
+fn a_circle_closed_only_by_java_imports_is_not_flagged_yet() {
+    let repo = Repo::with_config(
+        "[packs]\nlayers = { level = \"required\", reviewed = 4 }\n\n[rules]\nno-undeclared-layer-import = \"off\"\nno-banned-package-import = \"off\"\n\n[layers.a]\npaths = [\"src/main/java/com/acme/a/**\"]\nmay-import = \"any\"\n\n[layers.b]\npaths = [\"src/main/java/com/acme/b/**\"]\nmay-import = \"any\"\n",
+    );
+    repo.write(
+        "src/main/java/com/acme/a/A.java",
+        "package com.acme.a;\nimport com.acme.b.B;\nclass A {}\n",
+    );
+    repo.write(
+        "src/main/java/com/acme/b/B.java",
+        "package com.acme.b;\nimport com.acme.a.A;\nclass B {}\n",
+    );
+
+    let output = repo.check(&["--format", "concise"]);
+
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    assert_eq!(stdout(&output), "");
 }

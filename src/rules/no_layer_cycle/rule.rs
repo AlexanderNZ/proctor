@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use crate::boundary::{FileImports, Import, Notes};
 use crate::config::EnabledRule;
 use crate::finding::{Finding, Fingerprint, Level};
+use crate::language::Language;
 use crate::rules::{AgentWords, Boundary, LAYERS, Membership, Reads, RuleKind, RuleSpec};
 use crate::words::{FilledWords, GapError};
 
@@ -47,9 +48,16 @@ type Maker<'n, 'a> = (&'n FileImports<'a>, &'n Import<'a>);
 /// by line), with the shortest way back. An import makes an arrow when its target is in a layer
 /// other than the layer of its file. A type-only import makes none. The `may-import` lists are
 /// not read. An import that proctor cannot follow, or whose target is in no layer, makes none.
+/// A Java file makes no arrow yet: L2 reads Java imports from ticket 4 of
+/// docs/design/java-imports.md on, with the trial of a language, so until then a Java import can
+/// close no circle.
 fn judge<'a>(notes: &Notes<'a>, entry: EnabledRule) -> Result<Vec<Finding<'a>>, GapError> {
     let mut first: BTreeMap<Arrow<'_>, Maker<'_, 'a>> = BTreeMap::new();
-    for file in &notes.files {
+    for file in notes
+        .files
+        .iter()
+        .filter(|file| file.source.language != Language::Java)
+    {
         for import in file.imports.iter().filter(|import| !import.type_only) {
             let Some(layer) = import.target.as_ref().and_then(|target| target.layer) else {
                 continue;

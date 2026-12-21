@@ -5,8 +5,9 @@
 use crate::boundary::Notes;
 use crate::config::EnabledRule;
 use crate::finding::{Finding, Level};
+use crate::language::Language;
 use crate::rules::{
-    AgentWords, Boundary, CaseWords, LAYERS, Membership, Reads, RuleKind, RuleSpec,
+    AgentWords, Boundary, CaseWords, LAYERS, LanguageEdition, Membership, Reads, RuleKind, RuleSpec,
 };
 use crate::words::{FilledWords, GapError};
 
@@ -27,7 +28,11 @@ pub const RULE: RuleSpec = RuleSpec {
         pack: LAYERS,
         edition: 1,
         recommended: Level::Required,
-        later_languages: &[],
+        // Java joined at edition 4 (docs/design/java-imports.md, "The trial").
+        later_languages: &[LanguageEdition {
+            language: Language::Java,
+            edition: 4,
+        }],
     }),
     kind: RuleKind::Boundary(Boundary {
         reads: Reads::Imports,

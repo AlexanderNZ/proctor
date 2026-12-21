@@ -1029,7 +1029,7 @@ fn the_waiting_line_comes_after_the_note_of_the_trial() {
     let note = lines
         .iter()
         .position(|line| {
-            line.starts_with("proctor: layers is at edition 3 and you reviewed edition 2.")
+            line.starts_with("proctor: layers is at edition 4 and you reviewed edition 2.")
         })
         .unwrap();
     let waiting = lines.iter().position(|line| *line == WAITING_LINE).unwrap();
@@ -1056,7 +1056,7 @@ fn with_layers_reviewed_at_1_both_l2_and_l3_are_on_trial_and_l3_waits_for_its_li
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
     let text = stderr(&output);
     assert!(
-        text.contains("On trial, running report-only: no-layer-cycle, no-banned-package-import."),
+        text.contains("On trial, running report-only: no-undeclared-layer-import for Java, no-layer-cycle, no-banned-package-import."),
         "{text}"
     );
     assert!(text.contains(WAITING_LINE), "{text}");
@@ -1077,7 +1077,7 @@ fn with_layers_reviewed_at_2_and_a_list_l3_runs_on_trial_its_findings_are_in_the
         stderr(&output)
     );
     assert!(
-        stderr(&output).contains("On trial, running report-only: no-banned-package-import. See its findings with `proctor check --include-report-only`, then set packs.layers.reviewed = 3"),
+        stderr(&output).contains("On trial, running report-only: no-undeclared-layer-import for Java, no-banned-package-import. See its findings with `proctor check --include-report-only`, then set packs.layers.reviewed = 4"),
         "{}",
         stderr(&output)
     );
@@ -1112,7 +1112,14 @@ fn moving_reviewed_to_3_makes_l3_run_at_its_level_and_the_trial_note_goes() {
         "{}",
         stdout(&output)
     );
-    assert!(!stderr(&output).contains("On trial"), "{}", stderr(&output));
+    // L3 left the trial; only Java in L1 is still on it, until `reviewed` is 4.
+    assert!(
+        stderr(&output).contains(
+            "On trial, running report-only: no-undeclared-layer-import for Java. See its findings"
+        ),
+        "{}",
+        stderr(&output)
+    );
 }
 
 #[test]
@@ -1220,12 +1227,13 @@ fn the_pack_in_proctor_packs_lists_l3_on_trial_for_a_repository_that_reviewed_2(
 
     assert_eq!(output.status.code(), Some(0));
     assert!(
-        stdout(&output).contains("layers (edition 3): a repository that names its layers"),
+        stdout(&output).contains("layers (edition 4): a repository that names its layers"),
         "{}",
         stdout(&output)
     );
     assert!(
-        stdout(&output).contains("on trial: no-banned-package-import"),
+        stdout(&output)
+            .contains("on trial: no-undeclared-layer-import (Java), no-banned-package-import"),
         "{}",
         stdout(&output)
     );

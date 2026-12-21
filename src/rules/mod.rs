@@ -235,7 +235,7 @@ pub struct CaseWords {
 /// apply to it (docs/design/layers.md).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Reads {
-    /// Each import of a Rust or TypeScript file, followed to the file that it names (L1, L2).
+    /// Each import of a Rust, TypeScript or Java file, followed to the file that it names (L1, L2).
     /// The rule needs a map of two layers, and imports that lead to files.
     Imports,
     /// The name that each import is written with, in all four languages, which is never
