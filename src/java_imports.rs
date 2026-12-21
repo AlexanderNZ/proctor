@@ -295,19 +295,15 @@ fn type_file(
 ) -> Option<String> {
     let parts: Vec<&str> = name.split('.').collect();
     let own = roots.of_file(importer);
-    let mut first: Option<String> = None;
-    for root in roots.iter() {
-        let Some(file) = type_file_under(root, &parts, files) else {
-            continue;
-        };
-        if own == Some(root) {
-            return Some(file);
-        }
-        if first.as_ref().is_none_or(|first| file < *first) {
-            first = Some(file);
-        }
-    }
-    first
+    let found: Vec<(&str, String)> = roots
+        .iter()
+        .filter_map(|root| type_file_under(root, &parts, files).map(|file| (root, file)))
+        .collect();
+    // Two roots never give the same path, so the smallest path is one file.
+    let own_file = found.iter().find(|(root, _)| own == Some(*root));
+    own_file
+        .or_else(|| found.iter().min_by(|left, right| left.1.cmp(&right.1)))
+        .map(|(_, file)| file.clone())
 }
 
 /// The file under `root` of the longest leading part of `parts`, of two parts or more, that is
@@ -606,6 +602,23 @@ mod tests {
         assert_eq!(
             import_targets("c/src/y/Odd.java", gift, &roots, &files),
             ["a/src/x/Gift.java"]
+        );
+        // A root inside another root: the first by path is not the file of the first root.
+        let files = committed(&[
+            "lib/x/Own.java",
+            "lib/gen/x/Gift.java",
+            "lib/x/Gift.java",
+            "d/src/x/Other.java",
+        ]);
+        let roots = roots_of(&[
+            ("lib/x/Own.java", "package x;\n"),
+            ("lib/gen/x/Gift.java", "package x;\n"),
+            ("d/src/x/Other.java", "package x;\n"),
+        ]);
+        assert_eq!(all(&roots), ["d/src/", "lib/", "lib/gen/"]);
+        assert_eq!(
+            import_targets("d/src/x/Other.java", gift, &roots, &files),
+            ["lib/gen/x/Gift.java"]
         );
     }
 
