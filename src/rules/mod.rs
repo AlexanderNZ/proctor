@@ -359,8 +359,7 @@ mod tests {
                 let holders = editions.iter().filter(|&&e| e == edition).count();
                 let languages = language_editions.iter().filter(|&&e| e == edition).count();
                 match (holders, languages) {
-                    (1, 0) => {}
-                    (0, 1..) => {}
+                    (1, 0) | (0, 1..) => {}
                     (_, 0) => {
                         return Err(format!(
                             "{pack} edition {edition} holds {holders} rules; each edition after the first holds one"
