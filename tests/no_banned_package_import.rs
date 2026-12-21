@@ -1077,7 +1077,7 @@ fn with_layers_reviewed_at_2_and_a_list_l3_runs_on_trial_its_findings_are_in_the
         stderr(&output)
     );
     assert!(
-        stderr(&output).contains("On trial, running report-only: no-undeclared-layer-import for Java, no-banned-package-import. See its findings with `proctor check --include-report-only`, then set packs.layers.reviewed = 4"),
+        stderr(&output).contains("On trial, running report-only: no-undeclared-layer-import for Java, no-layer-cycle for Java, no-banned-package-import. See its findings with `proctor check --include-report-only`, then set packs.layers.reviewed = 4"),
         "{}",
         stderr(&output)
     );
@@ -1112,10 +1112,10 @@ fn moving_reviewed_to_3_makes_l3_run_at_its_level_and_the_trial_note_goes() {
         "{}",
         stdout(&output)
     );
-    // L3 left the trial; only Java in L1 is still on it, until `reviewed` is 4.
+    // L3 left the trial; only Java in L1 and L2 is still on it, until `reviewed` is 4.
     assert!(
         stderr(&output).contains(
-            "On trial, running report-only: no-undeclared-layer-import for Java. See its findings"
+            "On trial, running report-only: no-undeclared-layer-import for Java, no-layer-cycle for Java. See its findings"
         ),
         "{}",
         stderr(&output)
@@ -1233,7 +1233,7 @@ fn the_pack_in_proctor_packs_lists_l3_on_trial_for_a_repository_that_reviewed_2(
     );
     assert!(
         stdout(&output)
-            .contains("on trial: no-undeclared-layer-import (Java), no-banned-package-import"),
+            .contains("on trial: no-undeclared-layer-import (Java), no-layer-cycle (Java), no-banned-package-import"),
         "{}",
         stdout(&output)
     );
