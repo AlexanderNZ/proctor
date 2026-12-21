@@ -888,14 +888,19 @@ fn include_report_only_prints_the_findings_of_a_rule_on_trial_and_the_exit_is_st
 }
 
 #[test]
-fn moving_reviewed_to_2_makes_l2_run_at_its_level_and_the_trial_note_goes() {
+fn moving_reviewed_to_2_makes_l2_run_at_its_level_for_rust_and_the_note_names_java_alone() {
     let repo = example_reviewed(2);
 
     let output = repo.check(&["--format", "concise"]);
 
     assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
     assert_eq!(stdout(&output).lines().count(), 5);
-    assert_eq!(lines_naming_the_rule(&output), Vec::<String>::new());
+    assert_eq!(
+        lines_naming_the_rule(&output),
+        [
+            "proctor: layers is at edition 4 and you reviewed edition 2. On trial, running report-only: no-layer-cycle for Java, no-banned-package-import. See its findings with `proctor check --include-report-only`, then set packs.layers.reviewed = 4"
+        ]
+    );
     assert_eq!(repo.log_lines(), Vec::<String>::new());
 }
 
@@ -1108,14 +1113,23 @@ fn on_trial_beside_l1_that_runs_l2_runs_report_only_and_the_count_line_is_printe
     );
 }
 
-// Java: L2 does not follow Java imports yet (docs/design/java-imports.md, ticket 4). A circle
-// that only Java imports close is no finding, so a Java import can fail no build through L2.
+// Java: L2 follows Java imports (docs/design/java-imports.md, "How we'll know it works", tests 4
+// and 5), and judges them in two passes while Java is on trial (§ The trial).
 
-#[test]
-fn a_circle_closed_only_by_java_imports_is_not_flagged_yet() {
-    let repo = Repo::with_config(
-        "[packs]\nlayers = { level = \"required\", reviewed = 4 }\n\n[rules]\nno-undeclared-layer-import = \"off\"\nno-banned-package-import = \"off\"\n\n[layers.a]\npaths = [\"src/main/java/com/acme/a/**\"]\nmay-import = \"any\"\n\n[layers.b]\npaths = [\"src/main/java/com/acme/b/**\"]\nmay-import = \"any\"\n",
-    );
+/// A repository whose layers `a` and `b` each hold a TypeScript folder and a Java package. L1 and
+/// L3 are off, so only L2 runs. The pack is `reviewed` at the given edition.
+fn java_and_ts_layers(reviewed: u32) -> Repo {
+    let repo = Repo::with_config(&format!(
+        "[packs]\nlayers = {{ level = \"required\", reviewed = {reviewed} }}\n\n[rules]\nno-undeclared-layer-import = \"off\"\nno-banned-package-import = \"off\"\n\n[layers.a]\npaths = [\"src/a/**\", \"src/main/java/com/acme/a/**\"]\nmay-import = \"any\"\n\n[layers.b]\npaths = [\"src/b/**\", \"src/main/java/com/acme/b/**\"]\nmay-import = \"any\"\n"
+    ));
+    // A glob that matches no file is an error, so each layer holds one TypeScript file.
+    repo.write("src/a/keep.ts", "export const a = 1;\n");
+    repo.write("src/b/keep.ts", "export const b = 1;\n");
+    repo
+}
+
+/// Java files that close a circle between `a` and `b` and no other file does.
+fn java_circle(repo: &Repo) {
     repo.write(
         "src/main/java/com/acme/a/A.java",
         "package com.acme.a;\nimport com.acme.b.B;\nclass A {}\n",
@@ -1124,9 +1138,269 @@ fn a_circle_closed_only_by_java_imports_is_not_flagged_yet() {
         "src/main/java/com/acme/b/B.java",
         "package com.acme.b;\nimport com.acme.a.A;\nclass B {}\n",
     );
+}
+
+const JAVA_A: &str = "src/main/java/com/acme/a/A.java:2:8";
+const JAVA_B: &str = "src/main/java/com/acme/b/B.java:2:8";
+
+#[test]
+fn a_circle_closed_only_through_java_imports_is_found() {
+    let repo = java_and_ts_layers(4);
+    java_circle(&repo);
+
+    let output = repo.check(&["--format", "concise"]);
+
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    assert_eq!(
+        stdout(&output),
+        [
+            concise(JAVA_A, &arrow("a", "b", "a → b → a")),
+            concise(JAVA_B, &arrow("b", "a", "b → a → b")),
+        ]
+        .concat()
+    );
+}
+
+#[test]
+fn a_circle_that_needs_a_java_arrow_and_a_typescript_arrow_is_found() {
+    let repo = java_and_ts_layers(4);
+    // `a` leads to `b` through TypeScript, and `b` leads back to `a` through Java.
+    repo.write("src/a/m.ts", "import { one } from \"../b/one\";\n");
+    repo.write("src/b/one.ts", "export const one = 1;\n");
+    repo.write(
+        "src/main/java/com/acme/b/B.java",
+        "package com.acme.b;\nimport com.acme.a.A;\nclass B {}\n",
+    );
+    repo.write(
+        "src/main/java/com/acme/a/A.java",
+        "package com.acme.a;\nclass A {}\n",
+    );
+
+    let output = repo.check(&["--format", "concise"]);
+
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    assert_eq!(
+        stdout(&output),
+        [
+            concise("src/a/m.ts:1:22", &arrow("a", "b", "a → b → a")),
+            concise(JAVA_B, &arrow("b", "a", "b → a → b")),
+        ]
+        .concat()
+    );
+}
+
+#[test]
+fn a_java_import_inside_one_layer_closes_no_circle() {
+    let repo = java_and_ts_layers(4);
+    repo.write(
+        "src/main/java/com/acme/a/A.java",
+        "package com.acme.a;\nimport com.acme.a.Other;\nclass A {}\n",
+    );
+    repo.write(
+        "src/main/java/com/acme/a/Other.java",
+        "package com.acme.a;\nclass Other {}\n",
+    );
+    repo.write(
+        "src/main/java/com/acme/b/B.java",
+        "package com.acme.b;\nclass B {}\n",
+    );
 
     let output = repo.check(&["--format", "concise"]);
 
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
     assert_eq!(stdout(&output), "");
+}
+
+// Test 5 for L2: the trial of Java.
+
+#[test]
+fn at_reviewed_3_a_circle_closed_only_by_java_arrows_fails_no_build_and_the_note_names_java() {
+    let repo = java_and_ts_layers(3);
+    java_circle(&repo);
+
+    let output = repo.check(&["--format", "concise"]);
+
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    assert_eq!(stdout(&output), "");
+    assert!(
+        stderr(&output).contains(
+            "proctor: layers is at edition 4 and you reviewed edition 3. On trial, running report-only: no-layer-cycle for Java."
+        ),
+        "{}",
+        stderr(&output)
+    );
+    // The findings are in the log, at report-only.
+    let log = repo.log_lines();
+    assert_eq!(log.len(), 2, "{log:?}");
+    for line in &log {
+        let finding: Value = serde_json::from_str(line).unwrap();
+        assert_eq!(finding["rule"], SLUG);
+        assert_eq!(finding["level"], "report-only");
+    }
+}
+
+#[test]
+fn at_reviewed_3_include_report_only_prints_the_java_circle_at_report_only() {
+    let repo = java_and_ts_layers(3);
+    java_circle(&repo);
+
+    let output = repo.check(&["--format", "concise", "--include-report-only"]);
+
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    assert_eq!(
+        stdout(&output),
+        [
+            format!(
+                "{JAVA_A}: report-only L2[{SLUG}] {}\n",
+                arrow("a", "b", "a → b → a")
+            ),
+            format!(
+                "{JAVA_B}: report-only L2[{SLUG}] {}\n",
+                arrow("b", "a", "b → a → b")
+            ),
+        ]
+        .concat()
+    );
+}
+
+#[test]
+fn at_reviewed_3_a_circle_that_needs_a_java_arrow_is_report_only_on_its_typescript_arrow_too() {
+    let repo = java_and_ts_layers(3);
+    repo.write("src/a/m.ts", "import { one } from \"../b/one\";\n");
+    repo.write("src/b/one.ts", "export const one = 1;\n");
+    repo.write(
+        "src/main/java/com/acme/b/B.java",
+        "package com.acme.b;\nimport com.acme.a.A;\nclass B {}\n",
+    );
+    repo.write(
+        "src/main/java/com/acme/a/A.java",
+        "package com.acme.a;\nclass A {}\n",
+    );
+
+    let output = repo.check(&["--format", "concise", "--include-report-only"]);
+
+    // A Java import never makes a TypeScript finding fail a build.
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    assert_eq!(
+        stdout(&output),
+        [
+            format!(
+                "src/a/m.ts:1:22: report-only L2[{SLUG}] {}\n",
+                arrow("a", "b", "a → b → a")
+            ),
+            format!(
+                "{JAVA_B}: report-only L2[{SLUG}] {}\n",
+                arrow("b", "a", "b → a → b")
+            ),
+        ]
+        .concat()
+    );
+}
+
+#[test]
+fn at_reviewed_3_java_arrows_do_not_change_the_level_or_the_words_of_a_typescript_circle() {
+    // `a` and `b` close a circle through TypeScript. Java imports close a second circle between
+    // `b` and `c`. The first circle stays required, with its own words; only the second is on
+    // trial.
+    let repo = Repo::with_config(
+        "[packs]\nlayers = { level = \"required\", reviewed = 3 }\n\n[rules]\nno-undeclared-layer-import = \"off\"\nno-banned-package-import = \"off\"\n\n[layers.a]\npaths = [\"src/a/**\"]\nmay-import = \"any\"\n\n[layers.b]\npaths = [\"src/b/**\", \"src/main/java/com/acme/b/**\"]\nmay-import = \"any\"\n\n[layers.c]\npaths = [\"src/main/java/com/acme/c/**\"]\nmay-import = \"any\"\n",
+    );
+    repo.write("src/a/m.ts", "import { one } from \"../b/one\";\n");
+    repo.write("src/b/one.ts", "import { m } from \"../a/m\";\n");
+    repo.write(
+        "src/main/java/com/acme/b/B.java",
+        "package com.acme.b;\nimport com.acme.c.C;\nclass B {}\n",
+    );
+    repo.write(
+        "src/main/java/com/acme/c/C.java",
+        "package com.acme.c;\nimport com.acme.b.B;\nclass C {}\n",
+    );
+
+    let output = repo.check(&["--format", "concise", "--include-report-only"]);
+
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    assert_eq!(
+        stdout(&output),
+        [
+            concise("src/a/m.ts:1:22", &arrow("a", "b", "a → b → a")),
+            concise("src/b/one.ts:1:20", &arrow("b", "a", "b → a → b")),
+            format!(
+                "src/main/java/com/acme/b/B.java:2:8: report-only L2[{SLUG}] {}\n",
+                arrow("b", "c", "b → c → b")
+            ),
+            format!(
+                "src/main/java/com/acme/c/C.java:2:8: report-only L2[{SLUG}] {}\n",
+                arrow("c", "b", "c → b → c")
+            ),
+        ]
+        .concat()
+    );
+}
+
+#[test]
+fn at_reviewed_4_a_circle_closed_only_by_java_arrows_is_required_and_no_note_is_printed() {
+    let repo = java_and_ts_layers(4);
+    java_circle(&repo);
+
+    let output = repo.check(&["--format", "concise"]);
+
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    assert_eq!(
+        stdout(&output),
+        [
+            concise(JAVA_A, &arrow("a", "b", "a → b → a")),
+            concise(JAVA_B, &arrow("b", "a", "b → a → b")),
+        ]
+        .concat()
+    );
+    assert!(!stderr(&output).contains("On trial"), "{}", stderr(&output));
+}
+
+#[test]
+fn a_rules_line_gives_the_java_circle_its_level_at_reviewed_3() {
+    let repo = java_and_ts_layers(3);
+    java_circle(&repo);
+    let config = repo
+        .read(".proctor/config.toml")
+        .replace("[rules]\n", "[rules]\nno-layer-cycle = \"flagged\"\n");
+    repo.write(".proctor/config.toml", &config);
+
+    let output = repo.check(&["--format", "concise"]);
+
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    assert_eq!(
+        stdout(&output),
+        [
+            format!(
+                "{JAVA_A}: flagged L2[{SLUG}] {}\n",
+                arrow("a", "b", "a → b → a")
+            ),
+            format!(
+                "{JAVA_B}: flagged L2[{SLUG}] {}\n",
+                arrow("b", "a", "b → a → b")
+            ),
+        ]
+        .concat()
+    );
+    assert!(!stderr(&output).contains("On trial"), "{}", stderr(&output));
+}
+
+#[test]
+fn proctor_packs_shows_l2_for_java_on_trial_for_a_repository_that_reviewed_edition_3() {
+    let repo = java_and_ts_layers(3);
+
+    let output = Command::cargo_bin("proctor")
+        .unwrap()
+        .arg("packs")
+        .env("XDG_STATE_HOME", repo.state.path())
+        .current_dir(repo.dir.path())
+        .output()
+        .unwrap();
+
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    assert!(
+        stdout(&output).contains("no-layer-cycle (Java)"),
+        "{}",
+        stdout(&output)
+    );
 }

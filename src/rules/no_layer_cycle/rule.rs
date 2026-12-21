@@ -9,7 +9,9 @@ use crate::boundary::{FileImports, Import, Notes};
 use crate::config::EnabledRule;
 use crate::finding::{Finding, Fingerprint, Level};
 use crate::language::Language;
-use crate::rules::{AgentWords, Boundary, LAYERS, Membership, Reads, RuleKind, RuleSpec};
+use crate::rules::{
+    AgentWords, Boundary, LAYERS, LanguageEdition, Membership, Reads, RuleKind, RuleSpec,
+};
 use crate::words::{FilledWords, GapError};
 
 /// The rule. Its words fill three gaps: `{layer}` is the layer of the file, `{other}` the layer
@@ -29,7 +31,11 @@ pub const RULE: RuleSpec = RuleSpec {
         pack: LAYERS,
         edition: 2,
         recommended: Level::Required,
-        later_languages: &[],
+        // Java joined at edition 4 (docs/design/java-imports.md, "The trial").
+        later_languages: &[LanguageEdition {
+            language: Language::Java,
+            edition: 4,
+        }],
     }),
     kind: RuleKind::Boundary(Boundary {
         reads: Reads::Imports,
@@ -48,16 +54,39 @@ type Maker<'n, 'a> = (&'n FileImports<'a>, &'n Import<'a>);
 /// by line), with the shortest way back. An import makes an arrow when its target is in a layer
 /// other than the layer of its file. A type-only import makes none. The `may-import` lists are
 /// not read. An import that proctor cannot follow, or whose target is in no layer, makes none.
-/// A Java file makes no arrow yet: L2 reads Java imports from ticket 4 of
-/// docs/design/java-imports.md on, with the trial of a language, so until then a Java import can
-/// close no circle.
+///
+/// While a language is on trial (docs/design/java-imports.md, "The trial"), the rule is judged
+/// twice. The first pass reads the arrows of the languages that are not on trial, and its
+/// findings have the level of the rule. The second pass reads all the arrows, and the findings
+/// that only it finds are `report-only`. So an import of a language on trial can never make a
+/// finding of another language fail a build.
 fn judge<'a>(notes: &Notes<'a>, entry: EnabledRule) -> Result<Vec<Finding<'a>>, GapError> {
-    let mut first: BTreeMap<Arrow<'_>, Maker<'_, 'a>> = BTreeMap::new();
-    for file in notes
-        .files
+    let on_trial = |file: &FileImports<'a>| entry.level_in(file.source.language) != entry.level;
+    if !notes.files.iter().any(on_trial) {
+        return judge_arrows(notes, entry, |_| true);
+    }
+    let mut findings = judge_arrows(notes, entry, |file| !on_trial(file))?;
+    let judged: Vec<Fingerprint> = findings
         .iter()
-        .filter(|file| file.source.language != Language::Java)
-    {
+        .map(|finding| finding.fingerprint.clone())
+        .collect();
+    for mut finding in judge_arrows(notes, entry, |_| true)? {
+        if !judged.contains(&finding.fingerprint) {
+            finding.level = Level::ReportOnly;
+            findings.push(finding);
+        }
+    }
+    Ok(findings)
+}
+
+/// The findings of L2 over the arrows that the files for which `reads` is true make.
+fn judge_arrows<'a>(
+    notes: &Notes<'a>,
+    entry: EnabledRule,
+    reads: impl Fn(&FileImports<'a>) -> bool,
+) -> Result<Vec<Finding<'a>>, GapError> {
+    let mut first: BTreeMap<Arrow<'_>, Maker<'_, 'a>> = BTreeMap::new();
+    for file in notes.files.iter().filter(|file| reads(file)) {
         for import in file.imports.iter().filter(|import| !import.type_only) {
             let Some(layer) = import.target.as_ref().and_then(|target| target.layer) else {
                 continue;

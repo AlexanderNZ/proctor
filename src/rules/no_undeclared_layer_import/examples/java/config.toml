@@ -5,9 +5,11 @@
 [packs]
 layers = { level = "required", reviewed = 4 }
 
-# L3 needs a `banned-packages` list, which this example has no use for.
+# L3 needs a `banned-packages` list, which this example has no use for. L2 would flag the circle
+# between `domain` and `web` that the marked lines make, and this example is about L1 alone.
 [rules]
 no-banned-package-import = "off"
+no-layer-cycle = "off"
 
 [layers.domain]
 paths = ["app/src/main/java/com/acme/domain/**", "app/src/test/java/com/acme/domain/**"]
