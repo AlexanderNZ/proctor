@@ -10,6 +10,7 @@
 //! (docs/design/layers.md, "How boundary rules are tested").
 
 use crate::finding::Level;
+use crate::language::Language;
 use crate::pattern::LanguagePattern;
 
 pub mod no_swallowed_error {
@@ -95,6 +96,18 @@ pub struct Membership {
     pub edition: u32,
     /// The level that the rule's design argues for.
     pub recommended: Level,
+    /// The languages that joined the rule after the rule joined the pack, each with the later
+    /// edition of the pack at which it joined. Each other language of the rule joined with the
+    /// rule (docs/design/java-imports.md, "The trial").
+    pub later_languages: &'static [LanguageEdition],
+}
+
+/// A language that joined a rule after the rule joined its pack, and the edition of the pack
+/// at which it joined.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LanguageEdition {
+    pub language: Language,
+    pub edition: u32,
 }
 
 impl Membership {
@@ -108,6 +121,23 @@ impl Membership {
             self.edition,
             self.recommended.word()
         )
+    }
+
+    /// The languages of the rule that joined the pack after the edition `reviewed`, in the
+    /// order of [`Membership::later_languages`]. In a repository that reviewed that edition,
+    /// they run on trial.
+    pub fn languages_after(self, reviewed: u32) -> impl Iterator<Item = Language> {
+        self.later_languages
+            .iter()
+            .filter(move |joined| joined.edition > reviewed)
+            .map(|joined| joined.language)
+    }
+
+    /// Each edition of the pack that this membership marks: the edition at which the rule
+    /// joined, then the edition at which each later language joined.
+    fn editions(self) -> impl Iterator<Item = u32> {
+        std::iter::once(self.edition)
+            .chain(self.later_languages.iter().map(|joined| joined.edition))
     }
 }
 
@@ -143,14 +173,15 @@ pub enum Found {
 }
 
 impl PackSpec {
-    /// The edition of the pack: the newest edition of a rule of `registry` that is in it.
+    /// The edition of the pack: the newest edition at which a rule of `registry`, or a later
+    /// language of one, joined it.
     #[must_use]
     pub fn edition(&self, registry: &[RuleSpec]) -> u32 {
         registry
             .iter()
             .filter_map(|rule| rule.membership)
             .filter(|membership| membership.pack == self.name)
-            .map(|membership| membership.edition)
+            .flat_map(Membership::editions)
             .max()
             .unwrap_or(0)
     }
@@ -321,6 +352,7 @@ mod tests {
                 pack,
                 edition,
                 recommended,
+                later_languages: &[],
             }),
             ..no_swallowed_error::rule::RULE
         }

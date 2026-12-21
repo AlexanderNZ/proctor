@@ -5,7 +5,7 @@
 use std::path::Path;
 
 use crate::check::Report;
-use crate::config::{self, PackStanding};
+use crate::config::{self, PackStanding, Trial};
 use crate::draft::{self, Summary};
 use crate::finding::Level;
 use crate::rules::Found;
@@ -101,6 +101,15 @@ fn found(found: Found, drafted: Option<Summary>) -> String {
     }
 }
 
+/// One entry of the trial part of a `here` line: the slug, with the language in brackets when
+/// only one language of the rule is on trial (docs/design/java-imports.md, "The trial").
+fn trial_text(trial: &Trial) -> String {
+    match trial.language {
+        None => trial.rule.to_owned(),
+        Some(language) => format!("{} ({})", trial.rule, language.title()),
+    }
+}
+
 /// The `here` line of a pack: `off`, or the level and `reviewed` of its `[packs]` line, then
 /// the rules on trial, then the rules that `[rules]` names. `reviewed` is the number that
 /// the file has, also when it is ahead of the edition of this proctor.
@@ -110,8 +119,9 @@ fn here(standing: &PackStanding) -> String {
         Some((level, reviewed)) => format!("on, level {}, reviewed {reviewed}", level.word()),
     };
     if !standing.on_trial.is_empty() {
+        let on_trial: Vec<String> = standing.on_trial.iter().map(trial_text).collect();
         line.push_str("; on trial: ");
-        line.push_str(&standing.on_trial.join(", "));
+        line.push_str(&on_trial.join(", "));
     }
     if !standing.named.is_empty() {
         let named: Vec<String> = standing
@@ -132,7 +142,9 @@ mod tests {
     //! works", test 9).
 
     use super::*;
-    use crate::rules::PackSpec;
+    use crate::config::PackSwitch;
+    use crate::language::Language;
+    use crate::rules::{LanguageEdition, Membership, PackSpec, RuleSpec};
 
     static PACK: PackSpec = PackSpec {
         name: "demo",
@@ -150,7 +162,13 @@ mod tests {
             pack: &PACK,
             edition: 2,
             switch,
-            on_trial: on_trial.to_vec(),
+            on_trial: on_trial
+                .iter()
+                .map(|&rule| Trial {
+                    rule,
+                    language: None,
+                })
+                .collect(),
             named: named.to_vec(),
         }
     }
@@ -256,5 +274,52 @@ mod tests {
             standing_of(&DRAFT_PACK)
         ]));
         assert!(!counts_a_draft(&[]));
+    }
+
+    /// A registry as docs/design/java-imports.md, "The trial" has it: `layers` has L1 at
+    /// edition 1, L2 at 2 and L3 at 3, and Java joins L1 and L2 at edition 4.
+    fn java_registry() -> Vec<RuleSpec> {
+        static JAVA_AT_4: &[LanguageEdition] = &[LanguageEdition {
+            language: Language::Java,
+            edition: 4,
+        }];
+        let rule = |id, edition, later_languages| RuleSpec {
+            id,
+            membership: Some(Membership {
+                pack: "layers",
+                edition,
+                recommended: Level::Required,
+                later_languages,
+            }),
+            ..crate::rules::no_swallowed_error::rule::RULE
+        };
+        vec![
+            rule("no-undeclared-layer-import", 1, JAVA_AT_4),
+            rule("no-layer-cycle", 2, JAVA_AT_4),
+            rule("no-banned-package-import", 3, &[]),
+        ]
+    }
+
+    static LAYERS_PACKS: &[PackSpec] = &[PackSpec {
+        name: "layers",
+        purpose: "a demo pack",
+        needs: "a table",
+        found: Found::Fixed("nothing found"),
+    }];
+
+    #[test]
+    fn here_names_the_language_on_trial_in_brackets_after_each_rule() {
+        let switches = [PackSwitch {
+            pack: &LAYERS_PACKS[0],
+            level: Level::Required,
+            reviewed: 3,
+        }];
+
+        let standings = config::standings(LAYERS_PACKS, &java_registry(), &[], &switches);
+
+        assert_eq!(
+            here(&standings[0]),
+            "on, level required, reviewed 3; on trial: no-undeclared-layer-import (Java), no-layer-cycle (Java)"
+        );
     }
 }

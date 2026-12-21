@@ -379,7 +379,7 @@ pub fn find<'a>(
                 let words = FilledWords::fill(entry.rule, &[])?;
                 findings.extend(found.into_iter().map(|found| Finding {
                     rule: entry.rule,
-                    level: entry.level,
+                    level: entry.level_in(source.language),
                     words: words.clone(),
                     path: &source.path,
                     line: found.line,
@@ -465,7 +465,7 @@ mod tests {
     //! binary with one rule, because the files and the matches already arrive in order.
 
     use super::*;
-    use crate::rules::{REGISTRY, RuleSpec};
+    use crate::rules::{LanguageEdition, Membership, REGISTRY, RuleSpec};
 
     /// R1 under another slug, so one file gives two rules that match the same lines.
     const EARLIER_RULE: RuleSpec = RuleSpec {
@@ -510,11 +510,13 @@ mod tests {
                 rule: &REGISTRY[0],
                 level: Level::Required,
                 on_trial: false,
+                reviewed: None,
             },
             EnabledRule {
                 rule: &EARLIER_RULE,
                 level: Level::Required,
                 on_trial: false,
+                reviewed: None,
             },
         ];
 
@@ -546,11 +548,13 @@ mod tests {
                 rule: &REGISTRY[0],
                 level: Level::Required,
                 on_trial: false,
+                reviewed: None,
             },
             EnabledRule {
                 rule: &EARLIER_RULE,
                 level: Level::Flagged,
                 on_trial: false,
+                reviewed: None,
             },
         ];
 
@@ -573,6 +577,117 @@ mod tests {
                 ("src/z.rs", 2, "no-swallowed-error"),
                 ("src/z.rs", 5, "a-rule-that-sorts-first"),
                 ("src/z.rs", 5, "no-swallowed-error"),
+            ]
+        );
+    }
+
+    /// Java joins a rule at edition 4 of its pack.
+    static JAVA_AT_4: &[LanguageEdition] = &[LanguageEdition {
+        language: Language::Java,
+        edition: 4,
+    }];
+
+    /// L3 as if Java joined it at edition 4: L3 reads the names of Java imports today, so it
+    /// gives a boundary finding in a Java file and in a TypeScript file.
+    const L3_WITH_LATER_JAVA: RuleSpec = RuleSpec {
+        membership: Some(Membership {
+            pack: "layers",
+            edition: 3,
+            recommended: Level::Required,
+            later_languages: JAVA_AT_4,
+        }),
+        ..crate::rules::no_banned_package_import::rule::RULE
+    };
+
+    /// R1 as if Java joined it at edition 4.
+    const R1_WITH_LATER_JAVA: RuleSpec = RuleSpec {
+        membership: Some(Membership {
+            pack: "core",
+            edition: 1,
+            recommended: Level::Required,
+            later_languages: JAVA_AT_4,
+        }),
+        ..crate::rules::no_swallowed_error::rule::RULE
+    };
+
+    /// The rule at `required`, turned on by its pack in a repository that reviewed `reviewed`.
+    fn reviewed_at(rule: &'static RuleSpec, reviewed: u32) -> EnabledRule {
+        EnabledRule {
+            rule,
+            level: Level::Required,
+            on_trial: false,
+            reviewed: Some(reviewed),
+        }
+    }
+
+    /// The (path, level) of each finding of `enabled` over `sources`.
+    fn levels<'a>(
+        enabled: &[EnabledRule],
+        sources: &'a [Source],
+        map: Option<&'a LayerMap>,
+    ) -> Vec<(&'a str, Level)> {
+        find(enabled, sources, map, &[], &Aliases::default())
+            .expect("the rules run")
+            .findings
+            .iter()
+            .map(|finding| (finding.path, finding.level))
+            .collect()
+    }
+
+    #[test]
+    fn a_boundary_finding_in_a_language_on_trial_is_report_only_and_in_another_language_is_not() {
+        let map = LayerMap::from_value(
+            &toml::from_str::<toml::Value>(
+                "[domain]\npaths = [\"src/**\"]\nmay-import = []\nbanned-packages = [\"org.springframework\", \"express\"]\n",
+            )
+            .expect("the map is TOML"),
+        )
+        .expect("the map is valid");
+        let sources = [
+            Source {
+                path: "src/Gift.java".to_owned(),
+                language: Language::Java,
+                text: "import org.springframework.web.Controller;\n".to_owned(),
+            },
+            Source {
+                path: "src/gift.ts".to_owned(),
+                language: Language::TypeScript,
+                text: "import express from \"express\";\n".to_owned(),
+            },
+        ];
+
+        assert_eq!(
+            levels(&[reviewed_at(&L3_WITH_LATER_JAVA, 3)], &sources, Some(&map)),
+            [
+                ("src/Gift.java", Level::ReportOnly),
+                ("src/gift.ts", Level::Required)
+            ]
+        );
+        assert_eq!(
+            levels(&[reviewed_at(&L3_WITH_LATER_JAVA, 4)], &sources, Some(&map)),
+            [
+                ("src/Gift.java", Level::Required),
+                ("src/gift.ts", Level::Required)
+            ]
+        );
+    }
+
+    #[test]
+    fn a_pattern_finding_in_a_language_on_trial_is_report_only_and_in_another_language_is_not() {
+        let sources = [
+            source("src/a.rs", "fn f(r: Result<(), E>) {\n    r.ok();\n}\n"),
+            Source {
+                path: "src/A.java".to_owned(),
+                language: Language::Java,
+                text: "class A {\n    void f() {\n        try {\n            g();\n        } catch (Exception e) {\n        }\n    }\n}\n".to_owned(),
+            },
+        ];
+
+        assert_eq!(
+            levels(&[reviewed_at(&R1_WITH_LATER_JAVA, 3)], &sources, None),
+            [
+                ("src/A.java", Level::ReportOnly),
+                ("src/a.rs", Level::Required)
             ]
         );
     }

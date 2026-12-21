@@ -92,6 +92,19 @@ impl Language {
         }
     }
 
+    /// The name of the language as a person writes it, used in the notes about a language on
+    /// trial (docs/design/java-imports.md, "The trial").
+    #[must_use]
+    pub const fn title(self) -> &'static str {
+        match self {
+            Self::Rust => "Rust",
+            Self::Java => "Java",
+            Self::TypeScript => "TypeScript",
+            Self::Tsx => "TSX",
+            Self::CSharp => "C#",
+        }
+    }
+
     /// The file extensions of the language's source files, without the dot.
     /// The first one is the extension of the language's rule examples.
     #[must_use]

@@ -20,6 +20,7 @@ pub const RULE: RuleSpec = RuleSpec {
         pack: CORE,
         edition: 1,
         recommended: Level::Required,
+        later_languages: &[],
     }),
     kind: RuleKind::Pattern(&[
         LanguagePattern {

@@ -267,7 +267,7 @@ fn finding_at(
     let (line, column, width) = place;
     Finding {
         rule: entry.rule,
-        level: entry.level,
+        level: entry.level_in(source.language),
         words,
         path: source.path.as_str(),
         line,
@@ -776,6 +776,7 @@ mod tests {
             rule,
             level: Level::Required,
             on_trial,
+            reviewed: None,
         }
     }
 
