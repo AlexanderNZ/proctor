@@ -1,6 +1,6 @@
 # Design: `proctor layers draft` for Java
 
-Status: **proposed**, for #77. It adds no dependency. It builds on [layers](layers.md) § Bootstrapping a repository and [Java imports](java-imports.md). A change to the design is a change to this document first.
+Status: **accepted** 2026-12-22, for #77. The maintainer took the recommended answer to each question (§ Questions for the maintainer). It adds no dependency. It builds on [layers](layers.md) § Bootstrapping a repository and [Java imports](java-imports.md). A change to the design is a change to this document first.
 
 The draft leaves Java out today, and says why: "their folder that means something is several levels down a package path (`src/main/java/com/example/orders/domain`), and picking the level would be a guess." It doesn't have to be a guess. Every Java project has a level where its packages stop agreeing, and that level is a fact the code states.
 
@@ -122,6 +122,8 @@ The coordinator makes this edit when the design is accepted:
 - **[Layers](layers.md).** § Bootstrapping a repository: the paragraph "**Java and C#** aren't drafted because …" says Java is drafted, pointing here, and C# isn't. The table of "The lines at the top" gets the rows above.
 
 ## Questions for the maintainer
+
+**Ruled, 2026-12-22.** The maintainer took the recommended answer to each of the three. They stay below as the record of what was asked. Nothing in this design is open.
 
 1. **Cut one level under the base package.** The other choices are layers by suffix (`**/domain/**`, from a list of layer words) or asking the person on the command line. Recommended: one level under the base. It's a fact of the code, it describes the monorepo's hexagon as it is, and it keeps the draft free of word lists apart from the naming mark.
 2. **A test root is one layer.** The other choices are a test layer for each package (`test-domain`, …), or the tests in the layers of the packages they test. Recommended: one layer. The twins would double the map with lists of noise, and tests in the main layers would put test-only imports (fakes, fixtures) on the main layers' lists, where they'd hide a real arrow.
