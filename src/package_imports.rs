@@ -161,6 +161,21 @@ mod tests {
     }
 
     #[test]
+    fn only_a_java_import_that_ends_in_a_star_is_a_wildcard() {
+        let source = concat!(
+            "import java.util.List;\n",
+            "import static org.junit.Assert.assertEquals;\n",
+            "import jakarta.persistence.*;\n",
+            "import static org.junit.Assert.*;\n",
+        );
+        let wildcards: Vec<bool> = package_imports("src/Order.java", source)
+            .into_iter()
+            .map(|import| import.wildcard)
+            .collect();
+        assert_eq!(wildcards, [false, false, true, true]);
+    }
+
+    #[test]
     fn each_csharp_using_form_is_read_with_the_position_of_its_name() {
         let source = concat!(
             "using System.Text;\n",
