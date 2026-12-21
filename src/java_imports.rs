@@ -299,7 +299,7 @@ fn type_file(
         .iter()
         .filter_map(|root| type_file_under(root, &parts, files).map(|file| (root, file)))
         .collect();
-    // Two roots never give the same path, so the smallest path is one file.
+    // Equal paths are the same file, so the smallest path is one file.
     let own_file = found.iter().find(|(root, _)| own == Some(*root));
     own_file
         .or_else(|| found.iter().min_by(|left, right| left.1.cmp(&right.1)))
