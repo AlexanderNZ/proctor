@@ -11,6 +11,7 @@ use crate::alias::AliasMap;
 use crate::check::Source;
 use crate::config::EnabledRule;
 use crate::finding::{Finding, Fingerprint};
+use crate::java_imports::{JavaImportName, SourceRoots, import_targets, source_roots};
 use crate::language::Language;
 use crate::layers::{LAYERS_KEY, Layer, LayerMap, entry_bans};
 use crate::package_imports::package_imports;
@@ -55,17 +56,17 @@ impl Notes<'_> {
         counts
     }
 
-    /// The line about the Java and C# files in layers, whose imports no rule follows, or `None`
-    /// when no such file is in a layer.
-    fn java_and_csharp_line(&self) -> Option<String> {
+    /// The line about the C# files in layers, whose usings no rule follows, or `None` when no
+    /// C# file is in a layer.
+    fn csharp_line(&self) -> Option<String> {
         let files = self
             .files
             .iter()
-            .filter(|file| matches!(file.source.language, Language::Java | Language::CSharp))
+            .filter(|file| file.source.language == Language::CSharp)
             .count();
         (files > 0).then(|| {
             format!(
-                "proctor: {files} Java and C# files are in layers; L1 and L2 don't follow their imports yet"
+                "proctor: {files} C# files are in layers; L1 and L2 don't follow their usings yet"
             )
         })
     }
@@ -433,7 +434,7 @@ pub fn find<'a>(
     }
     if !notes.files.is_empty() {
         lines.push(notes.counts().line());
-        lines.extend(notes.java_and_csharp_line());
+        lines.extend(notes.csharp_line());
         lines.extend(notes.rust_crates_line());
     }
     Ok(Found { findings, lines })
@@ -482,7 +483,7 @@ fn follow<'a>(
     let counts = notes.counts();
     if counts.followed() == 0 {
         return halt(Stop::Blind(format!(
-            "{LAYERS_KEY}: across all the layers, no import of a Rust or TypeScript file leads to a file ({} read, none followed), so {rules} would see nothing; proctor follows `crate::`, `super::` and `self::` paths in Rust and relative imports and `tsconfig.json` path aliases in TypeScript, and it does not follow Java and C# imports. Put files whose imports name files in the layers",
+            "{LAYERS_KEY}: across all the layers, no import of a Rust, TypeScript or Java file leads to a file ({} read, none followed), so {rules} would see nothing; proctor follows `crate::`, `super::` and `self::` paths in Rust, relative imports and `tsconfig.json` path aliases in TypeScript, and imports of Java types that sit in a committed file under a source folder, and it does not follow C# usings. Put files whose imports name files in the layers",
             counts.total(),
         )));
     }
@@ -573,6 +574,18 @@ fn collect<'a>(
     aliases: &AliasMap,
 ) -> Notes<'a> {
     let file_set: BTreeSet<String> = files.iter().cloned().collect();
+    // The roots come from every checked Java file, in a layer or not.
+    let roots = source_roots(
+        sources
+            .iter()
+            .filter(|source| source.language == Language::Java)
+            .map(|source| (source.path.as_str(), source.text.as_str())),
+    );
+    let follow = Follow {
+        files: &file_set,
+        aliases,
+        roots: &roots,
+    };
     // Many imports name the same file, so the layer of each target is found once.
     let mut layer_of_target: HashMap<String, Option<&'a Layer>> = HashMap::new();
     let mut noted = Vec::new();
@@ -580,23 +593,37 @@ fn collect<'a>(
         let Some(layer) = map.layer_of(&source.path) else {
             continue;
         };
-        let imports = read_imports(source, &file_set, aliases)
-            .into_iter()
-            .map(|read| Import {
-                target: read.target.map(|file| {
-                    let layer = *layer_of_target
-                        .entry(file.clone())
-                        .or_insert_with(|| map.layer_of(&file));
-                    Target { file, layer }
-                }),
-                code: read.code,
+        let mut imports = Vec::new();
+        for read in read_imports(source, &follow) {
+            // An import that leads to files of several layers (a Java wildcard of a package) is
+            // noted once for each layer, with the first of its files in that layer.
+            let mut targets: Vec<Target<'a>> = Vec::new();
+            for file in read.targets {
+                let layer = *layer_of_target
+                    .entry(file.clone())
+                    .or_insert_with(|| map.layer_of(&file));
+                let same_layer = |held: &Target<'a>| {
+                    held.layer.map(|held| &held.name) == layer.map(|layer| &layer.name)
+                };
+                if !targets.iter().any(same_layer) {
+                    targets.push(Target { file, layer });
+                }
+            }
+            let noted_import = |target: Option<Target<'a>>| Import {
+                code: read.code.clone(),
                 line: read.line,
                 column: read.column,
                 width: read.width,
-                function: read.function,
+                function: read.function.clone(),
                 type_only: read.type_only,
-            })
-            .collect();
+                target,
+            };
+            if targets.is_empty() {
+                imports.push(noted_import(None));
+            } else {
+                imports.extend(targets.into_iter().map(|target| noted_import(Some(target))));
+            }
+        }
         noted.push(FileImports {
             source,
             layer,
@@ -618,27 +645,44 @@ pub(crate) struct FollowedTarget {
     pub(crate) type_only: bool,
 }
 
+/// What the readers need to find the file that an import names.
+struct Follow<'f> {
+    /// Every file that git would commit.
+    files: &'f BTreeSet<String>,
+    /// What the `tsconfig` files say about the imports of TypeScript files.
+    aliases: &'f AliasMap,
+    /// The source roots of the checked Java files.
+    roots: &'f SourceRoots,
+}
+
 /// The file that each import of `source` names, in source order, for every import that proctor
 /// follows to a file of `files`: the first pass of `proctor layers draft`, which needs only
 /// where each import leads (docs/design/layers.md, "What 'depends on' means"). `aliases` holds
 /// what the `tsconfig` files say about the imports of TypeScript files, as for `proctor check`.
+/// The draft reads no Java file, so no source root is known and no Java import is followed.
 pub(crate) fn followed_targets(
     source: &Source,
     files: &BTreeSet<String>,
     aliases: &AliasMap,
 ) -> Vec<FollowedTarget> {
-    read_imports(source, files, aliases)
+    let follow = Follow {
+        files,
+        aliases,
+        roots: &SourceRoots::default(),
+    };
+    read_imports(source, &follow)
         .into_iter()
-        .filter_map(|import| {
-            import.target.map(|file| FollowedTarget {
-                file,
-                type_only: import.type_only,
-            })
+        .flat_map(|import| {
+            let type_only = import.type_only;
+            import
+                .targets
+                .into_iter()
+                .map(move |file| FollowedTarget { file, type_only })
         })
         .collect()
 }
 
-/// One import as a reader gives it, before its target has a layer.
+/// One import as a reader gives it, before its targets have layers.
 struct ReadImport {
     code: String,
     line: usize,
@@ -646,13 +690,20 @@ struct ReadImport {
     width: usize,
     function: Option<String>,
     type_only: bool,
-    target: Option<String>,
+    /// The files that the import names: none when proctor cannot follow it, one for each import
+    /// of Rust and TypeScript, and for Java one or, for a wildcard of a package, more.
+    targets: Vec<String>,
 }
 
-/// The imports of `source` that the reader of its language reads. Java and C# imports name a
-/// package, not a file, so L1 and L2 do not follow them (docs/design/layers.md, "What's in,
-/// and what's out").
-fn read_imports(source: &Source, files: &BTreeSet<String>, aliases: &AliasMap) -> Vec<ReadImport> {
+/// The imports of `source` that the reader of its language reads. C# usings name a namespace,
+/// not a file, so L1 and L2 do not follow them (docs/design/layers.md, "What's in, and what's
+/// out"); a Java import is followed under the source roots (docs/design/java-imports.md).
+fn read_imports(source: &Source, follow: &Follow<'_>) -> Vec<ReadImport> {
+    let Follow {
+        files,
+        aliases,
+        roots,
+    } = follow;
     match source.language {
         Language::Rust => rust_imports(&source.path, &source.text, files)
             .into_iter()
@@ -663,7 +714,7 @@ fn read_imports(source: &Source, files: &BTreeSet<String>, aliases: &AliasMap) -
                 width: import.width,
                 function: import.function,
                 type_only: false,
-                target: import.target,
+                targets: import.target.into_iter().collect(),
             })
             .collect(),
         Language::TypeScript | Language::Tsx => {
@@ -673,9 +724,11 @@ fn read_imports(source: &Source, files: &BTreeSet<String>, aliases: &AliasMap) -
                 .map(|import| ReadImport {
                     // A relative import has its target already. Any other string may be an
                     // alias of the `tsconfig.json` that governs the folder of the file.
-                    target: import
+                    targets: import
                         .target
-                        .or_else(|| aliases.resolve(folder, &import.specifier, files)),
+                        .or_else(|| aliases.resolve(folder, &import.specifier, files))
+                        .into_iter()
+                        .collect(),
                     code: import.specifier,
                     line: import.line,
                     column: import.column,
@@ -685,7 +738,30 @@ fn read_imports(source: &Source, files: &BTreeSet<String>, aliases: &AliasMap) -
                 })
                 .collect()
         }
-        Language::Java | Language::CSharp => Vec::new(),
+        Language::Java => package_imports(&source.path, &source.text)
+            .into_iter()
+            .map(|import| {
+                let name = if import.wildcard {
+                    JavaImportName::Wildcard(&import.name)
+                } else {
+                    JavaImportName::Single(&import.name)
+                };
+                ReadImport {
+                    targets: import_targets(&source.path, name, roots, files),
+                    width: first_line_width(&import.name),
+                    code: if import.wildcard {
+                        format!("{}.*", import.name)
+                    } else {
+                        import.name
+                    },
+                    line: import.line,
+                    column: import.column,
+                    function: None,
+                    type_only: false,
+                }
+            })
+            .collect(),
+        Language::CSharp => Vec::new(),
     }
 }
 

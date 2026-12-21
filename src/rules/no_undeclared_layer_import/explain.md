@@ -17,6 +17,8 @@ In Rust: every path that starts with `crate::`, `super::`, `self::`, or the name
 
 In TypeScript and TSX: `import … from "x"`, `import "x"`, `export … from "x"`, `import x = require("x")`, and `import("x")` and `require("x")` with `x` written out as a string. Only a relative `x` (`./`, `../`) is followed: to `x` as written, then `x` with a TypeScript ending, then `x/index` with one, then `x` with a JavaScript ending. `./order.js` names `order.ts`, as the TypeScript compiler reads it. `import type` counts: a type is a dependency.
 
+In Java: every `import` and `import static` line, wildcards too. proctor finds where each package's folders start from the `package` lines of the checked Java files (`src/main/java/` for `src/main/java/com/acme/Order.java` with `package com.acme;`), and follows the name to the longest leading part that is a committed `.java` file under one of those folders. A nested type (`import com.acme.Order.Line;`) and a static member (`import static com.acme.Order.MAX;`) lead to the file of their top-level type. A wildcard of a type leads to its file. A wildcard of a package (`import com.acme.web.*;`) leads to each layer that holds a file directly in that folder. A name that no committed file matches is a library. Java findings run on trial, in `report-only`, in a repository that reviewed the `layers` pack below edition 4, unless its `[rules]` table names this rule.
+
 A file that `check.exclude` skips is never the source of a finding, but it can be the target of one: a target is found by its path. The same goes for a JavaScript file.
 
 ## Why it matters
@@ -37,7 +39,8 @@ An import of a file in no layer is a finding too. Without that, a file outside t
 
 ## What it misses, by design
 
-- **Java and C#.** An import there names a package or a namespace, not a file.
+- **C#.** A `using` there names a namespace, not a file.
+- **Java code that needs no import:** a type of the file's own package, and a type written out in full in the code (`com.acme.web.Session s;`). Reflection and class names in strings are missed too.
 - **A file in no layer.** Nothing it imports is checked.
 - **Rust paths it doesn't follow:** a path that starts with a name from an earlier `use`, another crate's name, a path inside a macro call, and a file outside `src/` or in `src/bin/`. When each layer is its own crate, the imports between the crates aren't followed.
 - **TypeScript imports that aren't relative:** proctor follows the `paths` and `baseUrl` of the nearest `tsconfig.json` and of the files it extends. It doesn't follow an alias set only in a bundler's configuration, the `"imports"` map of a `package.json`, or a workspace package name.
@@ -55,6 +58,11 @@ use crate::web::Session;
 import { Session } from "../web/session";
 ```
 
+```java
+// src/main/java/com/acme/domain/Order.java, in the layer `domain`, whose `may-import` list is ["shared"]
+import com.acme.web.Session;
+```
+
 ## Good
 
 ```rust
@@ -65,6 +73,11 @@ use crate::shared::Money;
 ```typescript
 // src/domain/order.ts
 import { Money } from "../shared/money";
+```
+
+```java
+// src/main/java/com/acme/domain/Order.java
+import com.acme.shared.Money;
 ```
 
 ## The fix

@@ -30,7 +30,7 @@ A file in no layer isn't checked, and neither is a layer with no list. A file th
 
 A framework in the business objects makes them hard to build and test without the framework. Robert Martin, in *Clean Architecture*: "Your Entity objects should be plain old objects that have no dependencies on frameworks or databases or other complications." This is the rule that keeps the web framework and the database library out of the domain. Java and C# are where it bites hardest: a Spring annotation here, a JPA or Entity Framework attribute there.
 
-It's a rule of its own, and not part of L1, because L1 asks which file an import leads to, and it can only answer in Rust and TypeScript. This rule asks what the import says, and never follows it.
+It's a rule of its own, and not part of L1, because L1 asks which file an import leads to, and it can answer only in Rust, TypeScript and Java. This rule asks what the import says, and never follows it.
 
 ## When proctor stops instead
 

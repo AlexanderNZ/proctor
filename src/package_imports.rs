@@ -22,6 +22,9 @@ pub struct PackageImport {
     pub line: usize,
     /// The column where the name starts, counted from 1 in characters.
     pub column: usize,
+    /// True for a Java `import N.*;` and `import static N.Type.*;`: the name is a package or a
+    /// type, and the import takes every name in it. It is false for a C# `using`.
+    pub wildcard: bool,
 }
 
 type SyntaxNode<'r> = Node<'r, StrDoc<SupportLang>>;
@@ -68,6 +71,7 @@ fn read_name(directive: &SyntaxNode<'_>) -> Option<PackageImport> {
         .map(|name| name_parts(&name, &mut parts))?;
     let first = parts.first()?;
     let position = first.start_pos();
+    let wildcard = directive.children().any(|child| child.kind() == "asterisk");
     Some(PackageImport {
         name: parts
             .iter()
@@ -76,6 +80,7 @@ fn read_name(directive: &SyntaxNode<'_>) -> Option<PackageImport> {
             .join("."),
         line: position.line() + 1,
         column: position.column(first) + 1,
+        wildcard,
     })
 }
 

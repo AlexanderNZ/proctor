@@ -1,0 +1,22 @@
+# The layer map of the Java example repository of L1 `no-undeclared-layer-import`
+# (docs/design/java-imports.md, "How we'll know it works", test 3). The example test copies it
+# to `.proctor/config.toml`. `reviewed = 4` ends the trial of Java in L1.
+
+[packs]
+layers = { level = "required", reviewed = 4 }
+
+# L3 needs a `banned-packages` list, which this example has no use for.
+[rules]
+no-banned-package-import = "off"
+
+[layers.domain]
+paths = ["app/src/main/java/com/acme/domain/**", "app/src/test/java/com/acme/domain/**"]
+may-import = ["shared"]
+
+[layers.shared]
+paths = ["app/src/main/java/com/acme/shared/**"]
+may-import = []
+
+[layers.web]
+paths = ["app/src/main/java/com/acme/web/**"]
+may-import = ["domain", "shared"]

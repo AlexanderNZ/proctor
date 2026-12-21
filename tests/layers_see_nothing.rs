@@ -174,7 +174,9 @@ fn l1_where_no_import_leads_to_a_file_exits_2_and_names_the_file_and_the_key() {
 
     assert_stops(
         &output,
-        &["layers: across all the layers, no import of a Rust or TypeScript file leads to a file"],
+        &[
+            "layers: across all the layers, no import of a Rust, TypeScript or Java file leads to a file",
+        ],
     );
 }
 
@@ -603,7 +605,7 @@ fn with_l1_off_in_rules_a_tsconfig_that_proctor_cannot_read_exits_0_and_no_line_
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
     // No boundary rule runs, so none of the three lines is printed either.
     assert!(!stderr(&output).contains(RUST_COUNT_LINE_WORDS));
-    assert!(!stderr(&output).contains("Java and C#"));
+    assert!(!stderr(&output).contains("C# files"));
 }
 
 /// A `tsconfig.json` over a layer file, with a mode that lets no one read it, or `None` when
@@ -743,10 +745,10 @@ fn the_import_count_line_counts_typescript_imports_by_where_they_lead() {
     );
 }
 
-// The Java and C# line.
+// The C# line.
 
-/// A repository with two layers whose files lead to one another, and with `java` Java files and
-/// `csharp` C# files in the `domain` layer.
+/// A repository with two layers whose files lead to one another, and with `java` Java files in
+/// the `domain` layer and `csharp` C# files in the `web` layer.
 fn mixed_repo(java: usize, csharp: usize) -> TempDir {
     let repo = rust_repo(&format!("{PACK}{SRC_LAYERS}"));
     for number in 0..java {
@@ -759,15 +761,15 @@ fn mixed_repo(java: usize, csharp: usize) -> TempDir {
 }
 
 #[test]
-fn the_java_and_csharp_line_counts_the_files_of_both_languages_in_layers() {
-    let repo = mixed_repo(2, 1);
+fn the_csharp_line_counts_the_csharp_files_in_layers_and_not_the_java_files() {
+    let repo = mixed_repo(2, 3);
 
     let output = check_in(repo.path(), &[]);
 
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
     assert!(
         stderr(&output).contains(
-            "proctor: 3 Java and C# files are in layers; L1 and L2 don't follow their imports yet\n"
+            "proctor: 3 C# files are in layers; L1 and L2 don't follow their usings yet\n"
         ),
         "{}",
         stderr(&output)
@@ -775,37 +777,34 @@ fn the_java_and_csharp_line_counts_the_files_of_both_languages_in_layers() {
 }
 
 #[test]
-fn the_java_and_csharp_line_does_not_count_a_file_in_no_layer_or_a_file_that_check_exclude_skips() {
+fn the_csharp_line_does_not_count_a_file_in_no_layer_or_a_file_that_check_exclude_skips() {
     let repo = repo_with(&format!(
-        "{PACK}{SRC_LAYERS}\n[check]\nexclude = [\"src/domain/Skipped.java\"]\n"
+        "{PACK}{SRC_LAYERS}\n[check]\nexclude = [\"src/web/Skipped.cs\"]\n"
     ));
     write(&repo, "src/domain/a.rs", "pub struct A;\n");
     write(&repo, "src/web/w.rs", "use crate::domain::a::A;\n");
-    write(&repo, "src/domain/Skipped.java", "class S {}\n");
-    write(&repo, "src/other/Free.java", "class F {}\n");
+    write(&repo, "src/web/Skipped.cs", "class S {}\n");
+    write(&repo, "src/other/Free.cs", "class F {}\n");
     write(&repo, "src/web/Counted.cs", "class C {}\n");
 
     let output = check_in(repo.path(), &[]);
 
     assert!(
-        stderr(&output).contains("proctor: 1 Java and C# files are in layers;"),
+        stderr(&output).contains("proctor: 1 C# files are in layers;"),
         "{}",
         stderr(&output)
     );
 }
 
 #[test]
-fn no_java_and_csharp_line_without_a_java_or_csharp_file_in_a_layer() {
+fn no_csharp_line_without_a_csharp_file_in_a_layer() {
     let repo = rust_repo(&format!("{PACK}{SRC_LAYERS}"));
-    write(&repo, "src/other/Free.java", "class F {}\n");
+    write(&repo, "src/other/Free.cs", "class F {}\n");
+    write(&repo, "src/domain/Held.java", "class H {}\n");
 
     let output = check_in(repo.path(), &[]);
 
-    assert!(
-        !stderr(&output).contains("Java and C#"),
-        "{}",
-        stderr(&output)
-    );
+    assert!(!stderr(&output).contains("C# files"), "{}", stderr(&output));
 }
 
 // The Rust crates line.
@@ -911,7 +910,7 @@ fn with_the_agent_format_none_of_the_three_lines_is_printed() {
     // The same repository prints all three lines to a person, and a finding to both.
     let human_text = stderr(&human);
     assert!(human_text.contains(" imports: "), "{human_text}");
-    assert!(human_text.contains("Java and C# files"), "{human_text}");
+    assert!(human_text.contains("C# files"), "{human_text}");
     assert!(human_text.contains("src/ folders"), "{human_text}");
     assert_eq!(agent.status.code(), Some(1), "{}", stderr(&agent));
     assert!(
@@ -920,7 +919,7 @@ fn with_the_agent_format_none_of_the_three_lines_is_printed() {
         stdout(&agent)
     );
     let agent_text = stderr(&agent);
-    for words in [" imports: ", "Java and C#", "src/ folders"] {
+    for words in [" imports: ", "C# files", "src/ folders"] {
         assert!(!agent_text.contains(words), "{words:?} in {agent_text}");
     }
 }

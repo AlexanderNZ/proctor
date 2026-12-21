@@ -320,7 +320,7 @@ fn a_copy_of_the_typescript_example_reports_every_marked_line_with_its_layers_an
 
 #[test]
 fn with_each_marked_statement_deleted_the_examples_report_nothing_and_exit_0() {
-    for language in ["rust", "typescript"] {
+    for language in ["rust", "typescript", "java"] {
         let repo = Repo::example(language);
         repo.delete_marked_lines();
         assert!(repo.marked().is_empty());
@@ -682,7 +682,7 @@ fn explain_layers_prints_the_pack_with_its_rule() {
     assert_eq!(
         stdout(&output),
         "\
-layers (edition 3): a repository that names its layers
+layers (edition 4): a repository that names its layers
   needs: [layers]
 
 rules:
@@ -860,5 +860,374 @@ help: remove the dependency, or have `web` call `domain`
 see: proctor explain no-undeclared-layer-import
 
 "
+    );
+}
+
+// Java: L1 follows Java imports (docs/design/java-imports.md, "How we'll know it works",
+// tests 3, 5 and 6).
+
+/// What `--format concise` prints for the Java example repository. The column of a finding is
+/// the first character of the name, after `import ` or `import static `.
+fn java_example_concise() -> String {
+    let web = another_layer("domain", "web");
+    [
+        // An import of a layer that is not on the list.
+        concise("app/src/main/java/com/acme/domain/Order.java:4:8", &web),
+        // A nested type leads to the file of its top-level type.
+        concise("app/src/main/java/com/acme/domain/Order.java:5:8", &web),
+        // A static import leads to the file of the type.
+        concise("app/src/main/java/com/acme/domain/Order.java:6:15", &web),
+        // A wildcard of a package whose only file is in `web`.
+        concise("app/src/main/java/com/acme/domain/Order.java:7:8", &web),
+        // An import of a file in no layer.
+        concise(
+            "app/src/main/java/com/acme/domain/Order.java:8:8",
+            &no_layer("domain", "app/src/main/java/com/acme/bridge/Adapter.java"),
+        ),
+        // A file under the test root imports a file under the main root.
+        concise("app/src/test/java/com/acme/domain/OrderTest.java:3:8", &web),
+    ]
+    .concat()
+}
+
+#[test]
+fn the_java_example_repository_flags_exactly_its_marked_lines() {
+    assert_flags_exactly_the_marked_lines("java", 6);
+}
+
+#[test]
+fn a_copy_of_the_java_example_reports_every_marked_line_with_its_layers_and_exits_1() {
+    let repo = Repo::example("java");
+
+    let output = repo.check(&["--format", "concise"]);
+
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    assert_eq!(stdout(&output), java_example_concise());
+}
+
+/// L3 needs a `banned-packages` list, which these tests have no use for: the pack runs at
+/// edition 3 or more, so a `[rules]` line turns L3 off.
+const L3_OFF: &str = "[rules]\nno-banned-package-import = \"off\"\n";
+
+/// The map of a small Java repository: `domain` may import nothing, `web` may import `domain`,
+/// and `storage` is a layer of its own. Each layer holds the files of its folder, and the layers
+/// pack has `reviewed` as its reviewed edition.
+fn java_layers(reviewed: u32) -> String {
+    format!(
+        "[packs]\nlayers = {{ level = \"required\", reviewed = {reviewed} }}\n\n[layers.domain]\npaths = [\"src/main/java/com/acme/domain/**\"]\nmay-import = []\n\n[layers.web]\npaths = [\"src/main/java/com/acme/web/**\"]\nmay-import = [\"domain\"]\n\n[layers.storage]\npaths = [\"src/main/java/com/acme/storage/**\"]\nmay-import = []\n\n{L3_OFF}"
+    )
+}
+
+/// A Java repository whose `domain` file imports `web` and `storage` in several forms, with the
+/// layers pack at `reviewed`.
+fn java_repo(reviewed: u32, domain_file: &str) -> Repo {
+    let repo = Repo::with_config(&java_layers(reviewed));
+    repo.write("src/main/java/com/acme/domain/A.java", domain_file);
+    repo.write(
+        "src/main/java/com/acme/web/W.java",
+        "package com.acme.web;\npublic class W {}\n",
+    );
+    repo.write(
+        "src/main/java/com/acme/storage/S.java",
+        "package com.acme.storage;\npublic class S {}\n",
+    );
+    repo
+}
+
+const DOMAIN_IMPORTS_WEB: &str = "package com.acme.domain;\nimport com.acme.web.W;\nclass A {}\n";
+
+#[test]
+fn a_java_only_repository_runs_l1_when_an_import_leads_to_a_file() {
+    let repo = java_repo(4, DOMAIN_IMPORTS_WEB);
+
+    let output = repo.check(&["--format", "concise"]);
+
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    assert_eq!(
+        stdout(&output),
+        concise(
+            "src/main/java/com/acme/domain/A.java:2:8",
+            &another_layer("domain", "web")
+        )
+    );
+}
+
+#[test]
+fn a_wildcard_of_a_type_and_a_static_wildcard_of_a_type_lead_to_the_file_of_the_type() {
+    let repo = java_repo(
+        4,
+        "package com.acme.domain;\nimport com.acme.web.W.*;\nimport static com.acme.storage.S.*;\nclass A {}\n",
+    );
+
+    let output = repo.check(&["--format", "concise"]);
+
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    assert_eq!(
+        stdout(&output),
+        [
+            concise(
+                "src/main/java/com/acme/domain/A.java:2:8",
+                &another_layer("domain", "web")
+            ),
+            concise(
+                "src/main/java/com/acme/domain/A.java:3:15",
+                &another_layer("domain", "storage")
+            ),
+        ]
+        .concat()
+    );
+}
+
+#[test]
+fn a_wildcard_of_a_package_leads_to_each_layer_that_holds_a_file_of_it_and_to_no_layer() {
+    let repo = java_repo(
+        4,
+        "package com.acme.domain;\nimport com.acme.split.*;\nclass A {}\n",
+    );
+    let config = format!(
+        "{}\n[layers.extra]\npaths = [\"src/main/java/com/acme/split/Two.java\"]\nmay-import = []\n",
+        java_layers(4).replace(
+            "paths = [\"src/main/java/com/acme/web/**\"]",
+            "paths = [\"src/main/java/com/acme/web/**\", \"src/main/java/com/acme/split/One.java\"]"
+        )
+    );
+    repo.write(".proctor/config.toml", &config);
+    repo.write(
+        "src/main/java/com/acme/split/One.java",
+        "package com.acme.split;\npublic class One {}\n",
+    );
+    repo.write(
+        "src/main/java/com/acme/split/Two.java",
+        "package com.acme.split;\npublic class Two {}\n",
+    );
+    repo.write(
+        "src/main/java/com/acme/split/Three.java",
+        "package com.acme.split;\npublic class Three {}\n",
+    );
+    // A file of a subfolder is in another package.
+    repo.write(
+        "src/main/java/com/acme/split/deep/Four.java",
+        "package com.acme.split.deep;\npublic class Four {}\n",
+    );
+
+    let output = repo.check(&["--format", "concise"]);
+
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    let place = "src/main/java/com/acme/domain/A.java:2:8";
+    assert_eq!(
+        stdout(&output),
+        [
+            // In the byte order of the files: One, Three, Two.
+            concise(place, &another_layer("domain", "web")),
+            concise(
+                place,
+                &no_layer("domain", "src/main/java/com/acme/split/Three.java")
+            ),
+            concise(place, &another_layer("domain", "extra")),
+        ]
+        .concat()
+    );
+}
+
+#[test]
+fn a_java_library_import_and_an_import_that_names_no_committed_file_are_no_finding() {
+    let repo = java_repo(
+        4,
+        "package com.acme.domain;\nimport java.util.List;\nimport com.acme.web.Missing;\nimport com.acme.web.W;\nclass A {}\n",
+    );
+
+    let output = repo.check(&["--format", "concise"]);
+
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    assert_eq!(
+        stdout(&output),
+        concise(
+            "src/main/java/com/acme/domain/A.java:4:8",
+            &another_layer("domain", "web")
+        )
+    );
+}
+
+// Test 5 for L1: the trial of Java.
+
+/// A mixed repository whose `domain` layer imports `web` in a TypeScript file and in a Java
+/// file, with the layers pack at `reviewed`.
+fn mixed_repo(reviewed: u32) -> Repo {
+    let repo = Repo::with_config(&format!(
+        "[packs]\nlayers = {{ level = \"required\", reviewed = {reviewed} }}\n\n[layers.domain]\npaths = [\"src/domain/**\", \"src/main/java/com/acme/domain/**\"]\nmay-import = []\n\n[layers.web]\npaths = [\"src/web/**\", \"src/main/java/com/acme/web/**\"]\nmay-import = [\"domain\"]\n\n{L3_OFF}"
+    ));
+    repo.write("src/domain/a.ts", "import { w } from \"../web/w\";\n");
+    repo.write("src/web/w.ts", "export const w = 1;\n");
+    repo.write("src/main/java/com/acme/domain/A.java", DOMAIN_IMPORTS_WEB);
+    repo.write(
+        "src/main/java/com/acme/web/W.java",
+        "package com.acme.web;\npublic class W {}\n",
+    );
+    repo
+}
+
+const TS_FINDING: &str = "src/domain/a.ts:1:20";
+const JAVA_FINDING: &str = "src/main/java/com/acme/domain/A.java:2:8";
+
+#[test]
+fn at_reviewed_3_the_java_finding_is_report_only_and_the_typescript_finding_keeps_its_level() {
+    let repo = mixed_repo(3);
+
+    let output = repo.check(&["--format", "concise", "--include-report-only"]);
+
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    assert_eq!(
+        stdout(&output),
+        [
+            format!(
+                "{TS_FINDING}: required L1[{SLUG}] {}\n",
+                another_layer("domain", "web")
+            ),
+            format!(
+                "{JAVA_FINDING}: report-only L1[{SLUG}] {}\n",
+                another_layer("domain", "web")
+            ),
+        ]
+        .concat()
+    );
+    let note = stderr(&output);
+    assert!(
+        note.contains(
+            "proctor: layers is at edition 4 and you reviewed edition 3. On trial, running report-only: no-undeclared-layer-import for Java."
+        ),
+        "{note}"
+    );
+}
+
+#[test]
+fn at_reviewed_3_a_repository_with_only_java_findings_fails_no_build_and_prints_none() {
+    let repo = java_repo(3, DOMAIN_IMPORTS_WEB);
+
+    let output = repo.check(&["--format", "concise"]);
+
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    assert_eq!(stdout(&output), "");
+}
+
+#[test]
+fn at_reviewed_4_the_java_finding_is_required_and_no_note_is_printed() {
+    let repo = mixed_repo(4);
+
+    let output = repo.check(&["--format", "concise"]);
+
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    assert_eq!(
+        stdout(&output),
+        [
+            format!(
+                "{TS_FINDING}: required L1[{SLUG}] {}\n",
+                another_layer("domain", "web")
+            ),
+            format!(
+                "{JAVA_FINDING}: required L1[{SLUG}] {}\n",
+                another_layer("domain", "web")
+            ),
+        ]
+        .concat()
+    );
+    assert!(!stderr(&output).contains("On trial"), "{}", stderr(&output));
+}
+
+#[test]
+fn a_rules_line_gives_the_java_finding_its_level_at_reviewed_3() {
+    let repo = mixed_repo(3);
+    let config = repo.read(".proctor/config.toml").replace(
+        "[rules]\n",
+        "[rules]\nno-undeclared-layer-import = \"flagged\"\n",
+    );
+    repo.write(".proctor/config.toml", &config);
+
+    let output = repo.check(&["--format", "concise"]);
+
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    assert_eq!(
+        stdout(&output),
+        [
+            format!(
+                "{TS_FINDING}: flagged L1[{SLUG}] {}\n",
+                another_layer("domain", "web")
+            ),
+            format!(
+                "{JAVA_FINDING}: flagged L1[{SLUG}] {}\n",
+                another_layer("domain", "web")
+            ),
+        ]
+        .concat()
+    );
+    assert!(!stderr(&output).contains("On trial"), "{}", stderr(&output));
+}
+
+#[test]
+fn proctor_packs_shows_java_on_trial_for_a_repository_that_reviewed_edition_3() {
+    let repo = mixed_repo(3);
+
+    let output = Command::cargo_bin("proctor")
+        .unwrap()
+        .arg("packs")
+        .env("XDG_STATE_HOME", repo.state.path())
+        .current_dir(repo.dir.path())
+        .output()
+        .unwrap();
+
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    assert!(
+        stdout(&output).contains("; on trial: no-undeclared-layer-import (Java)"),
+        "{}",
+        stdout(&output)
+    );
+}
+
+// Test 6: the count line and the note.
+
+#[test]
+fn the_count_line_counts_java_imports_and_the_note_names_only_csharp() {
+    let repo = java_repo(
+        4,
+        "package com.acme.domain;\nimport com.acme.web.W;\nimport com.acme.domain.B;\nimport java.util.List;\nclass A {}\n",
+    );
+    repo.write(
+        "src/main/java/com/acme/domain/B.java",
+        "package com.acme.domain;\nclass B {}\n",
+    );
+    repo.write("src/web/C.cs", "class C {}\n");
+    let config = java_layers(4).replace(
+        "paths = [\"src/main/java/com/acme/web/**\"]",
+        "paths = [\"src/main/java/com/acme/web/**\", \"src/web/**\"]",
+    );
+    repo.write(".proctor/config.toml", &config);
+
+    let output = repo.check(&["--format", "concise"]);
+
+    let text = stderr(&output);
+    assert!(
+        text.contains(
+            "proctor: 3 imports: 1 to another layer, 1 inside one layer, 0 to no layer, 1 not followed\n"
+        ),
+        "{text}"
+    );
+    assert!(
+        text.contains(
+            "proctor: 1 C# files are in layers; L1 and L2 don't follow their usings yet\n"
+        ),
+        "{text}"
+    );
+    assert!(!text.contains("Java and C#"), "{text}");
+}
+
+#[test]
+fn java_files_in_layers_alone_print_no_note() {
+    let repo = java_repo(4, DOMAIN_IMPORTS_WEB);
+
+    let output = repo.check(&["--format", "concise"]);
+
+    assert!(
+        !stderr(&output).contains("files are in layers"),
+        "{}",
+        stderr(&output)
     );
 }
