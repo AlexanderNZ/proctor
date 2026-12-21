@@ -94,11 +94,10 @@ fn package_of(text: &str) -> Option<Vec<String>> {
         .children()
         .filter(|child| child.is_named() && child.kind() != "comment")
         .last()?;
+    // The grammar ends a package line with a name: a name that is not written is a part with
+    // no text, and no folder has that name, so the file gives no root.
     let mut parts = Vec::new();
     name_parts(&name, &mut parts);
-    if parts.is_empty() {
-        return None;
-    }
     Some(parts.iter().map(|part| part.text().into_owned()).collect())
 }
 
@@ -286,6 +285,7 @@ mod tests {
         let roots = roots_of(&[
             ("src/a/A.java", "@Deprecated package ;\n"),
             ("src/a/B.java", "package ;\n"),
+            ("src/a/C.java", "package a.;\n"),
         ]);
         assert_eq!(all(&roots), Vec::<&str>::new());
     }
