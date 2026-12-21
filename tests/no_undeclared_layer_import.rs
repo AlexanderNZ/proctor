@@ -1034,6 +1034,36 @@ fn a_wildcard_of_a_package_leads_to_each_layer_that_holds_a_file_of_it_and_to_no
 }
 
 #[test]
+fn a_wildcard_of_a_package_whose_files_are_all_in_one_layer_is_one_finding_and_one_import() {
+    let repo = java_repo(
+        4,
+        "package com.acme.domain;\nimport com.acme.web.*;\nclass A {}\n",
+    );
+    repo.write(
+        "src/main/java/com/acme/web/V.java",
+        "package com.acme.web;\npublic class V {}\n",
+    );
+
+    let output = repo.check(&["--format", "concise"]);
+
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    assert_eq!(
+        stdout(&output),
+        concise(
+            "src/main/java/com/acme/domain/A.java:2:8",
+            &another_layer("domain", "web")
+        )
+    );
+    let text = stderr(&output);
+    assert!(
+        text.contains(
+            "proctor: 1 imports: 1 to another layer, 0 inside one layer, 0 to no layer, 0 not followed\n"
+        ),
+        "{text}"
+    );
+}
+
+#[test]
 fn a_java_library_import_and_an_import_that_names_no_committed_file_are_no_finding() {
     let repo = java_repo(
         4,
