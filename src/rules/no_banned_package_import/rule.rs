@@ -27,6 +27,7 @@ pub const RULE: RuleSpec = RuleSpec {
         pack: LAYERS,
         edition: 3,
         recommended: Level::Required,
+        later_languages: &[],
     }),
     kind: RuleKind::Boundary(Boundary {
         reads: Reads::PackageNames,

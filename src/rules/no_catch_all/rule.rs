@@ -25,6 +25,7 @@ pub const RULE: RuleSpec = RuleSpec {
         pack: CORE,
         edition: 2,
         recommended: Level::ReportOnly,
+        later_languages: &[],
     }),
     kind: RuleKind::Pattern(&[
         LanguagePattern {

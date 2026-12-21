@@ -28,6 +28,7 @@ pub const RULE: RuleSpec = RuleSpec {
         pack: LAYERS,
         edition: 2,
         recommended: Level::Required,
+        later_languages: &[],
     }),
     kind: RuleKind::Boundary(Boundary {
         reads: Reads::Imports,
@@ -194,6 +195,7 @@ mod tests {
                 .expect("the registry holds L2"),
             level: Level::Required,
             on_trial: false,
+            reviewed: None,
         };
         judge(&notes, entry)
             .expect("the words of L2 fit")

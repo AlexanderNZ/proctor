@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 
 use crate::finding::Level;
 use crate::gate::{ActionClass, BrokenGate, Condition, Gate, GateId, Gates, Opener};
+use crate::language::Language;
 use crate::layers::{LAYERS_KEY, LayerMap};
 use crate::paths::ExcludedPaths;
 use crate::rules::{PACKS, PackSpec, REGISTRY, RuleSpec};
@@ -284,6 +285,44 @@ pub struct EnabledRule {
     /// later"). A rule on trial never stops the run (docs/design/layers.md, "A rule that would
     /// see nothing").
     pub on_trial: bool,
+    /// The edition of the rule's pack that the repository reviewed, when the pack turns the
+    /// rule on; `None` when a `[rules]` line names the rule. A language of the rule that joined
+    /// the pack after this edition runs on trial (docs/design/java-imports.md, "The trial").
+    pub reviewed: Option<u32>,
+}
+
+impl EnabledRule {
+    /// The level of a finding of the rule in a file of `language`: `report-only` when the
+    /// language joined the rule's pack after the edition that the repository reviewed, and the
+    /// level of the rule otherwise. A `[rules]` line that names the rule gives its own level
+    /// in every language.
+    #[must_use]
+    pub fn level_in(self, language: Language) -> Level {
+        if languages_on_trial(self.rule, self.reviewed).any(|on_trial| on_trial == language) {
+            Level::ReportOnly
+        } else {
+            self.level
+        }
+    }
+}
+
+/// The languages of `rule` that joined its pack after `reviewed`, the edition that the
+/// repository reviewed, or none when `reviewed` is `None`: a `[rules]` line names the rule.
+fn languages_on_trial(rule: &RuleSpec, reviewed: Option<u32>) -> impl Iterator<Item = Language> {
+    reviewed
+        .zip(rule.membership)
+        .into_iter()
+        .flat_map(|(reviewed, membership)| membership.languages_after(reviewed))
+}
+
+/// One entry of what runs on trial in a pack: a whole rule, or one language of a rule
+/// (docs/design/java-imports.md, "The trial").
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Trial {
+    /// The slug of the rule.
+    pub rule: &'static str,
+    /// The language on trial, or `None` when the whole rule is on trial.
+    pub language: Option<Language>,
 }
 
 /// A pack that the repository switched on: one line of the `[packs]` table.
@@ -369,14 +408,7 @@ pub fn check_config(repository_file: &Path) -> Result<CheckConfig, CheckConfigEr
         .map_err(error)?;
     let rules = REGISTRY
         .iter()
-        .filter_map(|rule| {
-            let standing = standing(rule, &named, &packs);
-            standing.level.map(|level| EnabledRule {
-                rule,
-                level,
-                on_trial: standing.on_trial,
-            })
-        })
+        .filter_map(|rule| enabled(rule, &named, &packs))
         .collect();
     let notes = pack_notes(REGISTRY, &named, &packs);
     Ok(CheckConfig {
@@ -397,8 +429,9 @@ pub struct PackStanding {
     /// `Some((level, reviewed))` of the `[packs]` line, as the file has it, or `None` when
     /// the pack is off.
     pub switch: Option<(Level, u32)>,
-    /// The slugs of the rules of the pack that run on trial, in the order of the registry.
-    pub on_trial: Vec<&'static str>,
+    /// What of the pack runs on trial: whole rules, and languages of rules, in the order of
+    /// the registry.
+    pub on_trial: Vec<Trial>,
     /// The `[rules]` lines that name a rule of the pack, in the order of the registry: the
     /// slug, and the level it says, or `None` for `off`.
     pub named: Vec<(&'static str, Option<Level>)>,
@@ -438,7 +471,7 @@ pub fn check_exclude(repository_file: &Path) -> Result<ExcludedPaths, CheckConfi
 
 /// One [`PackStanding`] for each of `all_packs`, from the lines of the two tables and the
 /// rules of `registry`.
-fn standings(
+pub(crate) fn standings(
     all_packs: &'static [PackSpec],
     registry: &[RuleSpec],
     named: &[RuleLine],
@@ -461,8 +494,7 @@ fn standings(
                     .find(|switch| switch.pack.name == pack.name)
                     .map(|switch| (switch.level, switch.reviewed)),
                 on_trial: members()
-                    .filter(|rule| standing(rule, named, switches).on_trial)
-                    .map(|rule| rule.id)
+                    .flat_map(|rule| trials(rule, named, switches))
                     .collect(),
                 named: members()
                     .filter_map(|rule| {
@@ -666,6 +698,8 @@ fn pack_switch(pack: &'static PackSpec, line: &toml::Value) -> Result<PackSwitch
 struct Standing {
     level: Option<Level>,
     on_trial: bool,
+    /// The edition of the pack that the repository reviewed, when the pack decides.
+    reviewed: Option<u32>,
 }
 
 /// The standing of `rule`. The first line that applies decides (docs/design/packs.md,
@@ -681,11 +715,13 @@ fn standing(rule: &RuleSpec, named: &[RuleLine], packs: &[PackSwitch]) -> Standi
     let off = Standing {
         level: None,
         on_trial: false,
+        reviewed: None,
     };
     if let Some((_, level)) = named.iter().find(|(other, _)| other.id == rule.id) {
         return Standing {
             level: *level,
             on_trial: false,
+            reviewed: None,
         };
     }
     let Some(membership) = rule.membership else {
@@ -701,12 +737,47 @@ fn standing(rule: &RuleSpec, named: &[RuleLine], packs: &[PackSwitch]) -> Standi
         return Standing {
             level: Some(Level::ReportOnly),
             on_trial: true,
+            reviewed: Some(switch.reviewed),
         };
     }
     Standing {
         level: Some(switch.level.lower(membership.recommended)),
         on_trial: false,
+        reviewed: Some(switch.reviewed),
     }
+}
+
+/// The rule as it runs, or `None` when it does not run.
+fn enabled(
+    rule: &'static RuleSpec,
+    named: &[RuleLine],
+    packs: &[PackSwitch],
+) -> Option<EnabledRule> {
+    let standing = standing(rule, named, packs);
+    standing.level.map(|level| EnabledRule {
+        rule,
+        level,
+        on_trial: standing.on_trial,
+        reviewed: standing.reviewed,
+    })
+}
+
+/// What of `rule` runs on trial: the whole rule, or else each of its languages on trial, in
+/// the order of its membership.
+fn trials(rule: &RuleSpec, named: &[RuleLine], packs: &[PackSwitch]) -> Vec<Trial> {
+    let standing = standing(rule, named, packs);
+    if standing.on_trial {
+        return vec![Trial {
+            rule: rule.id,
+            language: None,
+        }];
+    }
+    languages_on_trial(rule, standing.reviewed)
+        .map(|language| Trial {
+            rule: rule.id,
+            language: Some(language),
+        })
+        .collect()
 }
 
 /// The notes for stderr about the packs that are on, one line for each pack that needs one,
@@ -725,14 +796,17 @@ fn pack_notes(registry: &[RuleSpec], named: &[RuleLine], packs: &[PackSwitch]) -
                     switch.reviewed
                 ));
             }
-            let on_trial: Vec<&str> = registry
+            let on_trial: Vec<String> = registry
                 .iter()
                 .filter(|rule| {
                     rule.membership
                         .is_some_and(|membership| membership.pack == name)
-                        && standing(rule, named, packs).on_trial
                 })
-                .map(|rule| rule.id)
+                .flat_map(|rule| trials(rule, named, packs))
+                .map(|trial| match trial.language {
+                    None => trial.rule.to_owned(),
+                    Some(language) => format!("{} for {}", trial.rule, language.title()),
+                })
                 .collect();
             if on_trial.is_empty() {
                 return None;
@@ -754,7 +828,7 @@ mod tests {
     //! it works").
 
     use super::*;
-    use crate::rules::{Found, Membership, no_swallowed_error};
+    use crate::rules::{Found, LanguageEdition, Membership, no_swallowed_error};
 
     static CORE_PACK: PackSpec = PackSpec {
         name: "core",
@@ -782,6 +856,7 @@ mod tests {
                 pack,
                 edition,
                 recommended,
+                later_languages: &[],
             }),
             ..no_swallowed_error::rule::RULE
         }))
@@ -1040,8 +1115,8 @@ mod tests {
 
         let standings = standings(packs, &registry(), &[], &switches);
 
-        assert_eq!(standings[0].on_trial, ["new", "newest"]);
-        assert_eq!(standings[1].on_trial, Vec::<&str>::new());
+        assert_eq!(standings[0].on_trial, whole(&["new", "newest"]));
+        assert_eq!(standings[1].on_trial, Vec::<Trial>::new());
     }
 
     #[test]
@@ -1060,7 +1135,7 @@ mod tests {
 
         let standings = standings(packs, &registry(), &named, &switches);
 
-        assert_eq!(standings[0].on_trial, Vec::<&str>::new());
+        assert_eq!(standings[0].on_trial, Vec::<Trial>::new());
         assert_eq!(
             standings[0].named,
             [("new", Some(Level::Flagged)), ("newest", None)]
@@ -1076,7 +1151,197 @@ mod tests {
         let standings = standings(packs, &registry(), &named, &[]);
 
         assert_eq!(standings[0].switch, None);
-        assert_eq!(standings[0].on_trial, Vec::<&str>::new());
+        assert_eq!(standings[0].on_trial, Vec::<Trial>::new());
         assert_eq!(standings[0].named, [("old", Some(Level::Required))]);
+    }
+
+    /// Each slug as a whole rule on trial.
+    fn whole(slugs: &[&'static str]) -> Vec<Trial> {
+        slugs
+            .iter()
+            .map(|&rule| Trial {
+                rule,
+                language: None,
+            })
+            .collect()
+    }
+
+    static LAYERS_PACK: PackSpec = PackSpec {
+        name: "layers",
+        purpose: "",
+        needs: "",
+        found: Found::Fixed(""),
+    };
+
+    /// Java joins a rule at edition 4 of `layers`.
+    static JAVA_AT_4: &[LanguageEdition] = &[LanguageEdition {
+        language: Language::Java,
+        edition: 4,
+    }];
+
+    /// The registry of the language tests, as docs/design/java-imports.md, "The trial" has it:
+    /// `layers` has L1 at edition 1, L2 at 2 and L3 at 3, and Java joins L1 and L2 at edition
+    /// 4, which holds no new rule. It is leaked, so a `[rules]` line can hold a rule of it.
+    fn java_registry() -> &'static [RuleSpec] {
+        let rule = |id, edition, later_languages| RuleSpec {
+            id,
+            membership: Some(Membership {
+                pack: "layers",
+                edition,
+                recommended: Level::Required,
+                later_languages,
+            }),
+            ..no_swallowed_error::rule::RULE
+        };
+        Box::leak(Box::new([
+            rule("no-undeclared-layer-import", 1, JAVA_AT_4),
+            rule("no-layer-cycle", 2, JAVA_AT_4),
+            rule("no-banned-package-import", 3, &[]),
+        ]))
+    }
+
+    const L1: &str = "no-undeclared-layer-import";
+
+    /// The rule `id` of `java_registry()` as it runs under `named` and `packs`.
+    fn enabled_in_java_registry(
+        id: &str,
+        named: &[RuleLine],
+        packs: &[PackSwitch],
+    ) -> Option<EnabledRule> {
+        enabled(rule(java_registry(), id), named, packs)
+    }
+
+    #[test]
+    fn below_the_edition_of_its_language_a_finding_is_report_only_and_other_languages_keep_the_level()
+     {
+        let packs = [switch(&LAYERS_PACK, Level::Required, 3)];
+
+        let l1 = enabled_in_java_registry(L1, &[], &packs).expect("the pack turns L1 on");
+
+        assert_eq!(l1.level_in(Language::Java), Level::ReportOnly);
+        assert_eq!(l1.level_in(Language::TypeScript), Level::Required);
+        assert_eq!(l1.level_in(Language::Rust), Level::Required);
+        assert!(!l1.on_trial);
+    }
+
+    #[test]
+    fn at_or_after_the_edition_of_its_language_a_finding_has_the_level_of_the_rule() {
+        for (ceiling, reviewed) in [
+            (Level::Required, 4),
+            (Level::Flagged, 4),
+            (Level::Required, 5),
+        ] {
+            let packs = [switch(&LAYERS_PACK, ceiling, reviewed)];
+
+            let l1 = enabled_in_java_registry(L1, &[], &packs).expect("the pack turns L1 on");
+
+            assert_eq!(l1.level_in(Language::Java), ceiling, "reviewed {reviewed}");
+        }
+    }
+
+    #[test]
+    fn a_rules_line_gives_its_own_level_to_a_language_on_trial() {
+        let packs = [switch(&LAYERS_PACK, Level::Required, 3)];
+        let line = |level| [(rule(java_registry(), L1), Some(level))];
+
+        for level in [Level::Required, Level::Flagged, Level::ReportOnly] {
+            let l1 =
+                enabled_in_java_registry(L1, &line(level), &packs).expect("the line turns L1 on");
+            assert_eq!(l1.level_in(Language::Java), level);
+        }
+        // No pack is on: the line alone turns the rule on, with no trial.
+        let l1 = enabled_in_java_registry(L1, &line(Level::Required), &[])
+            .expect("the line turns L1 on");
+        assert_eq!(l1.level_in(Language::Java), Level::Required);
+    }
+
+    #[test]
+    fn a_rule_on_trial_is_report_only_in_every_language() {
+        let packs = [switch(&LAYERS_PACK, Level::Required, 1)];
+
+        let l2 =
+            enabled_in_java_registry("no-layer-cycle", &[], &packs).expect("the pack turns L2 on");
+
+        assert_eq!(l2.level_in(Language::Java), Level::ReportOnly);
+        assert_eq!(l2.level_in(Language::TypeScript), Level::ReportOnly);
+    }
+
+    #[test]
+    fn the_edition_of_a_pack_counts_the_edition_at_which_a_language_joined() {
+        assert_eq!(LAYERS_PACK.edition(java_registry()), 4);
+    }
+
+    #[test]
+    fn the_trial_note_names_the_language_of_each_rule_whose_language_is_on_trial() {
+        let packs = [switch(&LAYERS_PACK, Level::Required, 3)];
+
+        assert_eq!(
+            pack_notes(java_registry(), &[], &packs),
+            [
+                "proctor: layers is at edition 4 and you reviewed edition 3. On trial, running report-only: no-undeclared-layer-import for Java, no-layer-cycle for Java. See its findings with `proctor check --include-report-only`, then set packs.layers.reviewed = 4"
+            ]
+        );
+    }
+
+    #[test]
+    fn the_trial_note_names_a_whole_rule_on_trial_without_its_languages() {
+        let packs = [switch(&LAYERS_PACK, Level::Required, 1)];
+
+        assert_eq!(
+            pack_notes(java_registry(), &[], &packs),
+            [
+                "proctor: layers is at edition 4 and you reviewed edition 1. On trial, running report-only: no-undeclared-layer-import for Java, no-layer-cycle, no-banned-package-import. See its findings with `proctor check --include-report-only`, then set packs.layers.reviewed = 4"
+            ]
+        );
+    }
+
+    #[test]
+    fn the_trial_note_leaves_out_the_language_of_a_rule_that_a_rules_line_names() {
+        let packs = [switch(&LAYERS_PACK, Level::Required, 3)];
+        let named = [(rule(java_registry(), L1), Some(Level::Flagged))];
+
+        assert_eq!(
+            pack_notes(java_registry(), &named, &packs),
+            [
+                "proctor: layers is at edition 4 and you reviewed edition 3. On trial, running report-only: no-layer-cycle for Java. See its findings with `proctor check --include-report-only`, then set packs.layers.reviewed = 4"
+            ]
+        );
+    }
+
+    #[test]
+    fn no_trial_note_once_the_edition_of_the_language_is_reviewed() {
+        let packs = [switch(&LAYERS_PACK, Level::Required, 4)];
+
+        assert_eq!(
+            pack_notes(java_registry(), &[], &packs),
+            Vec::<String>::new()
+        );
+    }
+
+    #[test]
+    fn a_standing_lists_each_language_on_trial_beside_its_rule() {
+        let all_packs: &'static [PackSpec] = Box::leak(Box::new([PackSpec {
+            name: "layers",
+            purpose: "",
+            needs: "",
+            found: Found::Fixed(""),
+        }]));
+        let switches = [switch(&all_packs[0], Level::Required, 3)];
+
+        let standings = standings(all_packs, java_registry(), &[], &switches);
+
+        assert_eq!(
+            standings[0].on_trial,
+            [
+                Trial {
+                    rule: L1,
+                    language: Some(Language::Java)
+                },
+                Trial {
+                    rule: "no-layer-cycle",
+                    language: Some(Language::Java)
+                },
+            ]
+        );
     }
 }
