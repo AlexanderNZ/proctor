@@ -1165,7 +1165,10 @@ fn a_rules_line_gives_the_java_finding_its_level_at_reviewed_3() {
         note.contains("On trial, running report-only: no-layer-cycle for Java. See its"),
         "{note}"
     );
-    assert!(!note.contains("no-undeclared-layer-import for Java"), "{note}");
+    assert!(
+        !note.contains("no-undeclared-layer-import for Java"),
+        "{note}"
+    );
 }
 
 #[test]
@@ -1182,7 +1185,8 @@ fn proctor_packs_shows_java_on_trial_for_a_repository_that_reviewed_edition_3() 
 
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
     assert!(
-        stdout(&output).contains("; on trial: no-undeclared-layer-import (Java), no-layer-cycle (Java)"),
+        stdout(&output)
+            .contains("; on trial: no-undeclared-layer-import (Java), no-layer-cycle (Java)"),
         "{}",
         stdout(&output)
     );
