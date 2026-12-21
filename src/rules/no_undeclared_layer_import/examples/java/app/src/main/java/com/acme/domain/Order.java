@@ -23,4 +23,15 @@ public class Order {
     private final Customer customer = new Customer();
     private final Money total = new Money();
     private final List<String> notes = List.of();
+
+    // A full name in the code needs no import, and it leads to the file as an import does.
+    private final com.acme.web.Session session = null; // proctor: expect
+    private final int timeout = com.acme.web.Session.DEFAULT_TIMEOUT; // proctor: expect
+
+    // Near misses: a variable named like the first part of a package, where no file matches,
+    // a full name in a comment (com.acme.web.Session) and in a string.
+    private int size(String com) {
+        String text = "com.acme.web.Session";
+        return com.length() + text.length();
+    }
 }

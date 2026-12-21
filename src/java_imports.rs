@@ -2,15 +2,20 @@
 //! type, and Java puts the files of a package in a folder of the same name under a source
 //! root. So [`source_roots`] finds the roots from the `package` lines of the checked Java
 //! files, and [`import_targets`] finds the committed files that an import names under them.
-//! No rule uses the resolver yet.
+//! [`full_names`] reads the dotted names that code writes in full, with no import.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Bound;
 
-use ast_grep_language::LanguageExt;
+use ast_grep_core::Node;
+use ast_grep_core::tree_sitter::StrDoc;
+use ast_grep_language::{LanguageExt, SupportLang};
 
 use crate::language::Language;
 use crate::package_imports::name_parts;
+use crate::pattern::first_line_width;
+
+type SyntaxNode<'r> = Node<'r, StrDoc<SupportLang>>;
 
 /// The source roots of the checked Java files (docs/design/java-imports.md, "Where a
 /// package's folders start"). A root is a folder written as a prefix of the paths under it:
@@ -21,9 +26,19 @@ pub struct SourceRoots {
     of_file: BTreeMap<String, String>,
     /// Each root once, in byte order.
     all: BTreeSet<String>,
+    /// The first part of the package of each file that has a `package` line, a file that gives
+    /// no root too.
+    package_starts: BTreeSet<String>,
 }
 
 impl SourceRoots {
+    /// True when `part` is the first part of a package that a read file declares: `com` for
+    /// `package com.acme;`.
+    #[must_use]
+    pub fn starts_a_package(&self, part: &str) -> bool {
+        self.package_starts.contains(part)
+    }
+
     /// Each root once, in byte order.
     pub fn iter(&self) -> impl Iterator<Item = &str> {
         self.all.iter().map(String::as_str)
@@ -50,7 +65,13 @@ impl SourceRoots {
 pub fn source_roots<'a>(sources: impl IntoIterator<Item = (&'a str, &'a str)>) -> SourceRoots {
     let mut roots = SourceRoots::default();
     for (path, text) in sources {
-        if let Some(root) = root_of(path, text) {
+        let Some(package) = package_of(text) else {
+            continue;
+        };
+        if let Some(start) = package.first() {
+            let _ = roots.package_starts.insert(start.clone());
+        }
+        if let Some(root) = root_of(path, &package) {
             let _ = roots.all.insert(root.clone());
             let _ = roots.of_file.insert(path.to_owned(), root);
         }
@@ -58,15 +79,14 @@ pub fn source_roots<'a>(sources: impl IntoIterator<Item = (&'a str, &'a str)>) -
     roots
 }
 
-/// The root of the Java file `path` whose text is `text`, or `None` when the file has no
-/// `package` line or its folder does not end in the package's path.
-fn root_of(path: &str, text: &str) -> Option<String> {
-    let package = package_of(text)?;
+/// The root of the Java file `path` whose package has the parts `package`, or `None` when its
+/// folder does not end in the package's path.
+fn root_of(path: &str, package: &[String]) -> Option<String> {
     let mut folders: Vec<&str> = path.split('/').collect();
     // The last part is the name of the file.
     let _ = folders.pop();
     let start = folders.len().checked_sub(package.len())?;
-    if folders[start..] != package[..] {
+    if folders[start..] != *package {
         return None;
     }
     Some(
@@ -99,6 +119,124 @@ fn package_of(text: &str) -> Option<Vec<String>> {
     let mut parts = Vec::new();
     name_parts(&name, &mut parts);
     Some(parts.iter().map(|part| part.text().into_owned()).collect())
+}
+
+/// One dotted name that Java code writes in full, with no import: `com.acme.gift.Gift` in
+/// `com.acme.gift.Gift gift = …`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FullName {
+    /// The parts, with a `.` between them and no white space or comment. The method or field
+    /// that follows a type is part of it: `com.acme.Gift.of` for `com.acme.Gift.of(1)`.
+    pub name: String,
+    /// The line where the name starts, counted from 1.
+    pub line: usize,
+    /// The column where the name starts, counted from 1 in characters.
+    pub column: usize,
+    /// How many characters of its first line the name covers, at least 1.
+    pub width: usize,
+    /// The name of the innermost function that holds the name, or `None`.
+    pub function: Option<String>,
+}
+
+/// The dotted names of two parts or more that the code of the Java text `text` writes in full,
+/// and that start with the first part of a package that `roots` knows
+/// (docs/design/java-imports.md, "Full names in the code"). It reads a type (`a.b.Gift x;`,
+/// `new a.b.Gift()`, a cast, an annotation) and a field or a method of a type (`a.b.Gift.MAX`,
+/// `a.b.Gift.of(1)`), in source order. The `import` and `package` lines, comments and strings
+/// are not read. A name is read once, in full: `a.b` of `a.b.Gift` is not a name of its own. A
+/// call ends a name, so `a.b().c` is the name `a.b` and the name `c` is not read.
+///
+/// A name is not checked against the committed files: a variable that starts like a package is
+/// read too, and [`import_targets`] finds that no file matches.
+///
+/// The tree is walked once, so the cost grows with the size of `text`. No text is parsed when
+/// `roots` knows no package.
+#[must_use]
+pub fn full_names(text: &str, roots: &SourceRoots) -> Vec<FullName> {
+    if roots.package_starts.is_empty() {
+        return Vec::new();
+    }
+    let tree = Language::Java.grammar().ast_grep(text);
+    let mut names = Vec::new();
+    collect_full_names(&tree.root(), text, roots, &mut names);
+    names
+}
+
+/// Adds the full names in `node` and below it to `names`, in source order.
+fn collect_full_names(
+    node: &SyntaxNode<'_>,
+    text: &str,
+    roots: &SourceRoots,
+    names: &mut Vec<FullName>,
+) {
+    match &*node.kind() {
+        // The name of an import or of a package is not a use in code.
+        "import_declaration" | "package_declaration" => return,
+        "scoped_type_identifier" | "scoped_identifier" | "field_access" | "method_invocation" => {
+            let mut parts = Vec::new();
+            if dotted_parts(node, true, &mut parts)
+                && parts.len() >= 2
+                && roots.starts_a_package(&parts[0].text())
+            {
+                names.push(full_name_of(&parts, text));
+                // The arguments of a call are code of their own.
+                if let Some(arguments) = node.field("arguments") {
+                    collect_full_names(&arguments, text, roots, names);
+                }
+                return;
+            }
+        }
+        _ => {}
+    }
+    for child in node.children() {
+        collect_full_names(&child, text, roots, names);
+    }
+}
+
+/// Adds the identifiers of the dotted name `node` to `parts`, left to right, and says whether
+/// `node` is a dotted name. A call is the end of a name: with `last` it adds its method name
+/// after the name of its object, and as the object of something else it is no name.
+fn dotted_parts<'r>(node: &SyntaxNode<'r>, last: bool, parts: &mut Vec<SyntaxNode<'r>>) -> bool {
+    match &*node.kind() {
+        "identifier" | "type_identifier" => {
+            parts.push(node.clone());
+            true
+        }
+        "scoped_type_identifier" | "scoped_identifier" | "field_access" => node
+            .children()
+            .filter(|child| child.is_named() && child.kind() != "comment")
+            .all(|child| dotted_parts(&child, false, parts)),
+        "method_invocation" if last => {
+            let (Some(object), Some(name)) = (node.field("object"), node.field("name")) else {
+                return false;
+            };
+            let named = dotted_parts(&object, false, parts);
+            if named {
+                parts.push(name);
+            }
+            named
+        }
+        _ => false,
+    }
+}
+
+/// The full name that the identifiers `parts` make, with its place in `text`. `parts` is never
+/// empty: a name has two parts at least.
+fn full_name_of(parts: &[SyntaxNode<'_>], text: &str) -> FullName {
+    let first = &parts[0];
+    let last = &parts[parts.len() - 1];
+    let position = first.start_pos();
+    FullName {
+        name: parts
+            .iter()
+            .map(|part| part.text().into_owned())
+            .collect::<Vec<_>>()
+            .join("."),
+        line: position.line() + 1,
+        column: position.column(first) + 1,
+        width: first_line_width(&text[first.range().start..last.range().end]),
+        function: Language::Java.enclosing_function(first),
+    }
 }
 
 /// The name of one Java import, as written with `.` between its parts and with no `.*`.
@@ -540,5 +678,132 @@ mod tests {
             Vec::<String>::new()
         );
         assert_eq!(resolve(JavaImportName::Wildcard("a")), ["src/a/B.java"]);
+    }
+
+    fn names_in(text: &str) -> Vec<(String, usize, usize, usize, Option<String>)> {
+        let roots = roots_of(&[("src/com/acme/A.java", "package com.acme;\n")]);
+        full_names(text, &roots)
+            .into_iter()
+            .map(|n| (n.name, n.line, n.column, n.width, n.function))
+            .collect()
+    }
+
+    fn name(
+        name: &str,
+        line: usize,
+        column: usize,
+        width: usize,
+        function: Option<&str>,
+    ) -> (String, usize, usize, usize, Option<String>) {
+        (
+            name.to_owned(),
+            line,
+            column,
+            width,
+            function.map(str::to_owned),
+        )
+    }
+
+    #[test]
+    fn a_full_name_is_read_in_each_place_that_code_names_a_type_or_a_member() {
+        let text = concat!(
+            "class T extends com.acme.Base {\n",
+            "  com.acme.F f;\n",
+            "  @com.acme.Ann int x;\n",
+            "  void run() {\n",
+            "    Object o = new com.acme.N();\n",
+            "    int n = com.acme.K.MAX;\n",
+            "    com.acme.K.of(1);\n",
+            "    Object c = (com.acme.C) o;\n",
+            "    Class<?> k = com.acme.K.class;\n",
+            "  }\n",
+            "}\n",
+        );
+        assert_eq!(
+            names_in(text),
+            [
+                name("com.acme.Base", 1, 17, 13, None),
+                name("com.acme.F", 2, 3, 10, None),
+                name("com.acme.Ann", 3, 4, 12, None),
+                name("com.acme.N", 5, 20, 10, Some("run")),
+                name("com.acme.K.MAX", 6, 13, 14, Some("run")),
+                name("com.acme.K.of", 7, 5, 13, Some("run")),
+                name("com.acme.C", 8, 17, 10, Some("run")),
+                name("com.acme.K", 9, 18, 10, Some("run")),
+            ]
+        );
+    }
+
+    #[test]
+    fn imports_the_package_line_comments_and_strings_hold_no_full_name() {
+        let text = concat!(
+            "package com.acme;\n",
+            "import com.acme.web.W;\n",
+            "import static com.acme.web.W.*;\n",
+            "/** See {@link com.acme.web.W}. */\n",
+            "class T {\n",
+            "  // com.acme.web.W\n",
+            "  String s = \"com.acme.web.W\";\n",
+            "}\n",
+        );
+        assert_eq!(names_in(text), []);
+    }
+
+    #[test]
+    fn a_call_ends_a_name_and_its_arguments_are_read_on_their_own() {
+        let text = concat!(
+            "class T {\n",
+            "  void m() {\n",
+            "    com.acme.K.of(com.acme.L.MAX).com.size();\n",
+            "    com.acme.K.of().com.length;\n",
+            "  }\n",
+            "}\n",
+        );
+        assert_eq!(
+            names_in(text),
+            [
+                name("com.acme.K.of", 3, 5, 13, Some("m")),
+                name("com.acme.L.MAX", 3, 19, 14, Some("m")),
+                name("com.acme.K.of", 4, 5, 13, Some("m")),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_name_that_does_not_start_like_a_package_and_a_name_of_one_part_are_not_read() {
+        let text = concat!(
+            "class T {\n",
+            "  java.util.List<String> a;\n",
+            "  void m(int com) { com++; Object o = this.acme.x; super.run(); run(); }\n",
+            "}\n",
+        );
+        assert_eq!(names_in(text), []);
+    }
+
+    #[test]
+    fn a_name_that_spreads_over_lines_is_read_with_the_width_of_its_first_line() {
+        let text = "class T {\n  com.acme\n      .K k;\n}\n";
+        assert_eq!(names_in(text), [name("com.acme.K", 2, 3, 8, None)]);
+    }
+
+    #[test]
+    fn a_package_that_no_read_file_declares_gives_no_full_name() {
+        let roots = roots_of(&[("src/x/A.java", "class A {}\n")]);
+        assert!(!roots.starts_a_package("com"));
+        assert_eq!(full_names("class T { com.acme.K k; }\n", &roots), []);
+    }
+
+    #[test]
+    fn the_first_part_of_a_package_comes_from_each_file_with_a_package_line() {
+        let roots = roots_of(&[
+            ("src/a/B.java", "package a.b;\n"),
+            // The folder disagrees with the package, and the file still declares it.
+            ("src/x/C.java", "package org.lib;\n"),
+            ("src/D.java", "class D {}\n"),
+        ]);
+        assert!(roots.starts_a_package("a"));
+        assert!(roots.starts_a_package("org"));
+        assert!(!roots.starts_a_package("b"));
+        assert!(!roots.starts_a_package("lib"));
     }
 }

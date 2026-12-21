@@ -11,7 +11,7 @@ use crate::alias::AliasMap;
 use crate::check::Source;
 use crate::config::EnabledRule;
 use crate::finding::{Finding, Fingerprint};
-use crate::java_imports::{JavaImportName, SourceRoots, import_targets, source_roots};
+use crate::java_imports::{JavaImportName, SourceRoots, full_names, import_targets, source_roots};
 use crate::language::Language;
 use crate::layers::{LAYERS_KEY, Layer, LayerMap, entry_bans};
 use crate::package_imports::package_imports;
@@ -697,7 +697,8 @@ struct ReadImport {
 
 /// The imports of `source` that the reader of its language reads. C# usings name a namespace,
 /// not a file, so L1 and L2 do not follow them (docs/design/layers.md, "What's in, and what's
-/// out"); a Java import is followed under the source roots (docs/design/java-imports.md).
+/// out"); a Java import is followed under the source roots, and so is a full name in the code
+/// (docs/design/java-imports.md).
 fn read_imports(source: &Source, follow: &Follow<'_>) -> Vec<ReadImport> {
     let Follow {
         files,
@@ -738,29 +739,56 @@ fn read_imports(source: &Source, follow: &Follow<'_>) -> Vec<ReadImport> {
                 })
                 .collect()
         }
-        Language::Java => package_imports(&source.path, &source.text)
-            .into_iter()
-            .map(|import| {
-                let name = if import.wildcard {
-                    JavaImportName::Wildcard(&import.name)
-                } else {
-                    JavaImportName::Single(&import.name)
-                };
-                ReadImport {
-                    targets: import_targets(&source.path, name, roots, files),
-                    width: first_line_width(&import.name),
-                    code: if import.wildcard {
-                        format!("{}.*", import.name)
+        Language::Java => {
+            let mut read: Vec<ReadImport> = package_imports(&source.path, &source.text)
+                .into_iter()
+                .map(|import| {
+                    let name = if import.wildcard {
+                        JavaImportName::Wildcard(&import.name)
                     } else {
-                        import.name
-                    },
-                    line: import.line,
-                    column: import.column,
-                    function: None,
-                    type_only: false,
-                }
-            })
-            .collect(),
+                        JavaImportName::Single(&import.name)
+                    };
+                    ReadImport {
+                        targets: import_targets(&source.path, name, roots, files),
+                        width: first_line_width(&import.name),
+                        code: if import.wildcard {
+                            format!("{}.*", import.name)
+                        } else {
+                            import.name
+                        },
+                        line: import.line,
+                        column: import.column,
+                        function: None,
+                        type_only: false,
+                    }
+                })
+                .collect();
+            // A full name in the code is an import that Java does not write. Only a name that
+            // leads to a file is noted: a variable that starts like a package is no import,
+            // and it must not count as one that is not followed.
+            read.extend(
+                full_names(&source.text, roots)
+                    .into_iter()
+                    .filter_map(|full| {
+                        let targets = import_targets(
+                            &source.path,
+                            JavaImportName::Single(&full.name),
+                            roots,
+                            files,
+                        );
+                        (!targets.is_empty()).then_some(ReadImport {
+                            code: full.name,
+                            line: full.line,
+                            column: full.column,
+                            width: full.width,
+                            function: full.function,
+                            type_only: false,
+                            targets,
+                        })
+                    }),
+            );
+            read
+        }
         Language::CSharp => Vec::new(),
     }
 }
