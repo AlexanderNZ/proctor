@@ -309,6 +309,20 @@ mod tests {
             if membership.edition == 0 {
                 return Err(format!("{} has edition 0; editions start at 1", rule.id));
             }
+            for (index, joined) in membership.later_languages.iter().enumerate() {
+                if joined.edition <= membership.edition {
+                    return Err(format!(
+                        "{} has {:?} at edition {}, not after the rule's edition {}",
+                        rule.id, joined.language, joined.edition, membership.edition
+                    ));
+                }
+                if membership.later_languages[..index]
+                    .iter()
+                    .any(|earlier| earlier.language == joined.language)
+                {
+                    return Err(format!("{} has {:?} twice", rule.id, joined.language));
+                }
+            }
             if !packs.contains(&membership.pack) {
                 packs.push(membership.pack);
             }
@@ -321,20 +335,42 @@ mod tests {
             {
                 return Err(format!("the pack {pack} has the slug of {}", clash.id));
             }
-            let mut editions: Vec<u32> = registry
+            let members: Vec<Membership> = registry
                 .iter()
                 .filter_map(|rule| rule.membership)
                 .filter(|membership| membership.pack == pack)
+                .collect();
+            let editions: Vec<u32> = members
+                .iter()
                 .map(|membership| membership.edition)
                 .collect();
-            editions.sort_unstable();
-            let newest = editions.last().copied().unwrap_or(0);
+            let language_editions: Vec<u32> = members
+                .iter()
+                .flat_map(|membership| membership.later_languages)
+                .map(|joined| joined.edition)
+                .collect();
+            let newest = editions
+                .iter()
+                .chain(&language_editions)
+                .copied()
+                .max()
+                .unwrap_or(0);
             for edition in 2..=newest {
                 let holders = editions.iter().filter(|&&e| e == edition).count();
-                if holders != 1 {
-                    return Err(format!(
-                        "{pack} edition {edition} holds {holders} rules; each edition after the first holds one"
-                    ));
+                let languages = language_editions.iter().filter(|&&e| e == edition).count();
+                match (holders, languages) {
+                    (1, 0) => {}
+                    (0, 1..) => {}
+                    (_, 0) => {
+                        return Err(format!(
+                            "{pack} edition {edition} holds {holders} rules; each edition after the first holds one"
+                        ));
+                    }
+                    _ => {
+                        return Err(format!(
+                            "{pack} edition {edition} holds {holders} rules and {languages} later languages; an edition after the first holds one rule, or only later languages"
+                        ));
+                    }
                 }
             }
             if !editions.contains(&1) {
@@ -356,6 +392,98 @@ mod tests {
             }),
             ..no_swallowed_error::rule::RULE
         }
+    }
+
+    /// `rule` with the later languages `later_languages`.
+    fn with_languages(rule: RuleSpec, later_languages: &'static [LanguageEdition]) -> RuleSpec {
+        let membership = rule.membership.expect("the rule is in a pack");
+        RuleSpec {
+            membership: Some(Membership {
+                later_languages,
+                ..membership
+            }),
+            ..rule
+        }
+    }
+
+    const JAVA_AT_3: &[LanguageEdition] = &[LanguageEdition {
+        language: Language::Java,
+        edition: 3,
+    }];
+
+    #[test]
+    fn an_edition_that_only_later_languages_join_keeps_the_check() {
+        let rules = [
+            with_languages(rule_in("a", "core", 1, Level::Required), JAVA_AT_3),
+            with_languages(rule_in("b", "core", 2, Level::Required), JAVA_AT_3),
+        ];
+
+        assert_eq!(broken_by(&rules), Ok(()));
+    }
+
+    #[test]
+    fn a_language_edition_after_a_gap_breaks_the_check() {
+        let rules = [with_languages(
+            rule_in("a", "core", 1, Level::Required),
+            JAVA_AT_3,
+        )];
+
+        assert_eq!(
+            broken_by(&rules),
+            Err("core edition 2 holds 0 rules; each edition after the first holds one".to_owned())
+        );
+    }
+
+    #[test]
+    fn an_edition_that_holds_a_rule_and_a_later_language_breaks_the_check() {
+        let rules = [
+            rule_in("a", "core", 1, Level::Required),
+            rule_in("b", "core", 2, Level::Required),
+            rule_in("c", "core", 3, Level::Required),
+            with_languages(rule_in("d", "core", 1, Level::Required), JAVA_AT_3),
+        ];
+
+        assert_eq!(
+            broken_by(&rules),
+            Err("core edition 3 holds 1 rules and 1 later languages; an edition after the first holds one rule, or only later languages".to_owned())
+        );
+    }
+
+    #[test]
+    fn a_language_that_joins_at_or_before_its_rule_breaks_the_check() {
+        const JAVA_AT_1: &[LanguageEdition] = &[LanguageEdition {
+            language: Language::Java,
+            edition: 1,
+        }];
+        let rules = [with_languages(
+            rule_in("a", "core", 1, Level::Required),
+            JAVA_AT_1,
+        )];
+
+        assert_eq!(
+            broken_by(&rules),
+            Err("a has Java at edition 1, not after the rule's edition 1".to_owned())
+        );
+    }
+
+    #[test]
+    fn a_language_that_joins_one_rule_twice_breaks_the_check() {
+        const TWICE: &[LanguageEdition] = &[
+            LanguageEdition {
+                language: Language::Java,
+                edition: 2,
+            },
+            LanguageEdition {
+                language: Language::Java,
+                edition: 2,
+            },
+        ];
+        let rules = [with_languages(
+            rule_in("a", "core", 1, Level::Required),
+            TWICE,
+        )];
+
+        assert_eq!(broken_by(&rules), Err("a has Java twice".to_owned()));
     }
 
     #[test]
