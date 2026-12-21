@@ -884,6 +884,10 @@ fn java_example_concise() -> String {
             "app/src/main/java/com/acme/domain/Order.java:8:8",
             &no_layer("domain", "app/src/main/java/com/acme/bridge/Adapter.java"),
         ),
+        // A full name of a type in the code, with no import.
+        concise("app/src/main/java/com/acme/domain/Order.java:28:19", &web),
+        // A full name of a static member in the code leads to the file of its type.
+        concise("app/src/main/java/com/acme/domain/Order.java:29:33", &web),
         // A file under the test root imports a file under the main root.
         concise("app/src/test/java/com/acme/domain/OrderTest.java:3:8", &web),
     ]
@@ -892,7 +896,7 @@ fn java_example_concise() -> String {
 
 #[test]
 fn the_java_example_repository_flags_exactly_its_marked_lines() {
-    assert_flags_exactly_the_marked_lines("java", 6);
+    assert_flags_exactly_the_marked_lines("java", 8);
 }
 
 #[test]
@@ -1043,6 +1047,132 @@ fn a_java_library_import_and_an_import_that_names_no_committed_file_are_no_findi
         stdout(&output),
         concise(
             "src/main/java/com/acme/domain/A.java:4:8",
+            &another_layer("domain", "web")
+        )
+    );
+}
+
+// Full names in the code (docs/design/java-imports.md, "Full names in the code").
+
+/// What `domain` file `A.java` of the small Java repository holds: a class whose body is `body`,
+/// with no import.
+fn domain_with(body: &str) -> String {
+    format!("package com.acme.domain;\nclass A {{\n{body}\n}}\n")
+}
+
+#[test]
+fn a_full_name_in_the_code_is_followed_in_each_place_a_type_or_a_member_is_named() {
+    let repo = java_repo(
+        4,
+        &domain_with(
+            "    com.acme.web.W field;\n    void m(com.acme.storage.S s) {\n        Object o = new com.acme.web.W();\n        com.acme.storage.S.run();\n        int n = com.acme.web.W.MAX;\n        Class<?> c = com.acme.web.W.class;\n    }\n    @com.acme.web.W int x;",
+        ),
+    );
+
+    let output = repo.check(&["--format", "concise"]);
+
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    let web = another_layer("domain", "web");
+    let storage = another_layer("domain", "storage");
+    let at = |place: &str, layer: &str| {
+        concise(
+            &format!("src/main/java/com/acme/domain/A.java:{place}"),
+            layer,
+        )
+    };
+    assert_eq!(
+        stdout(&output),
+        [
+            at("3:5", &web),
+            at("4:12", &storage),
+            at("5:24", &web),
+            at("6:9", &storage),
+            at("7:17", &web),
+            at("8:22", &web),
+            at("10:6", &web),
+        ]
+        .concat()
+    );
+    // A full name that leads to a file counts as an import in the line of counts.
+    assert!(
+        stderr(&output).contains(
+            "proctor: 7 imports: 7 to another layer, 0 inside one layer, 0 to no layer, 0 not followed\n"
+        ),
+        "{}",
+        stderr(&output)
+    );
+}
+
+#[test]
+fn a_full_name_in_a_comment_a_string_or_javadoc_is_not_followed() {
+    let repo = java_repo(
+        4,
+        "package com.acme.domain;\nimport com.acme.domain.B;\nclass A {\n    // com.acme.web.W is only words here.\n    /** See {@link com.acme.web.W}. */\n    String s = \"com.acme.web.W\";\n    /* com.acme.storage.S */\n}\n",
+    );
+    repo.write(
+        "src/main/java/com/acme/domain/B.java",
+        "package com.acme.domain;\nclass B {}\n",
+    );
+
+    let output = repo.check(&["--format", "concise"]);
+
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    assert_eq!(stdout(&output), "");
+    assert!(
+        stderr(&output).contains(
+            "proctor: 1 imports: 0 to another layer, 1 inside one layer, 0 to no layer, 0 not followed\n"
+        ),
+        "{}",
+        stderr(&output)
+    );
+}
+
+#[test]
+fn a_variable_named_like_the_first_part_of_a_package_is_not_followed_when_no_file_matches() {
+    let repo = java_repo(
+        4,
+        "package com.acme.domain;\nimport com.acme.web.W;\nclass A {\n    int m(String com) {\n        return com.length() + com.acme.length;\n    }\n}\n",
+    );
+
+    let output = repo.check(&["--format", "concise"]);
+
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    assert_eq!(
+        stdout(&output),
+        concise(
+            "src/main/java/com/acme/domain/A.java:2:8",
+            &another_layer("domain", "web")
+        )
+    );
+    // The names that lead to no file are no imports: the line counts the one import.
+    assert!(
+        stderr(&output).contains(
+            "proctor: 1 imports: 1 to another layer, 0 inside one layer, 0 to no layer, 0 not followed\n"
+        ),
+        "{}",
+        stderr(&output)
+    );
+}
+
+#[test]
+fn a_full_name_of_a_library_is_not_followed_when_a_file_of_the_repository_ends_like_it() {
+    let repo = java_repo(
+        4,
+        "package com.acme.domain;\nimport com.acme.web.W;\nclass A {\n    java.util.List<String> l;\n    org.lib.Thing t;\n}\n",
+    );
+    repo.write(
+        // The folder does not end in the package's path, so the file gives no source root.
+        "vendor/lib/Thing.java",
+        "package org.lib;\npublic class Thing {}\n",
+    );
+
+    let output = repo.check(&["--format", "concise"]);
+
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    assert_eq!(
+        stdout(&output),
+        concise(
+            "src/main/java/com/acme/domain/A.java:2:8",
             &another_layer("domain", "web")
         )
     );

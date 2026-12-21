@@ -17,7 +17,7 @@ In Rust: every path that starts with `crate::`, `super::`, `self::`, or the name
 
 In TypeScript and TSX: `import … from "x"`, `import "x"`, `export … from "x"`, `import x = require("x")`, and `import("x")` and `require("x")` with `x` written out as a string. Only a relative `x` (`./`, `../`) is followed: to `x` as written, then `x` with a TypeScript ending, then `x/index` with one, then `x` with a JavaScript ending. `./order.js` names `order.ts`, as the TypeScript compiler reads it. `import type` counts: a type is a dependency.
 
-In Java: every `import` and `import static` line, wildcards too. proctor finds where each package's folders start from the `package` lines of the checked Java files (`src/main/java/` for `src/main/java/com/acme/Order.java` with `package com.acme;`), and follows the name to the longest leading part that is a committed `.java` file under one of those folders. A nested type (`import com.acme.Order.Line;`) and a static member (`import static com.acme.Order.MAX;`) lead to the file of their top-level type. A wildcard of a type leads to its file. A wildcard of a package (`import com.acme.web.*;`) leads to each layer that holds a file directly in that folder. A name that no committed file matches is a library. Java findings run on trial, in `report-only`, in a repository that reviewed the `layers` pack below edition 4, unless its `[rules]` table names this rule.
+In Java: every `import` and `import static` line, wildcards too. proctor finds where each package's folders start from the `package` lines of the checked Java files (`src/main/java/` for `src/main/java/com/acme/Order.java` with `package com.acme;`), and follows the name to the longest leading part that is a committed `.java` file under one of those folders. A nested type (`import com.acme.Order.Line;`) and a static member (`import static com.acme.Order.MAX;`) lead to the file of their top-level type. A wildcard of a type leads to its file. A wildcard of a package (`import com.acme.web.*;`) leads to each layer that holds a file directly in that folder. A dotted name that the code writes in full with no import (`com.acme.web.Session s;`, `new com.acme.web.Session()`, `com.acme.web.Session.MAX`) is followed the same way, when its first part is the first part of a package that a checked Java file declares. A full name in a comment or a string is not read. A name that no committed file matches is a library. Java findings run on trial, in `report-only`, in a repository that reviewed the `layers` pack below edition 4, unless its `[rules]` table names this rule.
 
 A file that `check.exclude` skips is never the source of a finding, but it can be the target of one: a target is found by its path. The same goes for a JavaScript file.
 
@@ -35,12 +35,13 @@ An import of a file in no layer is a finding too. Without that, a file outside t
 - **The crate's first file in Rust.** `crate::Error` leads to `src/lib.rs`. Answer: put that file in a layer that the others list, or better, move what's shared into a module of its own.
 - **A Rust module with no file of its own** (written inline, moved with `#[path]`, or pulled in with `include!`) is read as its parent's file. Answer: an `allow` comment.
 - **An unused import** is still an import. Answer: delete it.
+- **A Java variable named like the first part of a package** (`com.size()`, with `com` a variable and `com/size.java` a committed file under a source folder) is read as a full name. Answer: rename the variable.
 - **You can't map two folders and leave the rest.** Answer: a catch-all layer, `paths = ["src/**"]` with the mapped folders under `except` and `may-import = "any"`, to start small.
 
 ## What it misses, by design
 
 - **C#.** A `using` there names a namespace, not a file.
-- **Java code that needs no import:** a type of the file's own package, and a type written out in full in the code (`com.acme.web.Session s;`). Reflection and class names in strings are missed too.
+- **Java code that needs no import:** a type of the file's own package. Reflection and class names in strings are missed too.
 - **A file in no layer.** Nothing it imports is checked.
 - **Rust paths it doesn't follow:** a path that starts with a name from an earlier `use`, another crate's name, a path inside a macro call, and a file outside `src/` or in `src/bin/`. When each layer is its own crate, the imports between the crates aren't followed.
 - **TypeScript imports that aren't relative:** proctor follows the `paths` and `baseUrl` of the nearest `tsconfig.json` and of the files it extends. It doesn't follow an alias set only in a bundler's configuration, the `"imports"` map of a `package.json`, or a workspace package name.
