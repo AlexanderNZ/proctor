@@ -92,8 +92,9 @@ enum Command {
 enum Layers {
     /// Print a first `[layers]` table, from the code as it is.
     ///
-    /// One layer for each folder of Rust and TypeScript source, and in each layer a `may-import`
-    /// list of exactly the imports that exist today. Reads the files that git would commit and
+    /// One layer for each folder of Rust and TypeScript source, one for each Java package
+    /// directly under the base package of a Java project, and one for each Java test root. In
+    /// each layer, a `may-import` list of exactly the imports that exist today. Reads the files that git would commit and
     /// never writes a file. It works in a repository that has no `.proctor/` folder, and it prints
     /// the same text for the same repository.
     ///

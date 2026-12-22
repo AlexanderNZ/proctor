@@ -909,3 +909,42 @@ fn csharp_files_beside_java_get_the_csharp_line_and_java_files_are_not_in_it() {
         ]
     );
 }
+
+#[test]
+fn a_java_root_at_the_top_of_the_repository_is_spoken_so_and_labelled_top() {
+    let files = [
+        (
+            "com/acme/app/domain/Order.java",
+            "package com.acme.app.domain;\n\nclass Order {}\n",
+        ),
+        (
+            "com/acme/app/web/Page.java",
+            "package com.acme.app.web;\n\nimport com.acme.app.domain.Order;\n\nclass Page {}\n",
+        ),
+        ("ui/src/domain/model.ts", ""),
+    ];
+    let repo = Repo::with_files(&files);
+
+    let text = repo.draft_text();
+
+    assert_eq!(
+        review_lines(&text),
+        [
+            "# review: the top of the repository holds the base package com.acme.app; each package directly under it is a layer."
+        ]
+    );
+    assert_eq!(
+        layer_names(&text),
+        ["top-domain", "ui-domain", "web"],
+        "{text}"
+    );
+    assert_eq!(
+        table_of(&text, "top-domain"),
+        "[layers.top-domain]\npaths = [\"com/acme/app/domain/**\"]\nmay-import = []\n"
+    );
+    assert_eq!(list_of(&text, "web"), "  \"top-domain\",\n");
+    assert_eq!(
+        assert_saved_draft_gives_the_marked_arrows(&files, 4, true),
+        0
+    );
+}
