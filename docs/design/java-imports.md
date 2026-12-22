@@ -65,6 +65,13 @@ For each `import` line of a checked Java file, in order:
 
 The target is found by its path, so `check.exclude` and the layer map work on it unchanged. L3 is unchanged: it reads the name as written.
 
+## Where a wildcard counts
+
+A wildcard of a package can lead to the files of several layers (step 4 above). L1 gives one finding for each layer that the import is not allowed to reach, so one import line can give 2 or more findings. Two questions follow. The maintainer can change both answers at the review of the pull request. They were decided for #91.
+
+- **The layer is part of the fingerprint** of a finding of an import that leads to several layers. The fingerprint of such a finding is made from the rule, the file, the function and the import's text as before, and then the name of the layer that this finding is about. For the files that are in no layer, that last part is empty. Two results that SARIF code scanning must keep apart then never share one `partialFingerprints` value. Any other finding keeps its fingerprint: an import that leads to one layer (or to none, or to no file), in any language, is made from the four parts only. The layer is added only where one import gives more than one finding, so a repository that has a baseline keeps it, except for the wildcards of split packages.
+- **The count line counts import lines.** A wildcard of a package counts once, whatever the number of layers it leads to. It counts as "to another layer" when one of its layers is another layer than the layer of the file. Else it counts as "to no layer" when one of its files is in no layer. Else it counts as "inside one layer". The total of the line is then the number of import lines that proctor reads, and the four counts add up to it.
+
 ## Full names in the code
 
 Java lets code name a type without an import: `com.acme.gift.infrastructure.GiftStore store = …`. That's the plainest door past L1: an agent told that `domain` mustn't import `infrastructure` writes the full name and drops the import.
@@ -127,7 +134,7 @@ Through the built binary, and unit tests of the two pure functions:
 3. **L1 in a Java example repository.** Marked lines: an import of a layer not on the list; a nested type; a static import; a wildcard of a package in a forbidden layer; a full name in the code; an import of a file in no layer. Near misses: a library; the name in a comment, in a string and in Javadoc text; a type of the file's own package with no import; a variable named like a package's first part, where no file matches.
 4. **L2** finds a cycle closed only through a Java import, and a cycle that needs both a Java and a TypeScript arrow.
 5. **The trial**, through `proctor check` and `proctor packs`: at `reviewed = 3` the Java findings are `report-only` and the TypeScript ones aren't, the note names both rules for Java, and a cycle closed only by a Java arrow fails no build; at `reviewed = 4` they're `required`; a `[rules]` line gives its level.
-6. **The count line** counts Java imports, and the note names only C#.
+6. **The count line** counts Java imports, and the note names only C#. A wildcard of a package that leads to several layers counts once, and each of its findings has its own fingerprint (§ Where a wildcard counts).
 7. A row in the § Speed table.
 
 ## The work

@@ -38,18 +38,33 @@ pub struct Notes<'a> {
 }
 
 impl Notes<'_> {
-    /// Where the imports of all the files lead.
+    /// Where the imports of all the files lead. An import that is noted for several layers is
+    /// one import: it counts as the furthest place that it leads to
+    /// (docs/design/java-imports.md, "Where a wildcard counts").
     fn counts(&self) -> ImportCounts {
         let mut counts = ImportCounts::default();
         for file in &self.files {
+            let mut places: Vec<Place> = Vec::new();
             for import in &file.imports {
-                match &import.target {
-                    None => counts.not_followed += 1,
-                    Some(Target { layer: None, .. }) => counts.to_no_layer += 1,
+                let place = match &import.target {
+                    None => Place::NotFollowed,
+                    Some(Target { layer: None, .. }) => Place::NoLayer,
                     Some(Target {
                         layer: Some(layer), ..
-                    }) if layer.name == file.layer.name => counts.inside_one_layer += 1,
-                    Some(_) => counts.to_another_layer += 1,
+                    }) if layer.name == file.layer.name => Place::InsideOneLayer,
+                    Some(_) => Place::AnotherLayer,
+                };
+                match (import.spread, places.last_mut()) {
+                    (Spread::Further, Some(last)) => *last = (*last).max(place),
+                    _ => places.push(place),
+                }
+            }
+            for place in places {
+                match place {
+                    Place::NotFollowed => counts.not_followed += 1,
+                    Place::InsideOneLayer => counts.inside_one_layer += 1,
+                    Place::NoLayer => counts.to_no_layer += 1,
+                    Place::AnotherLayer => counts.to_another_layer += 1,
                 }
             }
         }
@@ -88,6 +103,16 @@ impl Notes<'_> {
             )
         })
     }
+}
+
+/// Where one import leads. The order is the order of what a reader of the count line most wants
+/// to see: another layer, then no layer, then inside one layer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Place {
+    NotFollowed,
+    InsideOneLayer,
+    NoLayer,
+    AnotherLayer,
 }
 
 /// Where the imports of the checked files in layers lead: the four counts of the line that
@@ -152,6 +177,20 @@ pub struct Import<'a> {
     pub type_only: bool,
     /// The file that the import names, or `None` when proctor cannot follow it.
     pub target: Option<Target<'a>>,
+    /// Whether this note is the only one of its import, or one of the notes that an import
+    /// that leads to several layers gets.
+    pub spread: Spread,
+}
+
+/// How many notes one import has (docs/design/java-imports.md, "Where a wildcard counts").
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Spread {
+    /// The import has this one note.
+    Alone,
+    /// The first of the notes of an import that leads to several layers, one for each layer.
+    First,
+    /// A note after the first of an import that leads to several layers.
+    Further,
 }
 
 /// The file that an import names, and the layer that holds that file.
@@ -175,12 +214,27 @@ impl<'a> FileImports<'a> {
         import: &Import<'a>,
         words: FilledWords,
     ) -> Finding<'a> {
-        let fingerprint = Fingerprint::of(
-            entry.rule.id,
-            &self.source.path,
-            import.function.as_deref(),
-            &import.code,
-        );
+        // One import, several findings: the layer of the target tells them apart. Every note of
+        // such an import has a target.
+        let several = import
+            .target
+            .as_ref()
+            .filter(|_| import.spread != Spread::Alone);
+        let fingerprint = match several {
+            None => Fingerprint::of(
+                entry.rule.id,
+                &self.source.path,
+                import.function.as_deref(),
+                &import.code,
+            ),
+            Some(target) => Fingerprint::of_toward(
+                entry.rule.id,
+                &self.source.path,
+                import.function.as_deref(),
+                &import.code,
+                target.layer.map(|layer| layer.name.as_str()),
+            ),
+        };
         self.finding_with(entry, import, words, fingerprint)
     }
 
@@ -609,7 +663,8 @@ fn collect<'a>(
                     targets.push(Target { file, layer });
                 }
             }
-            let noted_import = |target: Option<Target<'a>>| Import {
+            let several = targets.len() > 1;
+            let noted_import = |target: Option<Target<'a>>, index: usize| Import {
                 code: read.code.clone(),
                 line: read.line,
                 column: read.column,
@@ -617,11 +672,21 @@ fn collect<'a>(
                 function: read.function.clone(),
                 type_only: read.type_only,
                 target,
+                spread: match (several, index) {
+                    (false, _) => Spread::Alone,
+                    (true, 0) => Spread::First,
+                    (true, _) => Spread::Further,
+                },
             };
             if targets.is_empty() {
-                imports.push(noted_import(None));
+                imports.push(noted_import(None, 0));
             } else {
-                imports.extend(targets.into_iter().map(|target| noted_import(Some(target))));
+                imports.extend(
+                    targets
+                        .into_iter()
+                        .enumerate()
+                        .map(|(index, target)| noted_import(Some(target), index)),
+                );
             }
         }
         noted.push(FileImports {

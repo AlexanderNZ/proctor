@@ -208,7 +208,7 @@ Named once here, because they apply to both rules that follow imports, L1 and L2
 proctor: 412 imports: 96 to another layer, 181 inside one layer, 4 to no layer, 131 not followed
 ```
 
-"Not followed" is libraries plus everything in the list above, and proctor can't tell the two apart. The line isn't the guard; the errors in "A rule that would see nothing" are. It's there for the week you spend reading a new pack's findings: if "not followed" is most of the total and you don't use many libraries, something in the list above is hiding your imports.
+The line counts import lines: a Java wildcard of a package that leads to several layers is one import, counted as the furthest place it leads to ([Java imports](java-imports.md) § Where a wildcard counts). "Not followed" is libraries plus everything in the list above, and proctor can't tell the two apart. The line isn't the guard; the errors in "A rule that would see nothing" are. It's there for the week you spend reading a new pack's findings: if "not followed" is most of the total and you don't use many libraries, something in the list above is hiding your imports.
 
 ## L1 `no-undeclared-layer-import`
 
@@ -411,7 +411,7 @@ code: use crate::web::Session;
 fix: remove the dependency: move the code to a layer that `domain` may use, or have `web` call `domain`; if the task can't be done without it, say so in your report
 ```
 
-**The fingerprint** is made as the check engine design says: the rule, the file, the enclosing function (often none, for an import) and the offending code, which is the import's path or string. L2 is the exception. Its finding sits on "the first import", which changes file and line when someone adds an earlier one. So its fingerprint is made from the rule and the two layer names of the arrow, and nothing else: no file, no function, no code.
+**The fingerprint** is made as the check engine design says: the rule, the file, the enclosing function (often none, for an import) and the offending code, which is the import's path or string. L2 is the exception. Its finding sits on "the first import", which changes file and line when someone adds an earlier one. So its fingerprint is made from the rule and the two layer names of the arrow, and nothing else: no file, no function, no code. A second exception: a Java wildcard of a package that leads to several layers gives one L1 finding for each layer, and the name of the layer is added to the fingerprint of each, so that no two findings share one ([Java imports](java-imports.md) § Where a wildcard counts).
 
 ### `allow`
 
