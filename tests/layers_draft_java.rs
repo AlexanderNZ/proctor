@@ -141,7 +141,8 @@ fn table_of(text: &str, layer: &str) -> String {
     let header = format!("[layers.{layer}]\n");
     assert!(text.contains(&header), "no layer {layer} in {text}");
     let table = text.split(&header).nth(1).unwrap();
-    format!("{header}{}", table.split("\n\n").next().unwrap())
+    let body = table.split("\n\n").next().unwrap().trim_end_matches('\n');
+    format!("{header}{body}\n")
 }
 
 /// The `# review:` lines of `text`, each one whole.
@@ -450,4 +451,461 @@ fn a_cycle_between_two_features_is_marked_on_both_arrows() {
         "  \"orders\",  # review: on a cycle: billing → orders → billing\n"
     );
     assert_eq!(list_of(&text, "catalog"), "  \"orders\",\n");
+}
+
+// Test 5: Java layers beside Rust and TypeScript layers.
+
+#[test]
+fn a_java_project_beside_a_typescript_layer_of_the_same_name_gets_labelled_names() {
+    let files = [
+        ("ui/src/domain/model.ts", "import \"../views/page\";\n"),
+        ("ui/src/views/page.ts", ""),
+        (
+            "api/src/main/java/com/acme/app/domain/Order.java",
+            "package com.acme.app.domain;\n\nclass Order {}\n",
+        ),
+        (
+            "api/src/main/java/com/acme/app/web/Page.java",
+            "package com.acme.app.web;\n\nimport com.acme.app.domain.Order;\n\nclass Page {}\n",
+        ),
+    ];
+    let repo = Repo::with_files(&files);
+
+    let text = repo.draft_text();
+
+    assert_eq!(
+        layer_names(&text),
+        ["api-domain", "ui-domain", "views", "web"],
+        "{text}"
+    );
+    assert_eq!(
+        table_of(&text, "api-domain"),
+        "[layers.api-domain]\npaths = [\"api/src/main/java/com/acme/app/domain/**\"]\nmay-import = []\n"
+    );
+    assert_eq!(list_of(&text, "web"), "  \"api-domain\",\n");
+    assert_eq!(list_of(&text, "ui-domain"), "  \"views\",\n");
+    assert_eq!(
+        assert_saved_draft_gives_the_marked_arrows(&files, 4, true),
+        0
+    );
+}
+
+#[test]
+fn two_java_projects_with_a_package_of_the_same_name_get_the_names_of_their_folders() {
+    let repo = Repo::with_files(&[
+        (
+            "orders/src/main/java/com/acme/orders/domain/Order.java",
+            "package com.acme.orders.domain;\n\nclass Order {}\n",
+        ),
+        (
+            "orders/src/main/java/com/acme/orders/web/OrderPage.java",
+            "package com.acme.orders.web;\n\nclass OrderPage {}\n",
+        ),
+        (
+            "orders/src/test/java/com/acme/orders/OrderTest.java",
+            "package com.acme.orders;\n\nclass OrderTest {}\n",
+        ),
+        (
+            "billing/src/main/java/com/acme/billing/domain/Invoice.java",
+            "package com.acme.billing.domain;\n\nclass Invoice {}\n",
+        ),
+        (
+            "billing/src/main/java/com/acme/billing/tax/Rate.java",
+            "package com.acme.billing.tax;\n\nclass Rate {}\n",
+        ),
+        (
+            "billing/src/test/java/com/acme/billing/InvoiceTest.java",
+            "package com.acme.billing;\n\nclass InvoiceTest {}\n",
+        ),
+    ]);
+
+    let text = repo.draft_text();
+
+    assert_eq!(
+        layer_names(&text),
+        [
+            "billing-domain",
+            "billing-test",
+            "orders-domain",
+            "orders-test",
+            "tax",
+            "web"
+        ],
+        "{text}"
+    );
+    assert!(
+        text.contains("[layers.orders-test]\npaths = [\"orders/src/test/java/**\"]\n"),
+        "{text}"
+    );
+}
+
+/// A TypeScript folder `services` at the top of the repository that holds a Java project with a
+/// main and a test root. `tools` imports `services`, so that the draft has an arrow.
+const JAVA_UNDER_A_TYPESCRIPT_FOLDER: &[(&str, &str)] = &[
+    ("services/gateway/index.ts", ""),
+    ("tools/build.ts", "import \"../services/gateway/index\";\n"),
+    ("services/orders/build.gradle", "plugins {}\n"),
+    (
+        "services/orders/src/main/java/com/acme/orders/domain/Order.java",
+        "package com.acme.orders.domain;\n\nclass Order {}\n",
+    ),
+    (
+        "services/orders/src/main/java/com/acme/orders/web/OrderPage.java",
+        "package com.acme.orders.web;\n\nimport com.acme.orders.domain.Order;\n\nclass OrderPage {}\n",
+    ),
+    (
+        "services/orders/src/test/java/com/acme/orders/web/OrderPageTest.java",
+        "package com.acme.orders.web;\n\nclass OrderPageTest {\n    com.acme.orders.web.OrderPage page;\n}\n",
+    ),
+];
+
+#[test]
+fn a_java_root_under_a_drafted_typescript_folder_is_under_that_layers_except() {
+    let repo = Repo::with_files(JAVA_UNDER_A_TYPESCRIPT_FOLDER);
+
+    let text = repo.draft_text();
+
+    assert_eq!(
+        table_of(&text, "services"),
+        "[layers.services]\npaths = [\"services/**\"]\nexcept = [\"services/orders/src/main/java/**\", \"services/orders/src/test/java/**\"]\nmay-import = []\n"
+    );
+    assert_eq!(
+        table_of(&text, "test"),
+        "[layers.test]\npaths = [\"services/orders/src/test/java/**\"]\nmay-import = [\n  \"web\",\n]\n"
+    );
+    assert_eq!(list_of(&text, "tools"), "  \"services\",\n");
+}
+
+#[test]
+fn a_java_root_under_a_typescript_folder_makes_a_draft_that_saved_as_the_map_passes() {
+    assert_eq!(
+        assert_saved_draft_gives_the_marked_arrows(JAVA_UNDER_A_TYPESCRIPT_FOLDER, 4, true),
+        0
+    );
+}
+
+#[test]
+fn a_hidden_folder_of_java_examples_is_left_out_and_one_in_a_package_is_under_except() {
+    let files = [
+        (
+            "src/main/java/org/shop/domain/Order.java",
+            "package org.shop.domain;\n\nclass Order {}\n",
+        ),
+        (
+            "src/main/java/org/shop/web/Page.java",
+            "package org.shop.web;\n\nimport org.shop.domain.Order;\n\nclass Page {}\n",
+        ),
+        // An example tree of another project: as a project, it would give a base line.
+        (
+            ".claude/examples/src/main/java/com/other/Example.java",
+            "package com.other;\n\nclass Example {}\n",
+        ),
+        (
+            "src/main/java/org/shop/domain/.cache/Order.java",
+            "package org.shop.domain;\n\nclass Order {}\n",
+        ),
+    ];
+    let repo = Repo::with_files(&files);
+
+    let text = repo.draft_text();
+
+    assert_eq!(
+        review_lines(&text),
+        [
+            "# review: src/main/java/ holds the base package org.shop; each package directly under it is a layer."
+        ]
+    );
+    assert_eq!(
+        table_of(&text, "domain"),
+        "[layers.domain]\npaths = [\"src/main/java/org/shop/domain/**\"]\nexcept = [\"src/main/java/org/shop/domain/.cache/**\"]\nmay-import = []\n"
+    );
+    assert_eq!(
+        assert_saved_draft_gives_the_marked_arrows(&files, 4, true),
+        0
+    );
+}
+
+#[test]
+fn a_java_file_that_check_exclude_skips_and_a_drafted_file_imports_is_in_its_layer() {
+    let repo = Repo::with_files(&[
+        (
+            ".proctor/config.toml",
+            "[check]\nexclude = [\"**/generated/**\"]\n",
+        ),
+        (
+            "src/main/java/org/shop/web/Page.java",
+            "package org.shop.web;\n\nimport org.shop.generated.OrderDto;\n\nclass Page {}\n",
+        ),
+        (
+            "src/main/java/org/shop/domain/Order.java",
+            "package org.shop.domain;\n\nclass Order {}\n",
+        ),
+        (
+            "src/main/java/org/shop/generated/OrderDto.java",
+            "package org.shop.generated;\n\nclass OrderDto {}\n",
+        ),
+    ]);
+
+    let text = repo.draft_text();
+
+    assert_eq!(layer_names(&text), ["domain", "generated", "web"], "{text}");
+    assert_eq!(list_of(&text, "web"), "  \"generated\",\n");
+    repo.write(
+        ".proctor/config.toml",
+        &format!(
+            "[check]\nexclude = [\"**/generated/**\"]\n\n[packs]\nlayers = {{ level = \"required\", reviewed = 4 }}\n\n[rules]\nno-banned-package-import = \"off\"\n\n{text}"
+        ),
+    );
+    let output = repo.check();
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    assert_eq!(stdout(&output), "");
+}
+
+// Test 6: the lines at the top.
+
+#[test]
+fn several_main_roots_hold_the_base_package_and_each_holds_a_glob_of_the_layer() {
+    let repo = Repo::with_files(&[
+        (
+            "api/src/main/java/com/acme/app/dto/Order.java",
+            "package com.acme.app.dto;\n\nclass Order {}\n",
+        ),
+        (
+            "api/src/main/java/com/acme/app/web/Page.java",
+            "package com.acme.app.web;\n\nclass Page {}\n",
+        ),
+        (
+            "api/src/generated/java/com/acme/app/dto/Invoice.java",
+            "package com.acme.app.dto;\n\nclass Invoice {}\n",
+        ),
+        (
+            "api/src/generated/java/com/acme/app/App.java",
+            "package com.acme.app;\n\nclass App {}\n",
+        ),
+    ]);
+
+    let text = repo.draft_text();
+
+    assert_eq!(
+        review_lines(&text),
+        [
+            "# review: 1 file sits directly in api/src/generated/java/com/acme/app/ and is one layer, root.",
+            "# review: api/src/generated/java/ and api/src/main/java/ hold the base package com.acme.app; each package directly under it is a layer.",
+        ]
+    );
+    assert_eq!(
+        table_of(&text, "dto"),
+        "[layers.dto]\npaths = [\"api/src/generated/java/com/acme/app/dto/**\", \"api/src/main/java/com/acme/app/dto/**\"]\nmay-import = []\n"
+    );
+    assert_eq!(
+        table_of(&text, "root"),
+        "[layers.root]\npaths = [\"api/src/generated/java/com/acme/app/*\"]\nmay-import = []\n"
+    );
+}
+
+#[test]
+fn files_that_share_no_first_part_give_the_line_of_no_common_package() {
+    let repo = Repo::with_files(&[
+        (
+            "src/main/java/orders/Order.java",
+            "package orders;\n\nclass Order {}\n",
+        ),
+        (
+            "src/main/java/billing/tax/Rate.java",
+            "package billing.tax;\n\nclass Rate {}\n",
+        ),
+    ]);
+
+    let text = repo.draft_text();
+
+    assert_eq!(
+        text,
+        format!(
+            "# proctor layers draft: 2 layers, with the imports as they are today.\n{FIXED_LINES}# review: src/main/java/ holds no common package; each package at its top is a layer.\n\n[layers.billing]\npaths = [\"src/main/java/billing/**\"]\nmay-import = []\n\n[layers.orders]\npaths = [\"src/main/java/orders/**\"]\nmay-import = []\n"
+        )
+    );
+}
+
+#[test]
+fn each_project_with_a_main_root_gets_a_base_line_in_the_byte_order_of_its_first_main_root() {
+    let repo = Repo::with_files(&[
+        (
+            "orders/src/main/java/com/acme/orders/web/Page.java",
+            "package com.acme.orders.web;\n\nclass Page {}\n",
+        ),
+        (
+            "orders/src/main/java/com/acme/orders/domain/Order.java",
+            "package com.acme.orders.domain;\n\nclass Order {}\n",
+        ),
+        (
+            "billing/src/main/java/org/shop/billing/tax/Rate.java",
+            "package org.shop.billing.tax;\n\nclass Rate {}\n",
+        ),
+        (
+            "billing/src/main/java/org/shop/billing/invoice/Invoice.java",
+            "package org.shop.billing.invoice;\n\nclass Invoice {}\n",
+        ),
+        // The project at the top: its folder comes first, and its main root last.
+        (
+            "src/main/java/net/top/a/A.java",
+            "package net.top.a;\n\nclass A {}\n",
+        ),
+        (
+            "src/main/java/net/top/b/B.java",
+            "package net.top.b;\n\nclass B {}\n",
+        ),
+        // A project with a test root only has no base, and no base line.
+        (
+            "audit/src/test/java/com/acme/audit/AuditTest.java",
+            "package com.acme.audit;\n\nclass AuditTest {}\n",
+        ),
+    ]);
+
+    let text = repo.draft_text();
+
+    assert_eq!(
+        review_lines(&text),
+        [
+            "# review: billing/src/main/java/ holds the base package org.shop.billing; each package directly under it is a layer.",
+            "# review: orders/src/main/java/ holds the base package com.acme.orders; each package directly under it is a layer.",
+            "# review: src/main/java/ holds the base package net.top; each package directly under it is a layer.",
+        ]
+    );
+}
+
+#[test]
+fn the_root_line_says_one_file_sits_in_the_base_folder() {
+    let repo = Repo::with_files(&[
+        (
+            "src/main/java/org/shop/App.java",
+            "package org.shop;\n\nclass App {}\n",
+        ),
+        (
+            "src/main/java/org/shop/web/Page.java",
+            "package org.shop.web;\n\nclass Page {}\n",
+        ),
+    ]);
+
+    let text = repo.draft_text();
+
+    assert_eq!(
+        review_lines(&text),
+        [
+            "# review: 1 file sits directly in src/main/java/org/shop/ and is one layer, root.",
+            "# review: src/main/java/ holds the base package org.shop; each package directly under it is a layer.",
+        ]
+    );
+}
+
+/// A project whose `domain` folder holds a file of another package, and a file with no
+/// package beside it: neither gives a root.
+const ROOTLESS_JAVA: &[(&str, &str)] = &[
+    (
+        "src/main/java/org/shop/domain/Order.java",
+        "package org.shop.domain;\n\nclass Order {}\n",
+    ),
+    (
+        "src/main/java/org/shop/web/Page.java",
+        "package org.shop.web;\n\nimport org.shop.domain.Order;\n\nclass Page {}\n",
+    ),
+    (
+        "src/main/java/org/shop/domain/Stray.java",
+        "package org.other;\n\nclass Stray {}\n",
+    ),
+    (
+        "src/main/java/org/shop/domain/Loose.java",
+        "class Loose {}\n",
+    ),
+];
+
+#[test]
+fn java_files_whose_folder_disagrees_with_their_package_are_in_no_layer_and_are_counted() {
+    let repo = Repo::with_files(ROOTLESS_JAVA);
+
+    let text = repo.draft_text();
+
+    assert_eq!(
+        review_lines(&text),
+        [
+            "# review: src/main/java/ holds the base package org.shop; each package directly under it is a layer.",
+            "# review: 2 Java files aren't in this draft: their folder doesn't end in their package, or they have no package.",
+        ]
+    );
+    assert_eq!(
+        table_of(&text, "domain"),
+        "[layers.domain]\npaths = [\"src/main/java/org/shop/domain/**\"]\nexcept = [\"src/main/java/org/shop/domain/Loose.java\", \"src/main/java/org/shop/domain/Stray.java\"]\nmay-import = []\n"
+    );
+    assert_eq!(
+        assert_saved_draft_gives_the_marked_arrows(ROOTLESS_JAVA, 4, true),
+        0
+    );
+}
+
+#[test]
+fn one_java_file_with_no_root_uses_the_singular_line() {
+    let repo = Repo::with_files(&[
+        ("src/web/a.ts", ""),
+        ("src/domain/b.ts", ""),
+        ("src/Main.java", "class Main {}\n"),
+    ]);
+
+    let text = repo.draft_text();
+
+    assert_eq!(
+        review_lines(&text),
+        [
+            "# review: 1 Java file isn't in this draft: its folder doesn't end in its package, or it has no package."
+        ]
+    );
+}
+
+#[test]
+fn a_java_file_with_no_root_directly_in_a_typescript_root_is_under_the_except_of_root() {
+    let files = [
+        ("src/web/a.ts", ""),
+        ("src/lib.ts", "import \"./web/a\";\n"),
+        ("src/Main.java", "class Main {}\n"),
+    ];
+    let repo = Repo::with_files(&files);
+
+    let text = repo.draft_text();
+
+    assert_eq!(
+        table_of(&text, "root"),
+        "[layers.root]\npaths = [\"src/*\"]\nexcept = [\"src/Main.java\"]\nmay-import = [\n  \"web\",\n]\n"
+    );
+    assert_eq!(
+        assert_saved_draft_gives_the_marked_arrows(&files, 4, true),
+        0
+    );
+}
+
+#[test]
+fn a_draft_of_java_files_that_all_give_a_root_has_no_line_of_left_out_files() {
+    let repo = Repo::with_files(MONOREPO_SHAPED);
+
+    let text = repo.draft_text();
+
+    assert!(!text.contains("aren't in this draft"), "{text}");
+    assert!(!text.contains("isn't in this draft"), "{text}");
+    assert!(!text.contains("C#"), "{text}");
+    assert!(!text.contains("nothing to draft"), "{text}");
+}
+
+#[test]
+fn csharp_files_beside_java_get_the_csharp_line_and_java_files_are_not_in_it() {
+    let mut files = MONOREPO_SHAPED.to_vec();
+    files.push(("Orders/Order.cs", "namespace Orders;\n"));
+    let repo = Repo::with_files(&files);
+
+    let text = repo.draft_text();
+
+    assert_eq!(
+        review_lines(&text),
+        [
+            "# review: 2 files sit directly in api/src/main/java/com/acme/app/ and are one layer, root.",
+            "# review: api/src/main/java/ holds the base package com.acme.app; each package directly under it is a layer.",
+            "# review: 1 C# file isn't in this draft. Its layer is written by hand.",
+        ]
+    );
 }
