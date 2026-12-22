@@ -82,7 +82,7 @@ fn found(found: Found, drafted: Option<Summary>) -> String {
         (Found::Fixed(text), _) => text.to_owned(),
         (Found::LayersDraft, None) => "nothing found".to_owned(),
         (Found::LayersDraft, Some(summary)) => format!(
-            "{} Rust and TypeScript {}; a draft has {} {}; {} {} on a cycle today. See `proctor layers draft`",
+            "{} Rust, TypeScript and Java {}; a draft has {} {}; {} {} on a cycle today. See `proctor layers draft`",
             summary.files,
             if summary.files == 1 { "file" } else { "files" },
             summary.layers,
@@ -211,15 +211,15 @@ mod tests {
 
         assert_eq!(
             found(1, 1, 1),
-            "1 Rust and TypeScript file; a draft has 1 layer; 1 arrow on a cycle today. See `proctor layers draft`"
+            "1 Rust, TypeScript and Java file; a draft has 1 layer; 1 arrow on a cycle today. See `proctor layers draft`"
         );
         assert_eq!(
             found(143, 5, 0),
-            "143 Rust and TypeScript files; a draft has 5 layers; 0 arrows on a cycle today. See `proctor layers draft`"
+            "143 Rust, TypeScript and Java files; a draft has 5 layers; 0 arrows on a cycle today. See `proctor layers draft`"
         );
         assert_eq!(
             found(2, 2, 2),
-            "2 Rust and TypeScript files; a draft has 2 layers; 2 arrows on a cycle today. See `proctor layers draft`"
+            "2 Rust, TypeScript and Java files; a draft has 2 layers; 2 arrows on a cycle today. See `proctor layers draft`"
         );
         assert_eq!(super::found(Found::LayersDraft, None), "nothing found");
         assert_eq!(super::found(Found::Fixed("fixed"), None), "fixed");

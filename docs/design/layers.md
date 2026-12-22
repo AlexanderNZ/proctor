@@ -113,7 +113,7 @@ Two things this pack adds to commands that packs.md defines:
   layers (edition 4): a repository that names its layers
     needs: [layers]
     here: on, level required, reviewed 3; on trial: no-undeclared-layer-import (Java), no-layer-cycle (Java)
-    found: 143 Rust and TypeScript files; a draft has 5 layers; 2 arrows on a cycle today. See `proctor layers draft`
+    found: 143 Rust, TypeScript and Java files; a draft has 5 layers; 2 arrows on a cycle today. See `proctor layers draft`
   ```
 
 ## The layer map

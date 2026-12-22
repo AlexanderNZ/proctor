@@ -2444,7 +2444,7 @@ fn a_hidden_folder_at_the_top_makes_no_layer_and_a_hidden_java_file_makes_no_rev
 
     assert_draft_leaves_out_the_hidden_files(
         &files,
-        "2 Rust and TypeScript files",
+        "2 Rust, TypeScript and Java files",
         APP_AND_LIB_DRAFT,
     );
 }
@@ -2477,7 +2477,7 @@ paths = ["store/**"]
 may-import = []
 "#;
 
-    assert_draft_leaves_out_the_hidden_files(&files, "3 Rust and TypeScript files", expected);
+    assert_draft_leaves_out_the_hidden_files(&files, "3 Rust, TypeScript and Java files", expected);
 }
 
 #[test]
@@ -2508,7 +2508,7 @@ except = ["packages/orders/src/**"]
 may-import = []
 "#;
 
-    assert_draft_leaves_out_the_hidden_files(&files, "2 Rust and TypeScript files", expected);
+    assert_draft_leaves_out_the_hidden_files(&files, "2 Rust, TypeScript and Java files", expected);
 }
 
 #[test]
@@ -2520,7 +2520,7 @@ fn a_hidden_folder_that_holds_only_ignored_files_gets_no_except_glob() {
 
     assert_draft_leaves_out_the_hidden_files(
         &files,
-        "2 Rust and TypeScript files",
+        "2 Rust, TypeScript and Java files",
         APP_AND_LIB_DRAFT,
     );
 }
@@ -2532,7 +2532,7 @@ fn a_src_folder_under_a_hidden_folder_is_no_root() {
 
     assert_draft_leaves_out_the_hidden_files(
         &files,
-        "2 Rust and TypeScript files",
+        "2 Rust, TypeScript and Java files",
         APP_AND_LIB_DRAFT,
     );
 }
