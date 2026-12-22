@@ -214,8 +214,9 @@ impl<'a> FileImports<'a> {
         import: &Import<'a>,
         words: FilledWords,
     ) -> Finding<'a> {
-        // One import, several findings: the layer of the target tells them apart. Every note of
-        // such an import has a target.
+        // An import that leads to several layers: the layer of the target is part of the
+        // fingerprint, also when only one of its notes gives a finding, so the fingerprint does
+        // not change with `may-import`. Every note of such an import has a target.
         let several = import
             .target
             .as_ref()
