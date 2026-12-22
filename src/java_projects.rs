@@ -326,7 +326,7 @@ mod tests {
     fn a_root_that_only_looks_like_a_test_root_is_a_main_root() {
         let projects = projects_of(&[("mysrc/test/java/", "com.acme.app")]);
         assert_eq!(projects[0].main_roots, vec!["mysrc/test/java/"]);
-        assert!(projects[0].test_roots.is_empty());
+        assert_eq!(projects[0].test_roots, Vec::<String>::new());
     }
 
     #[test]
@@ -350,7 +350,7 @@ mod tests {
     fn a_project_with_test_roots_only_has_no_base() {
         let projects = projects_of(&[("api/src/test/java/", "com.acme.app")]);
         assert_eq!(projects[0].base, None);
-        assert!(projects[0].main_roots.is_empty());
+        assert_eq!(projects[0].main_roots, Vec::<String>::new());
         assert_eq!(projects[0].test_roots, vec!["api/src/test/java/"]);
     }
 
@@ -408,6 +408,6 @@ mod tests {
 
     #[test]
     fn no_files_give_no_projects() {
-        assert!(projects_of(&[]).is_empty());
+        assert_eq!(projects_of(&[]), Vec::<JavaProject>::new());
     }
 }
