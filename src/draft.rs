@@ -78,7 +78,7 @@ pub fn run(cwd: &Path) -> Report {
 /// What a draft counts, for the `found` line of `proctor packs`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Summary {
-    /// The checked Rust and TypeScript files that the draft covers.
+    /// The checked Rust, TypeScript and Java files that the draft covers.
     pub files: usize,
     /// The layers of the draft. At least 1: a draft with no layer has no summary.
     pub layers: usize,
@@ -440,10 +440,7 @@ fn draft(
         text.push_str(&table);
     }
     let summary = (!layers.is_empty()).then_some(Summary {
-        files: drafted
-            .iter()
-            .filter(|source| source.language != Language::Java)
-            .count(),
+        files: drafted.len(),
         layers: layers.len(),
         arrows_on_a_cycle,
     });

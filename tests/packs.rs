@@ -220,7 +220,7 @@ fn the_found_line_counts_the_files_the_layers_and_the_arrows_on_a_cycle_of_the_d
 
     assert_eq!(
         layers_found_line(&repo),
-        "  found: 7 Rust and TypeScript files; a draft has 4 layers; 5 arrows on a cycle today. See `proctor layers draft`"
+        "  found: 7 Rust, TypeScript and Java files; a draft has 4 layers; 5 arrows on a cycle today. See `proctor layers draft`"
     );
 }
 
@@ -234,19 +234,18 @@ fn the_found_line_says_one_for_one_file_layer_and_arrow_and_none_for_no_cycle() 
 
     assert_eq!(
         layers_found_line(&one_file),
-        "  found: 1 Rust and TypeScript file; a draft has 1 layer; 0 arrows on a cycle today. See `proctor layers draft`"
+        "  found: 1 Rust, TypeScript and Java file; a draft has 1 layer; 0 arrows on a cycle today. See `proctor layers draft`"
     );
     assert_eq!(
         layers_found_line(&one_arrow),
-        "  found: 2 Rust and TypeScript files; a draft has 2 layers; 2 arrows on a cycle today. See `proctor layers draft`"
+        "  found: 2 Rust, TypeScript and Java files; a draft has 2 layers; 2 arrows on a cycle today. See `proctor layers draft`"
     );
 }
 
 #[test]
-fn the_found_line_counts_java_layers_and_counts_only_the_rust_and_typescript_files_it_names() {
-    // The draft drafts Java (docs/design/java-draft.md). The words of the line name Rust and
-    // TypeScript files, so the count holds those only, until the line names Java too (test 7
-    // of that design).
+fn the_found_line_counts_the_java_files_with_the_layers_of_the_draft() {
+    // Test 7 of docs/design/java-draft.md: the draft drafts Java, so the line counts the Java
+    // files it covers and the layers that Java adds.
     let repo = Repo::with_files(&[
         ("src/lib.rs", "pub struct Level;\n"),
         (
@@ -261,7 +260,28 @@ fn the_found_line_counts_java_layers_and_counts_only_the_rust_and_typescript_fil
 
     assert_eq!(
         layers_found_line(&repo),
-        "  found: 1 Rust and TypeScript file; a draft has 3 layers; 0 arrows on a cycle today. See `proctor layers draft`"
+        "  found: 3 Rust, TypeScript and Java files; a draft has 3 layers; 0 arrows on a cycle today. See `proctor layers draft`"
+    );
+}
+
+#[test]
+fn the_found_line_leaves_out_the_java_files_that_the_draft_leaves_out() {
+    // A Java file whose folder does not end in its package is not in the draft, so it is not
+    // counted either.
+    let repo = Repo::with_files(&[
+        (
+            "api/src/main/java/com/acme/a/A.java",
+            "package com.acme.a;\n\nclass A {}\n",
+        ),
+        (
+            "api/src/main/java/com/acme/a/Wrong.java",
+            "package com.other;\n\nclass Wrong {}\n",
+        ),
+    ]);
+
+    assert_eq!(
+        layers_found_line(&repo),
+        "  found: 1 Rust, TypeScript and Java file; a draft has 1 layer; 0 arrows on a cycle today. See `proctor layers draft`"
     );
 }
 
@@ -287,7 +307,7 @@ fn the_found_line_leaves_out_the_files_that_check_exclude_skips() {
 
     assert_eq!(
         layers_found_line(&repo),
-        "  found: 1 Rust and TypeScript file; a draft has 1 layer; 0 arrows on a cycle today. See `proctor layers draft`"
+        "  found: 1 Rust, TypeScript and Java file; a draft has 1 layer; 0 arrows on a cycle today. See `proctor layers draft`"
     );
 }
 
