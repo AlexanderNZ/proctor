@@ -119,9 +119,9 @@ impl Fingerprint {
         Self::of_parts(rule_id, path, function, code, None)
     }
 
-    /// As [`Self::of`], for one of several findings that one import gives, one for each layer
-    /// that the import leads to (docs/design/java-imports.md, "Where a wildcard counts"). The
-    /// name of `layer` is a part of the fingerprint, so the findings differ. `layer` is `None`
+    /// As [`Self::of`], for a finding of an import that leads to several layers, one of which
+    /// is `layer` (docs/design/java-imports.md, "Where a wildcard counts"). The name of `layer`
+    /// is a part of the fingerprint, so two findings of one import differ. `layer` is `None`
     /// for the files that are in no layer, and that part is empty.
     #[must_use]
     pub fn of_toward(

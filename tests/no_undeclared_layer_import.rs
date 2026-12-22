@@ -1121,6 +1121,32 @@ fn a_wildcard_of_a_package_in_its_own_layer_and_in_no_layer_is_one_import_to_no_
 }
 
 #[test]
+fn allowing_more_layers_to_a_wildcard_of_several_layers_keeps_the_fingerprint_of_the_finding_left()
+{
+    let repo = split_wildcard_repo();
+    let output = repo.check(&["--format", "jsonl"]);
+    assert_eq!(fingerprints(&output).len(), 3, "{}", stderr(&output));
+    // `domain` may now import `web` and `extra`: of the three findings, the one at the file in
+    // no layer is left, and it keeps its fingerprint with the empty layer part.
+    let config = repo.read(".proctor/config.toml");
+    repo.write(
+        ".proctor/config.toml",
+        &config.replacen("may-import = []", "may-import = [\"web\", \"extra\"]", 1),
+    );
+
+    let output = repo.check(&["--format", "jsonl"]);
+
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    assert_eq!(
+        fingerprints(&output),
+        [(
+            "36c2fd70acffa635c19e76b17e39cb0ae4397f5e53b18a7e17a41e628ed78502".to_owned(),
+            8
+        )]
+    );
+}
+
+#[test]
 fn a_wildcard_of_a_package_whose_files_are_all_in_its_own_layer_is_one_import_inside_one_layer() {
     let repo = split_wildcard_repo();
     repo.write(
