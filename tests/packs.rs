@@ -243,6 +243,29 @@ fn the_found_line_says_one_for_one_file_layer_and_arrow_and_none_for_no_cycle() 
 }
 
 #[test]
+fn the_found_line_counts_java_layers_and_counts_only_the_rust_and_typescript_files_it_names() {
+    // The draft drafts Java (docs/design/java-draft.md). The words of the line name Rust and
+    // TypeScript files, so the count holds those only, until the line names Java too (test 7
+    // of that design).
+    let repo = Repo::with_files(&[
+        ("src/lib.rs", "pub struct Level;\n"),
+        (
+            "api/src/main/java/com/acme/a/A.java",
+            "package com.acme.a;\n\nclass A {}\n",
+        ),
+        (
+            "api/src/main/java/com/acme/b/B.java",
+            "package com.acme.b;\n\nclass B {}\n",
+        ),
+    ]);
+
+    assert_eq!(
+        layers_found_line(&repo),
+        "  found: 1 Rust and TypeScript file; a draft has 3 layers; 0 arrows on a cycle today. See `proctor layers draft`"
+    );
+}
+
+#[test]
 fn the_found_line_says_nothing_found_when_there_is_nothing_to_draft() {
     let java_only = Repo::with_files(&[("src/Main.java", "class Main {}\n"), ("README.md", "x\n")]);
     let nothing = Repo::new();

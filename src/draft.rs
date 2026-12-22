@@ -356,7 +356,8 @@ fn draft(
     let file_set: BTreeSet<String> = files.iter().cloned().collect();
     let tsconfigs: Vec<String> = stopped.iter().map(|stopped| stopped.path.clone()).collect();
     let aliased = AliasedFile::of(files, &tsconfigs);
-    // The source roots come from every checked Java file, as for `proctor check`.
+    // The source roots come from the checked Java files, as for `proctor check`. A Java file in
+    // a hidden folder is not read, so it gives no root.
     let java_roots = source_roots(
         sources
             .iter()
@@ -900,6 +901,9 @@ impl JavaLayout {
         let mut layer_of = Vec::new();
         let mut areas: BTreeMap<LayerKey, BTreeSet<Area>> = BTreeMap::new();
         for (file, root, package) in &placed {
+            // `java_projects` was given each placed file, and leaves out a root in a hidden
+            // folder only, which the draft does not read: so a project has a part for each file.
+            // A file in no part is in no layer, as a file that the draft does not cover.
             let Some((project, part)) = projects
                 .iter()
                 .find_map(|project| Some((project, project.part_of(root, package)?)))
