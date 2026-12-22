@@ -936,10 +936,10 @@ fn the_except_of_root_lists_the_first_files_of_its_own_root_in_byte_order() {
 }
 
 #[test]
-fn a_tsx_file_is_drafted_and_a_java_file_that_is_not_utf8_is_never_read() {
+fn a_tsx_file_is_drafted_and_a_csharp_file_that_is_not_utf8_is_never_read() {
     let repo = Repo::with_files(&[("src/web/page.tsx", ""), ("src/lib.ts", "")]);
-    fs::create_dir_all(repo.path().join("src/main/java")).unwrap();
-    fs::write(repo.path().join("src/main/java/A.java"), [0xFF, 0xFE]).unwrap();
+    fs::create_dir_all(repo.path().join("Orders")).unwrap();
+    fs::write(repo.path().join("Orders/Order.cs"), [0xFF, 0xFE]).unwrap();
 
     let text = repo.draft_text();
 
@@ -949,10 +949,27 @@ fn a_tsx_file_is_drafted_and_a_java_file_that_is_not_utf8_is_never_read() {
     );
 }
 
+#[test]
+fn a_java_file_that_is_not_utf8_stops_the_draft_as_it_stops_check() {
+    let repo = Repo::with_files(&[("src/web/page.tsx", ""), ("src/lib.ts", "")]);
+    fs::create_dir_all(repo.path().join("src/main/java")).unwrap();
+    fs::write(repo.path().join("src/main/java/A.java"), [0xFF, 0xFE]).unwrap();
+
+    let draft = repo.draft();
+
+    assert_eq!(draft.status.code(), Some(2));
+    assert_eq!(stdout(&draft), "");
+    assert!(
+        stderr(&draft).contains("src/main/java/A.java"),
+        "{}",
+        stderr(&draft)
+    );
+}
+
 // Test 8: the lines at the top.
 
 #[test]
-fn a_repository_with_no_rust_or_typescript_file_has_nothing_to_draft_and_exits_0() {
+fn a_repository_with_no_rust_typescript_or_java_layer_has_nothing_to_draft_and_exits_0() {
     let repo = Repo::with_files(&[("README.md", ""), ("src/main/java/com/example/A.java", "")]);
 
     let output = repo.draft();
@@ -962,7 +979,7 @@ fn a_repository_with_no_rust_or_typescript_file_has_nothing_to_draft_and_exits_0
     assert_eq!(
         stdout(&output),
         format!(
-            "# proctor layers draft: 0 layers, with the imports as they are today.\n{FIXED_LINES}# review: no Rust or TypeScript files, so there is nothing to draft.\n# review: 1 Java or C# file isn't in this draft. Its layer is written by hand.\n"
+            "# proctor layers draft: 0 layers, with the imports as they are today.\n{FIXED_LINES}# review: no Rust, TypeScript or Java files, so there is nothing to draft.\n# review: 1 Java file isn't in this draft: its folder doesn't end in its package, or it has no package.\n"
         )
     );
 }
@@ -973,8 +990,9 @@ fn a_repository_whose_only_source_is_under_check_exclude_has_nothing_to_draft() 
     repo.write("src/a.rs", "");
 
     assert!(
-        repo.draft_text()
-            .ends_with("# review: no Rust or TypeScript files, so there is nothing to draft.\n")
+        repo.draft_text().ends_with(
+            "# review: no Rust, TypeScript or Java files, so there is nothing to draft.\n"
+        )
     );
 }
 
@@ -988,7 +1006,7 @@ fn an_empty_repository_has_nothing_to_draft_and_exits_0() {
     assert_eq!(
         stdout(&output),
         format!(
-            "# proctor layers draft: 0 layers, with the imports as they are today.\n{FIXED_LINES}# review: no Rust or TypeScript files, so there is nothing to draft.\n"
+            "# proctor layers draft: 0 layers, with the imports as they are today.\n{FIXED_LINES}# review: no Rust, TypeScript or Java files, so there is nothing to draft.\n"
         )
     );
 }
@@ -1490,13 +1508,14 @@ fn each_stopped_tsconfig_gets_its_line_in_the_byte_order_of_its_path() {
 }
 
 #[test]
-fn the_stopped_tsconfig_lines_come_after_the_root_lines_and_the_java_line() {
+fn the_stopped_tsconfig_lines_come_after_the_root_lines_and_the_java_and_csharp_lines() {
     let repo = Repo::with_files(&[
         ("src/web/tsconfig.json", STOPPED),
         ("src/web/a.ts", ""),
         ("src/web/handler.rs", ""),
         ("src/lib.rs", ""),
         ("src/Order.java", ""),
+        ("Orders/Order.cs", ""),
     ]);
 
     let text = repo.draft_text();
@@ -1510,7 +1529,8 @@ fn the_stopped_tsconfig_lines_come_after_the_root_lines_and_the_java_line() {
         review,
         [
             "# review: 1 file sits directly in src/ and is one layer",
-            "# review: 1 Java or C# file isn't in this draft. Its layer is written by hand.",
+            "# review: 1 Java file isn't in this draft: its folder doesn't end in its package",
+            "# review: 1 C# file isn't in this draft. Its layer is written by hand.",
             "# review: src/web/tsconfig.json: `extends` names `./gone.json`",
         ]
     );
@@ -1883,42 +1903,39 @@ fn a_stopped_tsconfig_that_covers_no_drafted_typescript_file_gives_no_line() {
     assert!(text.contains("[layers.web]"), "{text}");
 }
 
-// The Java and C# line.
+// The C# line. The Java lines are in `tests/layers_draft_java.rs`.
 
 #[test]
-fn java_and_csharp_files_get_one_line_with_their_count() {
+fn csharp_files_get_one_line_with_their_count() {
     let repo = Repo::with_files(&[
         ("src/web/a.rs", ""),
         ("src/domain/b.rs", ""),
-        ("src/main/java/com/example/Order.java", ""),
-        ("src/main/java/com/example/Item.java", ""),
         ("Orders/Order.cs", ""),
+        ("Orders/Item.cs", ""),
     ]);
 
     let text = repo.draft_text();
 
     assert!(
         text.contains(
-            "\n# review: 3 Java and C# files aren't in this draft. Their layers are written by hand.\n"
+            "\n# review: 2 C# files aren't in this draft. Their layers are written by hand.\n"
         ),
         "{text}"
     );
 }
 
 #[test]
-fn one_java_file_uses_the_singular_line_and_a_file_that_check_exclude_skips_is_not_counted() {
+fn one_csharp_file_uses_the_singular_line_and_a_file_that_check_exclude_skips_is_not_counted() {
     let repo = Repo::with_config("[check]\nexclude = [\"generated/**\"]\n");
     repo.write("src/web/a.rs", "");
     repo.write("src/domain/b.rs", "");
-    repo.write("src/Order.java", "");
+    repo.write("Orders/Order.cs", "");
     repo.write("generated/Item.cs", "");
 
     let text = repo.draft_text();
 
     assert!(
-        text.contains(
-            "\n# review: 1 Java or C# file isn't in this draft. Its layer is written by hand.\n"
-        ),
+        text.contains("\n# review: 1 C# file isn't in this draft. Its layer is written by hand.\n"),
         "{text}"
     );
 }
@@ -1930,6 +1947,7 @@ fn a_repository_with_no_java_or_csharp_file_has_no_such_line() {
     let text = repo.draft_text();
 
     assert!(!text.contains("Java"), "{text}");
+    assert!(!text.contains("C#"), "{text}");
 }
 
 // The command in the help.
