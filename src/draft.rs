@@ -998,8 +998,9 @@ impl Places {
         let folders: BTreeSet<SourceKey> = layer_of
             .values()
             .filter_map(|key| match key {
-                LayerKey::Source(key) if key.folder.is_some() => Some(key.clone()),
-                _ => None,
+                // A key with no folder is skipped by the loop below.
+                LayerKey::Source(key) => Some(key.clone()),
+                LayerKey::Java { .. } => None,
             })
             .collect();
         // In Rust, the first file of a module sits beside its folder: `src/web.rs` for `src/web/`.
