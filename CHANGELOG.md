@@ -6,6 +6,8 @@ An entry starts with the subsection `### Consumer impact` when the release needs
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-22
+
 ### Consumer impact
 
 - **`proctor layers draft` drafts Java.** For each Java project (the folder that holds a source root's `src`), each package directly under its base package (the longest package that all files of its main roots share) is a layer, the files directly in the base package are the layer `root`, and each `src/test/java/` root is one layer, `test` (`docs/design/java-draft.md`). The `may-import` lists hold the Java imports that L1 follows. The lines at the top change: a new line names each project's base package, a new line counts the Java files that give no source root, the line `N Java and C# files aren't in this draft` now counts C# files only, and `no Rust or TypeScript files` is now `no Rust, TypeScript or Java files`. A Java file that is not UTF-8 now stops the draft with exit code 2 and names the file, as it stops `proctor check`. A draft of a repository with Java holds more layers than before: read it again before you save it.
