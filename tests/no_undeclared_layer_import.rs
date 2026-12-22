@@ -982,8 +982,10 @@ fn a_wildcard_of_a_type_and_a_static_wildcard_of_a_type_lead_to_the_file_of_the_
     );
 }
 
-#[test]
-fn a_wildcard_of_a_package_leads_to_each_layer_that_holds_a_file_of_it_and_to_no_layer() {
+/// A Java repository whose `domain` file imports the package `com.acme.split` by wildcard. The
+/// package holds four files directly: `One` is in `web`, `Two` in `extra`, `Three` in no layer,
+/// and `Four`, in a subfolder, is in another package.
+fn split_wildcard_repo() -> Repo {
     let repo = java_repo(
         4,
         "package com.acme.domain;\nimport com.acme.split.*;\nclass A {}\n",
@@ -1013,6 +1015,12 @@ fn a_wildcard_of_a_package_leads_to_each_layer_that_holds_a_file_of_it_and_to_no
         "src/main/java/com/acme/split/deep/Four.java",
         "package com.acme.split.deep;\npublic class Four {}\n",
     );
+    repo
+}
+
+#[test]
+fn a_wildcard_of_a_package_leads_to_each_layer_that_holds_a_file_of_it_and_to_no_layer() {
+    let repo = split_wildcard_repo();
 
     let output = repo.check(&["--format", "concise"]);
 
@@ -1030,6 +1038,128 @@ fn a_wildcard_of_a_package_leads_to_each_layer_that_holds_a_file_of_it_and_to_no
             concise(place, &another_layer("domain", "extra")),
         ]
         .concat()
+    );
+}
+
+#[test]
+fn a_wildcard_of_a_package_in_several_layers_gives_each_finding_its_own_fingerprint() {
+    let repo = split_wildcard_repo();
+
+    let output = repo.check(&["--format", "jsonl"]);
+
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    // The fingerprint of an import that leads to several layers holds the layer of the finding,
+    // and an empty part for a file in no layer. In the order of the files: One (`web`), Three
+    // (no layer), Two (`extra`).
+    // printf 'no-undeclared-layer-import\0src/main/java/com/acme/domain/A.java\0\0com.acme.split.*\0web' | shasum -a 256
+    // printf 'no-undeclared-layer-import\0src/main/java/com/acme/domain/A.java\0\0com.acme.split.*\0' | shasum -a 256
+    // printf 'no-undeclared-layer-import\0src/main/java/com/acme/domain/A.java\0\0com.acme.split.*\0extra' | shasum -a 256
+    assert_eq!(
+        fingerprints(&output),
+        [
+            (
+                "9e6b7a21054bf80ff47fd63fb1ebddfdc37ae83a24b79aaf110d94a1b246b75f".to_owned(),
+                8
+            ),
+            (
+                "36c2fd70acffa635c19e76b17e39cb0ae4397f5e53b18a7e17a41e628ed78502".to_owned(),
+                8
+            ),
+            (
+                "2f8ade7e7c3e06966eed4c552f534efd152efd7b6e623ab1f44ad7e068440b24".to_owned(),
+                8
+            ),
+        ]
+    );
+}
+
+#[test]
+fn a_wildcard_of_a_package_in_several_layers_is_one_import_in_the_count_line() {
+    let repo = split_wildcard_repo();
+
+    let output = repo.check(&["--format", "concise"]);
+
+    let text = stderr(&output);
+    assert!(
+        text.contains(
+            "proctor: 1 imports: 1 to another layer, 0 inside one layer, 0 to no layer, 0 not followed\n"
+        ),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_wildcard_of_a_package_in_its_own_layer_and_in_no_layer_is_one_import_to_no_layer() {
+    let repo = split_wildcard_repo();
+    // `One` and `Two` join `domain`: only `Three` is outside it.
+    repo.write(
+        ".proctor/config.toml",
+        &java_layers(4).replace(
+            "paths = [\"src/main/java/com/acme/domain/**\"]",
+            "paths = [\"src/main/java/com/acme/domain/**\", \"src/main/java/com/acme/split/One.java\", \"src/main/java/com/acme/split/Two.java\"]",
+        ),
+    );
+
+    let output = repo.check(&["--format", "jsonl"]);
+
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    // The one finding is at the file in no layer. Its fingerprint holds the empty layer part.
+    assert_eq!(
+        fingerprints(&output),
+        [(
+            "36c2fd70acffa635c19e76b17e39cb0ae4397f5e53b18a7e17a41e628ed78502".to_owned(),
+            8
+        )]
+    );
+    let text = stderr(&output);
+    assert!(
+        text.contains(
+            "proctor: 1 imports: 0 to another layer, 0 inside one layer, 1 to no layer, 0 not followed\n"
+        ),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_wildcard_of_a_package_whose_files_are_all_in_its_own_layer_is_one_import_inside_one_layer() {
+    let repo = split_wildcard_repo();
+    repo.write(
+        ".proctor/config.toml",
+        &java_layers(4).replace(
+            "paths = [\"src/main/java/com/acme/domain/**\"]",
+            "paths = [\"src/main/java/com/acme/domain/**\", \"src/main/java/com/acme/split/*.java\"]",
+        ),
+    );
+
+    let output = repo.check(&["--format", "concise"]);
+
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    let text = stderr(&output);
+    assert!(
+        text.contains(
+            "proctor: 1 imports: 0 to another layer, 1 inside one layer, 0 to no layer, 0 not followed\n"
+        ),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_wildcard_of_a_package_whose_files_are_all_in_one_layer_keeps_the_plain_fingerprint() {
+    let repo = java_repo(
+        4,
+        "package com.acme.domain;\nimport com.acme.web.*;\nclass A {}\n",
+    );
+
+    let output = repo.check(&["--format", "jsonl"]);
+
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    // printf 'no-undeclared-layer-import\0src/main/java/com/acme/domain/A.java\0\0com.acme.web.*' | shasum -a 256
+    assert_eq!(
+        fingerprints(&output),
+        [(
+            "e5551d17df2e6f14242d935ef70136dda1e05cfde3b5f42cebfaa49742c356fe".to_owned(),
+            8
+        )]
     );
 }
 

@@ -178,7 +178,7 @@ mod tests {
     //! import by file path, line and column, and not by the first import that `judge` meets.
 
     use super::*;
-    use crate::boundary::Target;
+    use crate::boundary::{Spread, Target};
     use crate::check::Source;
     use crate::language::Language;
     use crate::layers::{Layer, LayerMap};
@@ -215,6 +215,7 @@ mod tests {
                 file: "src/x.rs".to_owned(),
                 layer: Some(layer),
             }),
+            spread: Spread::Alone,
         }
     }
 

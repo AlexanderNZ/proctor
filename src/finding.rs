@@ -116,9 +116,40 @@ impl Fingerprint {
     /// function surrounds it. `code` is the text of the offending code.
     #[must_use]
     pub fn of(rule_id: &str, path: &str, function: Option<&str>, code: &str) -> Self {
+        Self::of_parts(rule_id, path, function, code, None)
+    }
+
+    /// As [`Self::of`], for one of several findings that one import gives, one for each layer
+    /// that the import leads to (docs/design/java-imports.md, "Where a wildcard counts"). The
+    /// name of `layer` is a part of the fingerprint, so the findings differ. `layer` is `None`
+    /// for the files that are in no layer, and that part is empty.
+    #[must_use]
+    pub fn of_toward(
+        rule_id: &str,
+        path: &str,
+        function: Option<&str>,
+        code: &str,
+        layer: Option<&str>,
+    ) -> Self {
+        Self::of_parts(
+            rule_id,
+            path,
+            function,
+            code,
+            Some(layer.unwrap_or_default()),
+        )
+    }
+
+    fn of_parts(
+        rule_id: &str,
+        path: &str,
+        function: Option<&str>,
+        code: &str,
+        layer: Option<&str>,
+    ) -> Self {
         let code = code.split_whitespace().collect::<Vec<_>>().join(" ");
         // A zero byte cannot be part of a slug, a path or a name, so the parts cannot run together.
-        Self(sha256_hex(&[
+        let mut parts: Vec<&[u8]> = vec![
             rule_id.as_bytes(),
             &[0],
             path.as_bytes(),
@@ -126,7 +157,11 @@ impl Fingerprint {
             function.unwrap_or_default().as_bytes(),
             &[0],
             code.as_bytes(),
-        ]))
+        ];
+        if let Some(layer) = layer {
+            parts.extend([&[0][..], layer.as_bytes()]);
+        }
+        Self(sha256_hex(&parts))
     }
 
     /// The fingerprint of a finding of the rule `rule_id` about the arrow from the layer `from`
