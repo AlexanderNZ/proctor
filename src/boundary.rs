@@ -658,17 +658,18 @@ struct Follow<'f> {
 /// The file that each import of `source` names, in source order, for every import that proctor
 /// follows to a file of `files`: the first pass of `proctor layers draft`, which needs only
 /// where each import leads (docs/design/layers.md, "What 'depends on' means"). `aliases` holds
-/// what the `tsconfig` files say about the imports of TypeScript files, as for `proctor check`.
-/// The draft reads no Java file, so no source root is known and no Java import is followed.
+/// what the `tsconfig` files say about the imports of TypeScript files, and `roots` the source
+/// roots of the Java files, as for `proctor check`.
 pub(crate) fn followed_targets(
     source: &Source,
     files: &BTreeSet<String>,
     aliases: &AliasMap,
+    roots: &SourceRoots,
 ) -> Vec<FollowedTarget> {
     let follow = Follow {
         files,
         aliases,
-        roots: &SourceRoots::default(),
+        roots,
     };
     read_imports(source, &follow)
         .into_iter()
