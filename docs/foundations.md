@@ -4,7 +4,7 @@ Status: **accepted** 2026-12-10. proctor is a public tool for anyone, in the sam
 
 ## What proctor is
 
-A public, MIT-licensed Rust command that turns language-agnostic programming rules into deterministic checks for code written by coding agents and by people. Anyone can install it and run it on their own repositories, with or without Nix, with any of the supported harnesses, in any CI.
+A public, MIT-licensed Rust command that turns programming rules, each in the languages where it holds, into deterministic checks for code written by coding agents and by people. Anyone can install it and run it on their own repositories, with or without Nix, with any of the supported harnesses, in any CI.
 
 The same binary runs in every place code gets written:
 
@@ -39,8 +39,9 @@ These rules hold for every part of proctor:
 4. **Configuration lives in the consuming repository**, in `.proctor/`:
    - which rules are on, and at which level (off, report-only, flagged, required);
    - which packs are on, at which ceiling, and reviewed at which edition (`docs/design/packs.md`);
-   - thresholds;
-   - the layer map: each layer's files, what it may import and which packages it bans (`docs/design/layers.md`);
+   - thresholds: the number of each rule that counts, in `[thresholds]` (`docs/design/size-limits.md`);
+   - the layer map: each layer's files, what it may import, which packages it bans and its role (`docs/design/layers.md`, `docs/design/layer-keyed-rules.md`);
+   - where its test code is (`docs/design/values-and-secrets.md`);
    - the files a gate requires;
    - allowed signers for waivers;
    - baselines;
@@ -95,8 +96,8 @@ These follow the research recommendations and need no new ruling. Any line can b
 
 ## Rule and language decisions (2026-12-10)
 
-- **A rule ticket covers every supported language.** The rule is the unit of work and a language is a translation of it, so one ticket holds one rule's whole context. A ticket that adds a language adds the patterns of every existing rule for it. The one exception (2026-12-12) is a language where the problem a rule checks for doesn't exist, as for R7b `no-call-without-timeout` in C#. The rule then has no pattern for that language, and its explanation says why (`docs/design/limits-flags-and-sleeps.md`). A second exception (2026-12-12): L1 and L2 cover Rust and TypeScript, where an import names a file. Java and C# wait for a design of their own (`docs/design/layers.md`).
-- **A rule that a repository can switch on is in one pack, and never changes pack, edition, name or recommended level** (2026-12-12). A rule that joins a pack after the edition a repository reviewed runs `report-only` there until the repository moves `reviewed` on (`docs/design/packs.md`).
+- **A rule ticket covers every supported language where the rule holds.** The rule is the unit of work and a language is a translation of it, so one ticket holds one rule's whole context. A ticket that adds a language adds the patterns of every existing rule that holds there. A rule leaves a language out for one of four reasons, which its explanation gives: the problem doesn't exist there, as for R7b in C# and C1 in Rust; the language's compiler checks it by default; no source backs it there yet, and the language is then a candidate for a later language edition; or a pattern there needs types, as for V3 in Rust (2026-12-26, `docs/design/language-rules.md`). `core` takes a rule whose subject is in most code of the languages it covers; a rule whose subject is one kind of system, such as a database, an HTTP server or a domain layer, goes in that system's pack. A rule can learn a language later, at a later edition of its pack, on trial (`docs/design/java-imports.md`). The boundary rules L1 and L2 cover Rust, TypeScript and Java, where an import leads to a file; C# waits for a design of its own (`docs/design/layers.md`).
+- **A rule that a repository can switch on is in one pack, and never changes pack, edition, name or recommended level** (2026-12-12). A rule that joins a pack after the edition a repository reviewed runs `report-only` there until the repository moves `reviewed` on (`docs/design/packs.md`). A rule's default threshold never changes, for the reason its recommended level never changes (2026-12-26, `docs/design/size-limits.md`).
 - **proctor's own configuration can use a new configuration table only after a release that knows the table is installed** (2026-12-12), because the hooks that gate agents working on proctor are the released proctor.
 - **Rust is the first language of the check engine,** so proctor checks its own code from the first rule. Java and TypeScript follow, then C#.
 - **proctor builds proctor from its last release.** Agents working on proctor are gated by the released binary (installed by a consumer configuration), never by the binary they are changing. proctor's CI also runs the freshly built `proctor check` on proctor itself.

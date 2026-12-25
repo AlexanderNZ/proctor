@@ -1,8 +1,8 @@
 # Design: data access (D1, D2, D3)
 
-Status: **proposed**, for the book-rules work (no issue yet). It adds no dependency.
+Status: **accepted** 2026-12-26, for the book-rules work ([overview](book-rules.md)). The maintainer took the recommended answer to each question (§ Questions for the maintainer) It adds no dependency.
 
-Code that talks to a database has three mistakes that one file's syntax tree shows: a read inside a loop, a query text built from values, and a graph path with no upper bound. Each one passes its tests on a small database and hurts on a large one. This design adds three rules for them, D1 `no-query-in-loop`, D2 `no-sql-string-concatenation` and D3 `no-unbounded-variable-length-path`, in a new pack, `data`.
+Code that talks to a database has three mistakes that one file's syntax tree shows: a read inside a loop, a query text built from values, and a graph path with no upper bound. Each one passes its tests on a small database and hurts on a large one. This design adds three rules for them, D1 `no-query-in-loop`, D2 `no-sql-string-concatenation` and D3 `no-unbounded-variable-length-path`, in a new pack, `database`.
 
 | Code | Slug | The rule in one line | Recommended level |
 |---|---|---|---|
@@ -122,7 +122,7 @@ The import gates are shared: D1's mark 2 and D2's mark 1 both use them. The call
 
 ## D1 `no-query-in-loop`
 
-**The rule in one line:** a database read inside the body of a loop. Recommended level: `flagged`. Pack: `data`, edition 1. Languages: Java, TypeScript, TSX, C# and Rust; Rust has marks 2 only.
+**The rule in one line:** a database read inside the body of a loop. Recommended level: `flagged`. Pack: `database`, edition 1. Languages: Java, TypeScript, TSX, C# and Rust; Rust has marks 2 only.
 
 **A read** is a call of mark 2 or mark 3. A text call that is not a read call, such as `prepareStatement`, is not a read: in
 
@@ -195,7 +195,7 @@ A read inside a lambda inside a loop body still counts: `orderRepository.findByI
 
 ## D2 `no-sql-string-concatenation`
 
-**The rule in one line:** the query text of a database call is built from a value. Recommended level: `flagged`. Pack: `data`, edition 2. Languages: Java, TypeScript, TSX, C# and Rust.
+**The rule in one line:** the query text of a database call is built from a value. Recommended level: `flagged`. Pack: `database`, edition 2. Languages: Java, TypeScript, TSX, C# and Rust.
 
 **Where the rule looks:** at the text of a call of mark 1, in a file that passes the call's import gate. The text has to be built in place, in one of these forms, and its leading literal has to start with a statement keyword:
 
@@ -240,7 +240,7 @@ A finding starts at the start of the built text, and its fingerprint holds that 
 
 ## D3 `no-unbounded-variable-length-path`
 
-**The rule in one line:** a string that holds a Cypher variable-length path with no upper bound. Recommended level: `flagged`. Pack: `data`, edition 3. Languages: Java, TypeScript, TSX, C# and Rust.
+**The rule in one line:** a string that holds a Cypher variable-length path with no upper bound. Recommended level: `flagged`. Pack: `database`, edition 3. Languages: Java, TypeScript, TSX, C# and Rust.
 
 **D3 doesn't use the list.** A Cypher path, `(a)-[:KNOWS*]->(b)`, is its own mark: little other text a program holds looks like it. And Cypher is often kept in a constant, an annotation (Spring Data Neo4j's `@Query`) or a file of query strings, away from the call that runs it. So D3 reads every string literal: Java strings and text blocks; C# strings, verbatim, raw and interpolated strings; TypeScript strings and template literals, with the text parts of one with `${..}`; Rust strings and raw strings, also inside a macro call where the grammar gives the literal as a string node (the examples prove `format!` and `query!`). Question 7 asks about the narrower choice.
 
@@ -281,11 +281,11 @@ A literal that holds `shortestPath(` or `allShortestPaths(` isn't flagged at all
 - Message: "this graph path has no upper bound on its length". Fix: "give the variable-length path an upper bound, such as `*1..4`".
 - Agent message: "this Cypher path can follow relationships to any depth, so one query can walk the whole graph". Agent fix: "give the path the smallest upper bound the query needs, such as `*1..4`; if the graph's shape ends every path, such as a tree, say so in your report".
 
-## The `data` pack
+## The `database` pack
 
 | Pack | For | Needs from the repository | Rules |
 |---|---|---|---|
-| `data` | code that reads or writes a SQL or graph database | nothing | D1 (edition 1), D2 (edition 2), D3 (edition 3) |
+| `database` | code that reads or writes a SQL or graph database | nothing | D1 (edition 1), D2 (edition 2), D3 (edition 3) |
 
 **Why not `core`.** "`core` takes a rule whose subject is in most code of the languages it covers; a rule whose subject is one kind of system, such as a database, an HTTP server or a domain layer, goes in that system's pack." The subject of all three rules is one kind of system, a database. There's a cost too: every repository that switches `core` on meets each rule that joins it, on trial, with a note on every run until someone reviews it (packs.md). D1 and D2 say nothing about code that doesn't import a database library or hold a repository, and most of what proctor checks doesn't. In `core`, every such repository would meet them on trial for rules that can't find anything there. And a rule never changes pack, so the choice is permanent. A pack of their own lets a repository with a database say so with one line, and leaves the rest alone.
 
@@ -293,10 +293,10 @@ A literal that holds `shortestPath(` or `allShortestPaths(` isn't flagged at all
 
 **Editions.** The pack is created with D1, and each later rule adds one edition, as `layers` did. If all three ship in one release, a repository that switches the pack on writes `reviewed = 3`.
 
-**`proctor packs` and `proctor explain data`** get the pack's block, as packs.md defines them. `data` needs nothing, so its `found` line is the fixed `nothing to set up`:
+**`proctor packs` and `proctor explain database`** get the pack's block, as packs.md defines them. `database` needs nothing, so its `found` line is the fixed `nothing to set up`:
 
 ```
-data (edition 3): code that reads or writes a SQL or graph database
+database (edition 3): code that reads or writes a SQL or graph database
   needs: nothing
   here: off
   found: nothing to set up
@@ -314,7 +314,7 @@ Through the built binary, as the other rules are tested:
 4. **D3's near misses** in `good`: each "Not flagged" row of its table; a bounded path inside a text block; a path inside `shortestPath(..)`; `[*1..$depth]`; the regex `"(\\d+)-[*+]"`.
 5. **`proctor check`** with each rule `required`, on a copy of its `bad` file, reports every marked line with the rule's words and exits 1. On the `good` file it reports nothing.
 6. **One finding for one read.** In a loop, `sqlx::query("SELECT …").fetch_one(&pool)`, `em.createQuery("SELECT …").getResultList()` and the two-statement JDBC form each give one D1 finding, at the read.
-7. **The pack.** `proctor explain data` lists D1, D2 and D3 with their recommended levels and editions. `proctor explain no-query-in-loop` prints `pack: data (edition 1); recommended level: flagged`, and ends with the shared section on the import gates, as does `proctor explain no-sql-string-concatenation`. `proctor packs` prints the `data` block in the order the packs were added, and its snapshot changes with the ticket that creates the pack. The editions test passes with `data` at 1, 2 and 3. `registry_problems` passes with the shared files in D1's folder.
+7. **The pack.** `proctor explain database` lists D1, D2 and D3 with their recommended levels and editions. `proctor explain no-query-in-loop` prints `pack: database (edition 1); recommended level: flagged`, and ends with the shared section on the import gates, as does `proctor explain no-sql-string-concatenation`. `proctor packs` prints the `database` block in the order the packs were added, and its snapshot changes with the ticket that creates the pack. The editions test passes with `database` at 1, 2 and 3. `registry_problems` passes with the shared files in D1's folder.
 8. **One list** (ticket 4, the second user of the shared file). A test removes one library from the shared file and sees both D1's and D2's examples fail. Ticket 2, which has no user yet, proves the merge with a unit test instead.
 9. **proctor's own code** passes all three. proctor holds no database code, and D1 has no mark 3 in Rust, so its test git repositories (`repo.read(..)` in a loop) aren't reads. D3 reads Rust strings too: a proctor test that needs an unbounded Cypher path as data either reads it from the excluded examples folder or holds an `allow` with the reason, and the D3 ticket says which.
 
@@ -322,19 +322,19 @@ The speed guard (`tests/rule_speed.rs`) reads the registry, so it covers the thr
 
 ## Turning it on
 
-- **In other repositories.** Upgrade proctor everywhere first: an older proctor stops on a `[packs]` line that names `data` (packs.md, "Pack names may not run ahead"). Then `data = { level = "report-only", reviewed = 3 }`, read the findings for about a week, and raise the level if fewer than one finding in ten is a false alarm.
+- **In other repositories.** Upgrade proctor everywhere first: an older proctor stops on a `[packs]` line that names `database` (packs.md, "Pack names may not run ahead"). Then `data = { level = "report-only", reviewed = 3 }`, read the findings for about a week, and raise the level if fewer than one finding in ten is a false alarm.
 - **In proctor's own repository.** After a release that holds the pack is installed, for the reason packs.md gives. With the answers of proof 9, it finds nothing.
 
 ## The work
 
 | # | Ticket | Depends on |
 |---|---|---|
-| 1 | **The `data` pack, and D1 `no-query-in-loop` with mark 3,** in Java, TypeScript, TSX and C#. The pack's entry in `PACKS`, its block in `proctor packs` and its snapshot, `proctor explain data`. D1's loop and lambda shapes, the header rule, one finding per chain, the page forms that a repository read can carry (`PageRequest.of(..)`, an object with a `skip` or `offset` key), the Mockito exclusion, and mark 3 built with `imported`. The engine change of `call_of_method_word` for Java, C# and Rust, with its unit tests (§ D1, "One read, one finding"). D1 claims no Rust yet: Rust has no mark 3, so its Rust pattern arrives with mark 2 in ticket 3. The changelog entry, with a `### Consumer impact` line: nothing changes until a repository switches `data` on, and every proctor that reads the repository (hooks and CI) must be upgraded before the `[packs]` line names it | none open: packs and the pattern engine are done |
+| 1 | **The `database` pack, and D1 `no-query-in-loop` with mark 3,** in Java, TypeScript, TSX and C#. The pack's entry in `PACKS`, its block in `proctor packs` and its snapshot, `proctor explain database`. D1's loop and lambda shapes, the header rule, one finding per chain, the page forms that a repository read can carry (`PageRequest.of(..)`, an object with a `skip` or `offset` key), the Mockito exclusion, and mark 3 built with `imported`. The engine change of `call_of_method_word` for Java, C# and Rust, with its unit tests (§ D1, "One read, one finding"). D1 claims no Rust yet: Rust has no mark 3, so its Rust pattern arrives with mark 2 in ticket 3. The changelog entry, with a `### Consumer impact` line: nothing changes until a repository switches `database` on, and every proctor that reads the repository (hooks and CI) must be upgraded before the `[packs]` line names it | none open: packs and the pattern engine are done |
 | 2 | **The shared import gates.** The engine part that question 6 picks, with a unit test of the merge (a shared entry used by a rule, a clash, a shared file that doesn't parse and the error that names it); the files `src/rules/no_query_in_loop/imports/<language>.yml` with one `utils` entry for each library; the shared explanation section `imports.md` | 1: the folder `src/rules/no_query_in_loop/` must belong to a rule, or `registry_problems` and the `bad` example lookup of `tests/agent_and_sarif.rs` fail |
 | 3 | **D1's mark 2, the libraries' read calls,** in all five languages, Rust included, the read text with its write words, and the page forms that ride on a library read: text with `OFFSET`, `FETCH NEXT` or `LIMIT` and a parameter, `setFirstResult(..)`, `Skip(..)`, TypeORM's `.skip(..)` and Diesel's `.offset(..)` | 1, 2 |
 | 4 | **D2 `no-sql-string-concatenation`,** edition 2, in all five, with the text calls of mark 1. Proof 8: the shared file's second user is here | 1, 2, 3 |
 | 5 | **D3 `no-unbounded-variable-length-path`,** edition 3, in all five. It needs no list | 4: edition 3 needs edition 2 to exist |
-| 6 | **proctor's own repository** switches `data` on | a release that holds 1 to 5, installed |
+| 6 | **proctor's own repository** switches `database` on | a release that holds 1 to 5, installed |
 
 **Tickets 1 to 3 land in one run, and in one release.** The release that first holds D1 holds all of its marks and all its languages, so each gets the trial of a new rule. If a release is cut between tickets 1 and 3, two things follow. Rust joins D1 as a later language, so ticket 3 must add a `LanguageEdition` to D1's `later_languages` and a pack edition for it, as [Java imports](java-imports.md) did for the `layers` pack. And mark 2 arrives in the other four languages as a new form at `flagged`, with no trial (packs.md, "The promise, exactly"). So the coordinator merges tickets 1 to 3 in one delegate run, and cuts no release between them.
 
@@ -342,7 +342,7 @@ No ticket needs a new dependency. A ticket that finds it wants one stops and rep
 
 The coordinator makes these edits when the design is accepted:
 
-- **[Packs](packs.md).** § Not in this design names `data` with a link here, beside `layers`.
+- **[Packs](packs.md).** § Not in this design names `database` with a link here, beside `layers`.
 - **[Limits, flags and sleeps](limits-flags-and-sleeps.md).** § Not in this design says that database queries without a page size, and retries without a maximum, "depend on the library, so they need a per-repository list". The line becomes: "R7 for database queries without a page size, and retries without a maximum. Both are still out. The list of database calls that [data access](data-access.md) needed is built into proctor, one entry per library, as R7b's is."
 - **[Pattern rules](pattern-rules.md).** "as D1 already rules", in § A deliberate exception, means an earlier decision, not this D1. It becomes "as the agent format's design rules", so the two don't meet.
 
@@ -357,7 +357,9 @@ The coordinator makes these edits when the design is accepted:
 
 ## Questions for the maintainer
 
-1. **A new pack, `data`, not `core`?** Recommended: `data`, for the reasons in § The `data` pack. Other choices: `core`, which puts these rules on trial in front of every repository with no database; or two packs, `sql` (D1, D2) and `graph` (D3), which makes a pack of one rule.
+**Ruled, 2026-12-26.** The maintainer took the recommended answer to each question, and named the new packs `database`, `complexity`, `http` and `domain-model`. The questions stay below as the record of what was asked. Nothing in this design is open.
+
+1. **A new pack, `database`, not `core`?** Recommended: `database`, for the reasons in § The `database` pack. Other choices: `core`, which puts these rules on trial in front of every repository with no database; or two packs, `sql` (D1, D2) and `graph` (D3), which makes a pack of one rule.
 2. **D2's slug.** Slugs are permanent, and `no-sql-string-concatenation` says less than D2 checks: it covers Cypher too, and interpolation and format calls, not only `+`. Recommended: keep it, because "SQL string concatenation" is the name people know the mistake by, and the explanation says what it covers. Other choice: a name that says it all, such as `no-query-text-from-values`.
 3. **The recommended levels: all three `flagged`?** A recommended level never changes, so this is the one chance.
    - D1: 3 of 23 production findings on the monorepo were false alarms, above the bar of one in ten.

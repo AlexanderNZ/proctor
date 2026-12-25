@@ -55,7 +55,14 @@ We don't write the parser or the pattern language ourselves. proctor embeds **as
 | TypeScript | `.ts`, `.mts`, `.cts`, `.tsx` | Third, with #19 |
 | C# | `.cs` | Fourth, with #20 |
 
-The rule is the unit of work and a language is a translation of it. A ticket that adds a **rule** adds it for every supported language. A ticket that adds a **language** brings every existing rule to it. The one exception is a language where the problem a rule checks for doesn't exist, as for R7b in C# ([limits, flags and sleeps](limits-flags-and-sleeps.md)) and C1 in Rust ([a catch of every error](catch-all.md)): the rule has no pattern there, and its explanation says why. A second exception is the boundary rules L1 and L2, which cover Rust and TypeScript only, because only there does an import name a file ([layers](layers.md)).
+The rule is the unit of work and a language is a translation of it. A ticket that adds a **rule** adds it for every supported language. A ticket that adds a **language** brings every existing rule to it. A rule leaves a language out for one of four reasons, and has no pattern there; its explanation gives the reason (2026-12-26, [rules for one language](language-rules.md)):
+
+1. The problem the rule checks for doesn't exist there, as for R7b in C# ([limits, flags and sleeps](limits-flags-and-sleeps.md)), C1 and M1 in Rust ([a catch of every error](catch-all.md), [a layer's role](layer-keyed-rules.md)), V1 in Rust and V3 in TypeScript ([values and secrets](values-and-secrets.md)).
+2. The language's compiler checks it by default.
+3. No source backs it there yet. The language is then a candidate for a later language edition.
+4. A pattern there needs types, as for V3 in Rust ([values and secrets](values-and-secrets.md)).
+
+The boundary rules L1 and L2 are an exception of another kind. They cover Rust, TypeScript and Java only, because only there does an import lead to a file ([layers](layers.md), [Java imports](java-imports.md)).
 
 ## What a rule is made of
 
@@ -75,6 +82,10 @@ src/rules/no_swallowed_error/
 ```
 
 A boundary rule ([layers](layers.md)) is the exception: its folder holds no YAML, because its code is Rust, and its examples are a small example repository for each language, with a `config.toml` that holds the layer map.
+
+A measure rule ([size limits](size-limits.md)) holds no YAML either, because it counts to a number that a repository can set. Its `rule.rs` holds the node kinds it counts, for each language, and the function that counts them. Its examples are a pattern rule's: a `bad` and a `good` file for each language, checked by the same test at the rule's default.
+
+A pattern rule may name a role of a layer ([a layer's role](layer-keyed-rules.md)). It then runs only on the files of the layers that have that role. Its examples are a `bad` and a `good` file as usual, and a test through `proctor check` proves the layer.
 
 **The YAML is the rule. The example files are its tests.**
 
@@ -151,7 +162,7 @@ if let Err(_) = cache.remove(key) {}
 - An `allow` names one rule by its slug. There's no "allow everything".
 - An `allow` that suppresses nothing is a finding too, so stale exceptions don't pile up.
 - Suppressed findings still count. `check` reports them in its summary ("2 findings, 3 allowed"), and `jsonl` writes them with `"allowed": true` and the reason. An exception is visible and argued, never silent.
-- The `agent` format never mentions `allow`, as D1 already rules. Choosing an exception is a person's call.
+- The `agent` format never mentions `allow`, as the agent format's design rules. Choosing an exception is a person's call.
 
 How it works in the first slice:
 

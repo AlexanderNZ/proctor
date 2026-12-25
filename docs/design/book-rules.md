@@ -1,6 +1,6 @@
 # Design: rules from the book library (overview)
 
-Status: **proposed**, 2026-12-26. This page ties six designs together. It holds no rule of its own: it states what the six share, settles their codes, and puts their questions in the order to rule them.
+Status: **accepted** 2026-12-26: the maintainer took the recommended answer to every question in the six designs, and named the new packs `database`, `complexity`, `http` and `domain-model`. This page ties six designs together. It holds no rule of its own: it states what the six share, settles their codes, and puts their questions in the order to rule them.
 
 Seven research agents mined 30 books in the maintainer's library for rules that a tool can check from one file's syntax. They found 96 candidates, 37 of them strong. The strongest became these six designs. Each one had a blind review and then a scoped re-review, and each review's findings are resolved in the text.
 
@@ -10,10 +10,10 @@ Seven research agents mined 30 books in the maintainer's library for rules that 
 |---|---|---|---|
 | [Values and secrets](values-and-secrets.md) | S1 `no-hardcoded-secret`, V1 `no-return-null-collection`, V2 `no-float-literal-equality`, V3 `no-assertion-side-effects` | `core` | S1 and V1 `required`, V2 `flagged`, V3 `required` |
 | [Rules for one language](language-rules.md) | J1 to J5 (Java), CS1 to CS4 (C#), TS1 to TS3 (TypeScript), RS1 (Rust); PY1 and PY2 wait for Python | `core` | mostly `required`, TS3 `report-only` |
-| [Data access](data-access.md) | D1 `no-query-in-loop`, D2 `no-sql-string-concatenation`, D3 `no-unbounded-variable-length-path` | new `data` | all `flagged` |
-| [A stack trace in a response](stack-trace-in-response.md) | K1 `no-stack-trace-in-response` | new `http` | `required` |
-| [A layer's role, and K2](layer-keyed-rules.md) | K2 `no-public-setter-on-value-equal-class`, and the `role` key on a layer | new `ddd` | `flagged` |
-| [Size limits](size-limits.md) | Z1 `no-deep-nesting`, Z2 `no-long-parameter-list`, and `[thresholds]` | new `size` | `flagged`, if a measurement passes |
+| [Data access](data-access.md) | D1 `no-query-in-loop`, D2 `no-sql-string-concatenation`, D3 `no-unbounded-variable-length-path` | new `database` | all `flagged` |
+| [A stack trace in a response](stack-trace-in-response.md) | H1 `no-stack-trace-in-response` | new `http` | `required` |
+| [A layer's role, and M1](layer-keyed-rules.md) | M1 `no-public-setter-on-value-equal-class`, and the `role` key on a layer | new `domain-model` | `flagged` |
+| [Size limits](size-limits.md) | X2 `no-deep-nesting`, X1 `no-long-parameter-list`, and `[thresholds]` | new `complexity` | `flagged`, if a measurement passes |
 
 ## What the six share
 
@@ -32,23 +32,25 @@ A code is a nickname, and [layers](layers.md) question 6 settled how a new one i
 | Pack | Letter | Codes |
 |---|---|---|
 | `core` | C (C1 is taken) | C2 onward, in the order the rule tickets land. Until then the designs use working names: S1, V1 to V3, J1 to J5, CS1 to CS4, TS1 to TS3, RS1 |
-| `data` | D | D1 `no-query-in-loop`, D2 `no-sql-string-concatenation`, D3 `no-unbounded-variable-length-path` |
-| `size` | S | S1 `no-long-parameter-list` (edition 1), S2 `no-deep-nesting` (edition 2); the design's working names are Z2 and Z1 |
-| `http` | H | H1 `no-stack-trace-in-response`; working name K1 |
-| `ddd` | D is taken by `data` | **A question.** Recommended: `M1` (for the domain model), since no letter of `ddd` is free. The other choices: rename the pack, or a two-letter code `DD1` |
+| `database` | D | D1 `no-query-in-loop`, D2 `no-sql-string-concatenation`, D3 `no-unbounded-variable-length-path` |
+| `complexity` | X (C is `core`'s) | X1 `no-long-parameter-list` (edition 1), X2 `no-deep-nesting` (edition 2) |
+| `http` | H | H1 `no-stack-trace-in-response` |
+| `domain-model` | M | M1 `no-public-setter-on-value-equal-class` |
 
-The working names stay in the six designs until each rule's ticket lands, because a ticket's text and its tests quote them. The ticket that lands a rule writes its final code.
+The codes of the four new packs are final, and the designs use them. The `core` rules keep their working names until each rule's ticket lands, because a ticket's text and its tests quote them. The ticket that lands a `core` rule writes its final code.
 
 ## The questions, in the order to rule them
+
+**Ruled, 2026-12-26.** The maintainer took every recommendation below, and in every design, and named the new packs `database`, `complexity`, `http` and `domain-model`.
 
 The six designs ask 62 questions, each with a recommendation and the other choices. Six of them shape the rest, so rule these first:
 
 1. **The policy for a rule that holds in some languages only** ([rules for one language](language-rules.md) question 1). Recommended: (e), one rule per idea in a topical pack, naming its languages, with the three shared sentences above. Every other design is written to this answer.
 2. **The trial-note filter by language** ([rules for one language](language-rules.md) question 8). Recommended: yes.
-3. **The new packs:** `data`, `http` (not `api`), `ddd` and `size` (the pack question in each design). Recommended: all four. A pack's name and needs are permanent.
+3. **The new packs:** `database`, `http` (not `api`), `domain-model` and `complexity` (the pack question in each design). Recommended: all four. A pack's name and needs are permanent.
 4. **S1 at `required`, and what its trial means** ([values and secrets](values-and-secrets.md) questions 3 to 5). Recommended: `required`, only after S1 runs `report-only` on two more repositories and on proctor, with a stop for a new ruling if the counts are high.
 5. **One repository list of test paths, `check.test-paths`** ([values and secrets](values-and-secrets.md) question 7). Recommended: yes. Later rules can use it too.
-6. **The `ddd` code** (above).
+6. **The code of the domain pack** (above). Ruled: the pack is `domain-model`, so its letter is its own, M.
 
 The rest are local: a shape, a slug, a level, a count. Each design's recommendation can be taken as it stands, or ruled one by one.
 

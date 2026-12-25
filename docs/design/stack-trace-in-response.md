@@ -1,10 +1,10 @@
-# Design: a stack trace in a response (K1)
+# Design: a stack trace in a response (H1)
 
-Status: **proposed**, for the book-rules work (no issue yet). It adds no dependency.
+Status: **accepted** 2026-12-26, for the book-rules work ([overview](book-rules.md)). The maintainer took the recommended answer to each question (§ Questions for the maintainer) It adds no dependency.
 
-When a `catch` sends the caught error's stack trace to the caller, anyone who can make the endpoint fail can read how the server is built. This design adds one rule for it, K1 `no-stack-trace-in-response`. The rule finds a stack form of a caught error inside a response call. It goes in a new pack, `http`, at `required`.
+When a `catch` sends the caught error's stack trace to the caller, anyone who can make the endpoint fail can read how the server is built. This design adds one rule for it, H1 `no-stack-trace-in-response`. The rule finds a stack form of a caught error inside a response call. It goes in a new pack, `http`, at `required`.
 
-The research proposed keying K1 on a `web` layer of the layer map. This design keys it on a list of response calls instead (§ Why response calls, and not a layer). The layer-keyed rule from the same research is in [a layer's role, and K2](layer-keyed-rules.md).
+The research proposed keying H1 on a `web` layer of the layer map. This design keys it on a list of response calls instead (§ Why response calls, and not a layer). The layer-keyed rule from the same research is in [a layer's role, and M1](layer-keyed-rules.md).
 
 ## The problem
 
@@ -32,17 +32,17 @@ The same pattern's Discussion says why: "such revealing of detailed information 
 **After.** In a repository with the `http` pack on:
 
 ```
-src/main/java/com/example/orders/web/OrderController.java:61:52: required K1[no-stack-trace-in-response] this response sends an error's stack trace or full text to the caller; fix: send a fixed message and an error code, and write the stack trace to the log
-src/routes/orders.ts:27:45: required K1[no-stack-trace-in-response] this response sends an error's stack trace or full text to the caller; fix: send a fixed message and an error code, and write the stack trace to the log
+src/main/java/com/example/orders/web/OrderController.java:61:52: required H1[no-stack-trace-in-response] this response sends an error's stack trace or full text to the caller; fix: send a fixed message and an error code, and write the stack trace to the log
+src/routes/orders.ts:27:45: required H1[no-stack-trace-in-response] this response sends an error's stack trace or full text to the caller; fix: send a fixed message and an error code, and write the stack trace to the log
 ```
 
-## K1 `no-stack-trace-in-response`
+## H1 `no-stack-trace-in-response`
 
 **The rule in one line:** inside a `catch` or an error handler, the caught error's stack trace or full text goes into a response. Recommended level: `required`. Pack: `http`, a new pack, at edition 1 (§ The `http` pack). Languages: Java, TypeScript, TSX, C# and Rust (Rust in a narrower form, below).
 
 ### Why response calls, and not a layer
 
-The research proposed keying K1 on a layer named `web`. Weighed against a list of response calls:
+The research proposed keying H1 on a layer named `web`. Weighed against a list of response calls:
 
 | | Keyed on a `web` layer | Keyed on response calls |
 |---|---|---|
@@ -51,7 +51,7 @@ The research proposed keying K1 on a layer named `web`. Weighed against a list o
 | A leak in a file in no layer (the `main` that wires an error middleware, a router file) | missed | found |
 | A repository with no layer map | gets nothing | gets the rule |
 
-The first row decides it. The web layer writes stack traces to its log all the time, and that's the right place for them. So a layer alone can't be the rule: it still needs the response list to tell a log call from a response. Once the list is there, the layer only takes findings away, and the ones it takes away are real leaks in files the map leaves out. A layer would add a need and remove true findings. So K1 is a plain pattern rule.
+The first row decides it. The web layer writes stack traces to its log all the time, and that's the right place for them. So a layer alone can't be the rule: it still needs the response list to tell a log call from a response. Once the list is there, the layer only takes findings away, and the ones it takes away are real leaks in files the map leaves out. A layer would add a need and remove true findings. So H1 is a plain pattern rule.
 
 ### The caught error
 
@@ -88,7 +88,7 @@ A finding starts at the stack form, and its fingerprint holds the stack form's t
 
 **The exact shape, for the YAML.** The rule matches the stack form. In Java, C# and TypeScript, the stack form binds `$E` first (`$E.getStackTrace()`, `$E.StackTrace`, `$E.stack`, and the cast and optional forms), then has to be `inside` a response call (`stopBy: end`), which is `inside` a `catch` clause or handler whose binding is `$E` (`stopBy: end`). F2's YAML binds a name and checks it in a later part of an `all` in the same way. In Rust the macro text is matched with a `regex`, since a macro's content is loose tokens (limits-flags-and-sleeps.md, "One miss that applies to every rule"). TypeScript and TSX share one YAML, except the angle-bracket cast `(<T>e).stack`: the TSX grammar has no node for it, so it goes in a part of the YAML that only TypeScript reads (from general knowledge of the grammars).
 
-**Why Rust has a narrower form.** Rust has no `catch` and no stack trace on an error unless the code captures one. An error reaches a response in an `Err(..)` arm or in the one `IntoResponse` or `ResponseError` impl of an error type, so those are the places. The Display text of an error usually holds its message too, and K1 lets Display pass, as it lets the message pass in the other languages. What Debug adds is what the books warn about: `anyhow`'s Debug text is the whole chain of causes and the backtrace, and a derived Debug spells out the error's inner structure. What the pattern can't do is tie the Debug placeholder to the error, because the macro's content is tokens. Any Debug placeholder in a response in those places counts. That's the false alarm named below. The rule's words say "an error's stack trace or full text", not "the caught error's", so they stay true of the Rust form.
+**Why Rust has a narrower form.** Rust has no `catch` and no stack trace on an error unless the code captures one. An error reaches a response in an `Err(..)` arm or in the one `IntoResponse` or `ResponseError` impl of an error type, so those are the places. The Display text of an error usually holds its message too, and H1 lets Display pass, as it lets the message pass in the other languages. What Debug adds is what the books warn about: `anyhow`'s Debug text is the whole chain of causes and the backtrace, and a derived Debug spells out the error's inner structure. What the pattern can't do is tie the Debug placeholder to the error, because the macro's content is tokens. Any Debug placeholder in a response in those places counts. That's the false alarm named below. The rule's words say "an error's stack trace or full text", not "the caught error's", so they stay true of the Rust form.
 
 **Words.**
 
@@ -117,23 +117,23 @@ A finding starts at the stack form, and its fingerprint holds the stack form's t
 - **Rust: `{:#}`,** which writes the chain of causes, and any form inside a `json!` that isn't a Debug placeholder.
 - **Server configuration that turns stack traces on,** such as Spring's `server.error.include-stacktrace`. It isn't code.
 
-**C1 and K1 on one `catch`.** `catch (Exception e) { return Problem(e.ToString()); }` gets two findings. C1 `no-catch-all` says the `catch` takes every error, and K1 says the response leaks it. Each says a true thing, and the fix of one doesn't fix the other. An `allow` that names one covers that one only, as with R1 and C1 ([a catch of every error](catch-all.md)).
+**C1 and H1 on one `catch`.** `catch (Exception e) { return Problem(e.ToString()); }` gets two findings. C1 `no-catch-all` says the `catch` takes every error, and H1 says the response leaks it. Each says a true thing, and the fix of one doesn't fix the other. An `allow` that names one covers that one only, as with R1 and C1 ([a catch of every error](catch-all.md)).
 
-**Existing linters** (from general knowledge): CodeQL's `java/stack-trace-exposure`, `js/stack-trace-exposure` and `cs/information-exposure-through-exception` find the same leak by following data, so they see the variable and the helper that K1 misses, and need a build and a database. SonarQube's S4507 flags debug features left on. No common rule for Rust.
+**Existing linters** (from general knowledge): CodeQL's `java/stack-trace-exposure`, `js/stack-trace-exposure` and `cs/information-exposure-through-exception` find the same leak by following data, so they see the variable and the helper that H1 misses, and need a build and a database. SonarQube's S4507 flags debug features left on. No common rule for Rust.
 
 ## The `http` pack
 
 | Pack | For | Needs from the repository | Rules |
 |---|---|---|---|
-| `http` | a repository that serves HTTP responses: an API or pages | nothing | K1 (edition 1) |
+| `http` | a repository that serves HTTP responses: an API or pages | nothing | H1 (edition 1) |
 
-**The test for `core`.** The one sentence that every book-rules design uses: "`core` takes a rule whose subject is in most code of the languages it covers; a rule whose subject is one kind of system, such as a database, an HTTP server or a domain layer, goes in that system's pack." A subject in most code is errors, loops, waits, function signatures. That's the test [data access](data-access.md) applies to its `data` pack: in `core`, every repository with no database would meet its rules on trial, "with a note on every run until someone reviews it, for rules that can never find anything there". K1's subject is an HTTP server's error responses. A CLI, a library, a front end and proctor itself send none. So by the same test K1 goes in a pack of its own.
+**The test for `core`.** The one sentence that every book-rules design uses: "`core` takes a rule whose subject is in most code of the languages it covers; a rule whose subject is one kind of system, such as a database, an HTTP server or a domain layer, goes in that system's pack." A subject in most code is errors, loops, waits, function signatures. That's the test [data access](data-access.md) applies to its `database` pack: in `core`, every repository with no database would meet its rules on trial, "with a note on every run until someone reviews it, for rules that can never find anything there". H1's subject is an HTTP server's error responses. A CLI, a library, a front end and proctor itself send none. So by the same test H1 goes in a pack of its own.
 
 R7b `no-call-without-timeout` is in `core`, and also only finds anything in code that makes HTTP calls. It was put there before packs had this test. A rule never changes pack, so it stays, and this design doesn't take it as the precedent.
 
-**Why `http`, and not `api`.** A pack's name and its needs are fixed when the pack is made, and every later rule of the pack lives with both. K1's response list holds `render`, `Html(..)`, `Content` and `ContentResult`, so it covers pages that a server renders, which aren't an API. The research also uses `api` for a wider group of API-design candidates (versions, error formats), and [layers](layers.md) lists an `api` pack as out because "each needs facts this design doesn't hold yet, or a different kind of check". A pack named `api` that needs nothing would bind those later rules to needing nothing too. `http` promises what K1 is about, the responses a server sends, and leaves `api` and its "Out" row as they are. The pack needs nothing from the repository, as `core` doesn't, so `proctor packs` prints it with the fixed `found: nothing to set up`.
+**Why `http`, and not `api`.** A pack's name and its needs are fixed when the pack is made, and every later rule of the pack lives with both. H1's response list holds `render`, `Html(..)`, `Content` and `ContentResult`, so it covers pages that a server renders, which aren't an API. The research also uses `api` for a wider group of API-design candidates (versions, error formats), and [layers](layers.md) lists an `api` pack as out because "each needs facts this design doesn't hold yet, or a different kind of check". A pack named `api` that needs nothing would bind those later rules to needing nothing too. `http` promises what H1 is about, the responses a server sends, and leaves `api` and its "Out" row as they are. The pack needs nothing from the repository, as `core` doesn't, so `proctor packs` prints it with the fixed `found: nothing to set up`.
 
-A new pack starts at edition 1, so switching it on with `reviewed = 1` asks for K1 at once, with no trial. packs.md's advice holds: start the pack at `level = "report-only"` and read the findings first.
+A new pack starts at edition 1, so switching it on with `reviewed = 1` asks for H1 at once, with no trial. packs.md's advice holds: start the pack at `level = "report-only"` and read the findings first.
 
 ## What it finds today
 
@@ -145,11 +145,11 @@ Through the built binary, as the other rules are tested:
 
 1. **The example test** passes in Java, TypeScript, TSX, C# and Rust. Each stack form and each response call in the table has a marked line, and so does each kind of caught error: a `catch`, an `@ExceptionHandler` parameter, a C# `Exception` parameter, a `.catch(..)` callback, a four-parameter middleware, a `setErrorHandler` callback and a NestJS `@Catch` filter. TypeScript has a marked line for each cast and optional form, and TSX for each but the angle-bracket cast. Java has the bare `e` in `.body(e)` and in `.body(Map.of("error", e))`, and `e.printStackTrace(new PrintWriter(response.getOutputStream()))`. In Rust: an `Err(e)` arm, an `if let Err`, a `map_err` closure, an `IntoResponse` impl and a `ResponseError` impl, and a `format!` inside `json!`. Removing a form from a pattern fails the test, and the report shows one red run for each form.
 2. **Near misses:** each item of "Not flagged", with the three Java cases of the bare `e` and `System.out.println(ExceptionUtils.getStackTrace(e))`; one exception's stack trace copied to another (`wrapped.setStackTrace(cause.getStackTrace())`); a stack form of a name the `catch` didn't bind; a response call outside the `catch`; the words in a comment and in a string.
-3. `proctor check` with `[rules] no-stack-trace-in-response = "required"` on a copy of the bad examples reports every marked line with K1's words and exits 1.
-4. `catch (Exception e) { return Problem(e.ToString()); }` gives one C1 and one K1 finding. An `allow` that names K1 covers K1 only.
-5. `proctor explain no-stack-trace-in-response` prints `pack: http (edition 1); recommended level: required`. `proctor explain http` lists K1.
+3. `proctor check` with `[rules] no-stack-trace-in-response = "required"` on a copy of the bad examples reports every marked line with H1's words and exits 1.
+4. `catch (Exception e) { return Problem(e.ToString()); }` gives one C1 and one H1 finding. An `allow` that names H1 covers H1 only.
+5. `proctor explain no-stack-trace-in-response` prints `pack: http (edition 1); recommended level: required`. `proctor explain http` lists H1.
 6. `proctor packs` prints the `http` block, with `found: nothing to set up`, and its snapshot changes with it.
-7. **The speed guard** (`tests/rule_speed.rs`) reads the registry, so it runs K1 with no edit to its list. Its generated files hold today's shapes and no response call inside a `catch`, so K1's `inside … stopBy: end` walk would never be measured. Each generated file gains `catch` blocks with response calls that hold a stack form, at the guard's usual rate of one in each forty functions.
+7. **The speed guard** (`tests/rule_speed.rs`) reads the registry, so it runs H1 with no edit to its list. Its generated files hold today's shapes and no response call inside a `catch`, so H1's `inside … stopBy: end` walk would never be measured. Each generated file gains `catch` blocks with response calls that hold a stack form, at the guard's usual rate of one in each forty functions.
 
 ## Turning it on
 
@@ -159,9 +159,9 @@ Upgrade proctor on every machine and in CI first: an older proctor stops on `htt
 
 | # | Ticket | Depends on |
 |---|---|---|
-| 1 | **K1 `no-stack-trace-in-response`,** in Java, TypeScript, TSX, C# and Rust: the rule, its examples, its explanation, the `http` pack at edition 1 and its block in `proctor packs`, the speed guard's new shapes, tests 1 to 7, and a `### Consumer impact` entry in `CHANGELOG.md`: a new pack name, which an older proctor refuses, and a new block in `proctor packs` for scripts that read it | none |
+| 1 | **H1 `no-stack-trace-in-response`,** in Java, TypeScript, TSX, C# and Rust: the rule, its examples, its explanation, the `http` pack at edition 1 and its block in `proctor packs`, the speed guard's new shapes, tests 1 to 7, and a `### Consumer impact` entry in `CHANGELOG.md`: a new pack name, which an older proctor refuses, and a new block in `proctor packs` for scripts that read it | none |
 
-It can't be split by form. A form added after the first release arrives at the rule's level with no trial (packs.md, "The promise, exactly"), and K1 is `required`, so a later form could fail a build on the day of an upgrade. Every form ships in the one ticket. No ticket needs a new dependency.
+It can't be split by form. A form added after the first release arrives at the rule's level with no trial (packs.md, "The promise, exactly"), and H1 is `required`, so a later form could fail a build on the day of an upgrade. Every form ships in the one ticket. No ticket needs a new dependency.
 
 The coordinator makes these edits when the design is accepted:
 
@@ -170,9 +170,11 @@ The coordinator makes these edits when the design is accepted:
 
 ## Questions for the maintainer
 
-1. **K1 keyed on response calls, not on a layer?** Recommended: response calls (§ Why response calls). A layer can't tell a log call from a response, so it would need the list anyway, and then it would only remove real leaks. The other choice: a `web` role, as the research proposed.
-2. **K1's pack: a new pack, or `core`? And if a new pack, `http` or `api`?** The test above (a rule whose subject is one kind of system goes in that system's pack) is the one [data access](data-access.md) applies to `data`. Recommended: a new pack named `http`, by that test. Its cost is a pack of one rule. A pack name is permanent, so the name is part of the question (§ Why `http`, and not `api`). `http` says what K1 is about, the responses a server sends, pages too, and leaves layers.md's "Out" row for `api` alone. `api` is the research's name, and would reverse that row and fix "needs nothing" on the API-design rules that may join it later and need facts. The other choices: `api`; `web`, which reads as a layer, the thing K1 chose not to key on; or `core` at its next edition, as R7b is, which puts a trial note in front of every repository that sends no response.
-3. **K1's level: `required`?** Recommended: yes. The shape is narrow (a stack form of the caught name inside a response call), the books say "must not", and the harm is a leak to anyone who can make the endpoint fail. The other choice: `flagged`, because no repository has measured its false alarms yet, and a recommended level never changes.
-4. **K1 in Rust: the narrower form, or no pattern?** Recommended: the narrower form. `anyhow`'s Debug text in a response is the chain of causes and the backtrace. The cost is the false alarm of a Debug placeholder of something else in an error response. The other choice: no pattern, as C1, on the ground that Rust has no `catch`.
+**Ruled, 2026-12-26.** The maintainer took the recommended answer to each question, and named the new packs `database`, `complexity`, `http` and `domain-model`. The questions stay below as the record of what was asked. Nothing in this design is open.
+
+1. **H1 keyed on response calls, not on a layer?** Recommended: response calls (§ Why response calls). A layer can't tell a log call from a response, so it would need the list anyway, and then it would only remove real leaks. The other choice: a `web` role, as the research proposed.
+2. **H1's pack: a new pack, or `core`? And if a new pack, `http` or `api`?** The test above (a rule whose subject is one kind of system goes in that system's pack) is the one [data access](data-access.md) applies to `database`. Recommended: a new pack named `http`, by that test. Its cost is a pack of one rule. A pack name is permanent, so the name is part of the question (§ Why `http`, and not `api`). `http` says what H1 is about, the responses a server sends, pages too, and leaves layers.md's "Out" row for `api` alone. `api` is the research's name, and would reverse that row and fix "needs nothing" on the API-design rules that may join it later and need facts. The other choices: `api`; `web`, which reads as a layer, the thing H1 chose not to key on; or `core` at its next edition, as R7b is, which puts a trial note in front of every repository that sends no response.
+3. **H1's level: `required`?** Recommended: yes. The shape is narrow (a stack form of the caught name inside a response call), the books say "must not", and the harm is a leak to anyone who can make the endpoint fail. The other choice: `flagged`, because no repository has measured its false alarms yet, and a recommended level never changes.
+4. **H1 in Rust: the narrower form, or no pattern?** Recommended: the narrower form. `anyhow`'s Debug text in a response is the chain of causes and the backtrace. The cost is the false alarm of a Debug placeholder of something else in an error response. The other choice: no pattern, as C1, on the ground that Rust has no `catch`.
 5. **Where does Java's bare `e` count?** Recommended: only as a JSON body, in the four calls the table names, because that's where Jackson writes the stack. The other choice: leave the bare `e` out, and name it as missed.
-6. **The code K1** is a working name; the coordinator settles the codes of all the book-rules designs.
+6. **The code H1** is a working name; the coordinator settles the codes of all the book-rules designs.
