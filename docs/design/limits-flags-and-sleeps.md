@@ -200,7 +200,7 @@ The coordinator (the maintainer's lead agent, which alone may change these files
 ## Not in this design
 
 - R2, which needs a design of its own.
-- R7 for database queries without a page size, and retries without a maximum. Both depend on the library, so they need a per-repository list.
+- R7 for database queries without a page size, and retries without a maximum. Both are still out. The list of database calls that [data access](data-access.md) needed is built into proctor, one entry per library, as R7b's is.
 - HTTP libraries other than the four above.
 - F2 for booleans used later in the body.
 - F7 for a project's own sleep helpers.

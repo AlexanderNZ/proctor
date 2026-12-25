@@ -1,6 +1,6 @@
 # Design: rules that hold in one language (J1 to J5, CS1 to CS4, TS1 to TS3, RS1)
 
-Status: **proposed**, for the book-rules work (no issue yet). It adds no dependency.
+Status: **accepted** 2026-12-26, for the book-rules work ([overview](book-rules.md)). The maintainer took the recommended answer to each question (§ Questions for the maintainer) It adds no dependency.
 
 The strongest rules in the language books are about one language. `async void` exists only in C#. `wait` and `notify` are Java's. `String` as a type is TypeScript's trap, and the `// SAFETY:` proof is Rust's. proctor's rule is that a rule covers every supported language. About half of these rules could join under its existing exception, a language where the problem doesn't exist; the rest can't. This design proposes a policy that lets them in: each rule names its languages, gives a reason for each supported language it leaves out, and is put on trial only in a repository that has a file in one of its languages. Under that policy it designs thirteen rules: five for Java, four for C#, three for TypeScript and one for Rust. Two more, for Python, wait for a design that adds Python as a fifth language.
 
@@ -615,6 +615,8 @@ The coordinator makes these edits when the design is accepted:
 - **[The check engine](check-engine.md), § Explaining a rule.** The same.
 
 ## Questions for the maintainer
+
+**Ruled, 2026-12-26.** The maintainer took the recommended answer to each question, and named the new packs `database`, `complexity`, `http` and `domain-model`. The questions stay below as the record of what was asked. Nothing in this design is open.
 
 1. **The policy: how does a rule that holds in one language get in, and does proctor stay a tool of "language-agnostic" rules?** Every choice that lets these rules in changes foundations' first sentence to "programming rules, each in the languages where it holds".
    - **(a) A pack for each language** (`java`, `csharp`, `typescript`, `rust`), switched on by the repository. A repository chooses by language, a trial note names only its languages' rules, and a `found` line can count each language's files (with `needs: nothing`, and a `Found` variant that reads the pack's own languages, so there's one list). Costs: a pack is defined by its language, so its rules can't learn a second one, and the language edition of `java-imports.md` can't serve them. An idea that holds in two languages becomes two rules in two packs, with two slugs, two sets of words and two explanations: a second copy of one rule, which delegation.md § Review counts as a defect. The findings already hold several such ideas: equals and `hashCode`, throwing a generic `Exception`, losing an exception's cause, a lock without `finally` beside C#'s `Monitor.Enter`. And the `core` test of the book-rules designs puts a rule by its subject, not its language: under (a), V3 of [values and secrets](values-and-secrets.md), which holds in Java and C#, would be twins in two packs.

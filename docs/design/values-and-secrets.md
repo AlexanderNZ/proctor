@@ -1,6 +1,6 @@
 # Design: values and secrets (S1, V1, V2, V3)
 
-Status: **proposed**, for the book-rules work (no issue yet). It adds no dependency. Revised 2026-12-26 after a blind review and a second one: S1's level is argued from `proctor check` alone, because no hook runs a rule yet; each rule's pack is argued by one test, in line with [rules for one language](language-rules.md); test code becomes one repository list that adds to a default.
+Status: **accepted** 2026-12-26, for the book-rules work ([overview](book-rules.md)). The maintainer took the recommended answer to each question (§ Questions for the maintainer) It adds no dependency. Revised 2026-12-26 after a blind review and a second one: S1's level is argued from `proctor check` alone, because no hook runs a rule yet; each rule's pack is argued by one test, in line with [rules for one language](language-rules.md); test code becomes one repository list that adds to a default.
 
 Four values in code are wrong whatever the code around them does: a secret written into the source, a `null` where the caller was promised a collection, an exact comparison with a floating-point number, and an assertion that changes state. Each one is a shape in one file's syntax tree. This design adds a rule for each, all four to `core`, one edition each, so each arrives on trial in a repository that reviewed an earlier edition. Each rule names its languages, and gives a reason for each language it leaves out (§ The pack of each rule).
 
@@ -426,6 +426,8 @@ The coordinator makes these edits when the design is accepted:
 - **Other rules reading the test paths.** Data access's D2 flags test code and the TypeScript rules' TS3 points to `check.exclude`. Whether they should read the same list is for those designs.
 
 ## Questions for the maintainer
+
+**Ruled, 2026-12-26.** The maintainer took the recommended answer to each question, and named the new packs `database`, `complexity`, `http` and `domain-model`. The questions stay below as the record of what was asked. Nothing in this design is open.
 
 1. **The codes.** The coordinator settles them across the five designs; S1 and V1 to V3 are working names.
 

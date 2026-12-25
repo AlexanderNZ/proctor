@@ -76,14 +76,14 @@ New words:
 |---|---|
 | **Every other pack** | Each needs a design of its own. `layers` is next ([layers](layers.md)). An `event-sourcing` pack is deferred (§ Not in this design). The research also names `ddd`, `services`, `messaging`, `observability`, `api` and `containers` |
 | **Putting a rule's new language, or new form, on trial** | A pack gives a new *rule* a trial. An earlier draft did the same for a rule that learns a language. It was cut, because no rule designed so far learns a language after it ships. The cost is named in "A rule that arrives later". (Now in for Java in the `layers` pack, by a language edition: [Java imports](java-imports.md), accepted 2026-12-21.) |
-| `no-config-secret-in-code` | It's the research's top-ranked candidate, and it's a pattern rule. It needs its own argued design (a word list, placeholder values, test paths), as each rule in the limits design got. It depends on nothing here except a `core` pack to join, so it's a natural first rule to arrive in `core` *after* the pack exists |
+| `no-config-secret-in-code` | It's the research's top-ranked candidate, and it's a pattern rule. It needs its own argued design (a word list, placeholder values, test paths), as each rule in the limits design got. It depends on nothing here except a `core` pack to join, so it's a natural first rule to arrive in `core` *after* the pack exists. (Now designed as S1 `no-hardcoded-secret`, in `core`: [values and secrets](values-and-secrets.md), accepted 2026-12-26.) |
 | Packs that a repository defines itself | `[rules]` already lets a repository list any rules it likes |
 
 ## Packs
 
 ### What a pack is
 
-A pack is a list of rules that belong together, built into proctor. Every rule that a repository can switch on is in exactly one pack. (The three rules about `allow` comments can't be switched, so they're in none. As before, they apply whenever at least one rule runs. A rule **runs** when its level isn't `off`: by a `[rules]` line, by its pack, or on trial. A rule on trial that's waiting for configuration doesn't run.) The pack is part of the rule's own entry in the registry, next to two more facts: its recommended level, and the edition at which it joined. There's no second list to drift.
+A pack is a list of rules that belong together, built into proctor. Every rule that a repository can switch on is in exactly one pack. (The three rules about `allow` comments can't be switched, so they're in none. As before, they apply whenever at least one rule runs. A rule **runs** when its level isn't `off`: by a `[rules]` line, by its pack, or on trial. A rule on trial that's waiting for configuration doesn't run, and neither does one whose languages have no checked file in the repository.) The pack is part of the rule's own entry in the registry, next to two more facts: its recommended level, and the edition at which it joined. There's no second list to drift.
 
 | Pack | For | Needs from the repository | Rules in this design |
 |---|---|---|---|
@@ -93,7 +93,7 @@ A pack is a list of rules that belong together, built into proctor. Every rule t
 
 **How an edition gets its number.** The rules a pack is created with are edition 1. A ticket that adds a rule to a pack gives it the next number. A test fails unless each pack's editions run 1, 2, 3 with no gap, and each edition after the first holds exactly one rule. The check takes the registry as an argument, so a unit test can hand it a gap and a doubled edition. So the number never depends on when a release is cut. Two tickets that add a rule to the same pack at once can't both land: the second fails when the gates run again after its rebase.
 
-`proctor explain core` prints the pack: what it's for, what it needs, its edition, and each rule with its code, slug, recommended level and edition. `proctor explain <rule>` prints one line above the rule's explanation: `pack: core (edition 1); recommended level: required`. For one of the three `allow` rules, that line is `always on, in no pack`. Those facts come from the registry, so an explanation that states its level in prose, as the four rules of the limits design would, leaves it out: one fact, one place. The SARIF help is the same text as `explain`, so it gains the same lines. Pack names and rule slugs never clash; a test checks it.
+`proctor explain core` prints the pack: what it's for, what it needs, its edition, and each rule with its code, slug, recommended level and edition. `proctor explain <rule>` prints one line above the rule's explanation: `pack: core (edition 1); recommended level: required`. A pattern rule's line ends with its languages, as in `; languages: C#`, and so does its line in `proctor explain <pack>` ([rules for one language](language-rules.md)). For one of the three `allow` rules, that line is `always on, in no pack`. Those facts come from the registry, so an explanation that states its level in prose, as the four rules of the limits design would, leaves it out: one fact, one place. The SARIF help is the same text as `explain`, so it gains the same lines. Pack names and rule slugs never clash; a test checks it.
 
 ### Switching a pack on
 
@@ -139,6 +139,7 @@ If the new rule ran at its recommended level, an upgrade of proctor could turn a
 
 - **Later means on trial.** A rule whose edition is later than the pack's `reviewed` runs `report-only`. That's silent to the agent, isn't printed, and can't fail a build. Its findings go to the log.
 - **A rule on trial never stops the run.** Some packs need configuration, and a new rule can need something the repository hasn't written yet. Then the rule doesn't run, and a stderr line of its own, after the note below, says what it's waiting for: `proctor: <pack>: <slug> is on trial and isn't running yet; it needs <what>`. The design that adds such a rule writes the `<what>` and says when the need is met, or says that the rule waits without a line. A need that isn't met is an error only for a rule the repository asked for. No rule in `core` needs configuration, so this design promises the line and its words, and doesn't build it (§ The work).
+- **A rule on trial needs a file in one of its languages.** A rule on trial whose languages have no checked file in the repository doesn't run, and neither the note nor `proctor packs` lists it. It appears on trial with the first such file, while `reviewed` is below its edition ([rules for one language](language-rules.md) § The policy).
 - **proctor says so,** on stderr, once per run, with one line for each pack that has a rule on trial, in the order of the packs:
 
   ```
@@ -159,7 +160,7 @@ So the trial that the accepted designs ask for happens without anyone rememberin
 The same reasoning binds proctor's side:
 
 - **A rule never changes pack or edition, is never renamed and never leaves.** Any of those would switch it on or off in repositories that didn't ask, or turn a `[rules]` line into an error. A rule that's retired keeps its slug and finds nothing.
-- **A rule's recommended level never changes.** Up could fail a build, and down would weaken a check without a word. If one has to change, that's a change to this design first, and it says how repositories are told.
+- **A rule's recommended level never changes, nor does its default threshold ([size limits](size-limits.md)).** Up could fail a build, and down would weaken a check without a word; for a threshold the directions swap, and either way a repository's result would change with no edit of its own. If one has to change, that's a change to this design first, and it says how repositories are told.
 
 Three limits on mixing releases of proctor:
 
@@ -260,8 +261,12 @@ The coordinator (the maintainer's lead agent, which alone may change these files
 ## Not in this design
 
 - **The `layers` pack.** It's in [layers](layers.md), which builds on this design.
+- **The `database` pack.** It's in [data access](data-access.md).
+- **The `http` pack.** It's in [a stack trace in a response](stack-trace-in-response.md).
+- **The `domain-model` pack.** It's in [a layer's role, and M1](layer-keyed-rules.md).
+- **The `complexity` pack.** It's in [size limits](size-limits.md).
 - **An `event-sourcing` pack.** Deferred by the maintainer's decision. It needs a design of its own.
-- The other packs the research names, and `no-config-secret-in-code`.
+- The other packs the research names, and `no-config-secret-in-code`. (That candidate is now S1 `no-hardcoded-secret`: [values and secrets](values-and-secrets.md).)
 - A trial for a rule's new language or new form. (Java in the `layers` pack has one: [Java imports](java-imports.md).)
 - Packs that a repository defines itself.
 
