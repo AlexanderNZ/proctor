@@ -185,9 +185,9 @@ The finding starts at `synchronized`. The order matters (§ How a pattern ties t
 |---|---|
 | a `catch` of `InterruptedException` (alone, in a multi-catch, or as `java.lang.InterruptedException`) with no `throw` in its body, in a method with no call named `interrupt` | a body with any `throw`, also `throw new X(e)` |
 | an empty one, or one that only logs (R1 flags it too) | a call named `interrupt` anywhere in the method, such as `Thread.currentThread().interrupt()` in the `catch` or in a later `finally` |
-| | any `catch` in a class that `extends Thread` |
+| | a `catch` whose nearest class body is that of a class that `extends Thread`, or of `new Thread() { … }` |
 
-**The shape.** A `catch_clause` whose `catch_type` holds `InterruptedException`, whose body has no `throw_statement`, and whose nearest enclosing `method_declaration`, `constructor_declaration` or `lambda_expression` has no `method_invocation` named `interrupt`. Not flagged inside the `class_body` of a class whose superclass is `Thread`. The finding starts at `catch`, as R1's does.
+**The shape.** A `catch_clause` whose `catch_type` holds `InterruptedException`, whose body has no `throw_statement`, and whose nearest enclosing `method_declaration`, `constructor_declaration` or `lambda_expression` has no `method_invocation` named `interrupt`. Not flagged when the nearest enclosing `class_body` is that of a class whose superclass is `Thread` or `java.lang.Thread`, or of `new Thread() { … }`. Only the nearest class body counts: a nested class or an anonymous class inside a `Thread` subclass is judged by its own superclass, because its code can run on another thread, where the book's exception doesn't hold. The finding starts at `catch`, as R1's does.
 
 **Why.** JCIP 5.4 and 7.1.3: "General-purpose task and library code should never swallow interruption requests." The interrupt is how the code above asks this thread to stop. Catching it clears the flag, so unless the `catch` sets it again, nobody above can see it: "you must catch InterruptedException and restore the interrupted status by calling interrupt on the current thread, so that code higher up the call stack can see that an interrupt was issued".
 
@@ -197,15 +197,17 @@ The finding starts at `synchronized`. The order matters (§ How a pattern ties t
 
 - Summary: "a caught interrupt that isn't restored is lost, so the code that asked the thread to stop never learns it".
 - Message: "this `catch` swallows the interrupt, so the code that asked this thread to stop can't see it". Fix: "call `Thread.currentThread().interrupt()` in the `catch`, or rethrow".
-- Agent message: "this `catch` clears the thread's interrupt and doesn't restore it". Agent fix: "call `Thread.currentThread().interrupt()` in the `catch`, or rethrow the exception".
+- Agent message: "this `catch` clears the thread's interrupt and doesn't restore it". Agent fix: "call `Thread.currentThread().interrupt()` in the `catch`, or rethrow it". The agent text can't hold the word "exception", which is one of the words that offer a way out (`tests/agent_and_sarif.rs`), so the agent fix says "rethrow it".
 
-**False alarms, named:** a `Runnable` or loop that implements its thread's interruption policy without extending `Thread`. JCIP: "Only code that implements a thread's interruption policy may swallow an interruption request." The answer is to restore the interrupt anyway, which costs one line and is right on any thread.
+**False alarms, named:**
+
+- A `Runnable` or loop that implements its thread's interruption policy without extending `Thread`. JCIP: "Only code that implements a thread's interruption policy may swallow an interruption request." The answer is to restore the interrupt anyway, which costs one line and is right on any thread.
+- A `catch` that stores the exception and rethrows it later. Its body has no `throw`, so the rule flags it, though the interrupt isn't lost. The answer is to restore the interrupt too, or an `allow` that says where the rethrow is.
 
 **Missed, by design:**
 
 - A `catch (Exception e)` that takes an `InterruptedException` with everything else. That's C1's question.
 - A call named `interrupt` on another thread, which counts as a restore. The rule sees names, not receivers.
-- A `catch` that stores the exception and rethrows it later.
 
 **Other tools** (from general knowledge): SonarQube S2142, and an IntelliJ inspection.
 
@@ -231,7 +233,7 @@ The finding starts at `synchronized`. The order matters (§ How a pattern ties t
 
 - Summary: "a lock released outside a `finally` stays held when the code it guards throws".
 - Message: "this lock isn't released in a `finally`, so an exception leaves it held". Fix: "follow `lock()` with `try { … } finally { unlock(); }`".
-- Agent message: "an exception between `lock()` and `unlock()` leaves this lock held for good". Agent fix: "put the guarded code in a `try` right after `lock()`, and call `unlock()` in its `finally`; if another method releases this lock on purpose, say so in your report".
+- Agent message: "a throw between `lock()` and `unlock()` leaves this lock held for good". Agent fix: "put the guarded code in a `try` right after `lock()`, and call `unlock()` in its `finally`; if another method releases this lock on purpose, say so in your report". The agent text can't hold the word "exception", which is one of the words that offer a way out (`tests/agent_and_sarif.rs`), so the agent message says "a throw".
 
 **Allowed by the book:** a lock released in another method. Hand-over-hand and other non-block locking is what explicit locks are for. The answer is an `allow` that names the method that releases it.
 
