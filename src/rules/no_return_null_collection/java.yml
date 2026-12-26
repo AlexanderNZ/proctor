@@ -1,0 +1,73 @@
+# C16 no-return-null-collection, in Java: a `return` of `null`, or of a conditional with `null` as
+# one branch, in a method whose declared return type is an array, an `Optional`, a `Stream`, a
+# collection, or a `CompletableFuture` or `CompletionStage` of one of these. The words of a finding
+# are in rule.rs. The examples are the tests.
+#
+# The finding starts at `return`.
+#
+# A `return` belongs to the innermost function around it. The `stopBy` key of `inside` stops the
+# search at a lambda, at the method of an anonymous class or of a local class, and at a
+# constructor: the node where the search stops is judged too, so a method that is not in the table
+# stops it with no match, and a lambda, which has no declared type, is never judged.
+#
+# A method with `@Nullable` or `@CheckForNull` (any package) is exempt: the type says the caller
+# must check. A type annotation before the type (`@Nullable List<T>`) is read by the grammar as a
+# modifier of the method, so one test covers both. An annotated type argument
+# (`CompletableFuture<@Nullable List<T>>`) is an `annotated_type`, which no rule below names, so
+# it is never a collection type.
+#
+# A type is a collection type by the last part of its name, with or without type arguments or a
+# package: `List`, `List<T>`, `java.util.List<T>`. The regular expression anchors the name at both
+# ends, so `ListNode` and `Map.Entry` are not collection types.
+utils:
+  collection-type:
+    any:
+      - kind: array_type
+      - any:
+          - kind: type_identifier
+          - kind: scoped_type_identifier
+          - kind: generic_type
+        regex: ^(?:[A-Za-z0-9_$]+\s*\.\s*)*(?:Optional|OptionalInt|OptionalLong|OptionalDouble|Stream|Collection|Iterable|List|Set|SortedSet|NavigableSet|Map|SortedMap|NavigableMap|Queue|Deque|ArrayList|LinkedList|HashSet|LinkedHashSet|TreeSet|HashMap|LinkedHashMap|TreeMap)\s*(?:<|$)
+  returned-collection:
+    any:
+      - matches: collection-type
+      - kind: generic_type
+        regex: ^(?:[A-Za-z0-9_$]+\s*\.\s*)*(?:CompletableFuture|CompletionStage)\s*<
+        has:
+          kind: type_arguments
+          has:
+            matches: collection-type
+  nullable-annotation:
+    any:
+      - kind: marker_annotation
+      - kind: annotation
+    regex: ^@(?:[A-Za-z0-9_$]+\s*\.\s*)*(?:Nullable|CheckForNull)(?:[^A-Za-z0-9_$]|$)
+rule:
+  kind: return_statement
+  has:
+    any:
+      - kind: null_literal
+      - kind: ternary_expression
+        any:
+          - has:
+              field: consequence
+              kind: null_literal
+          - has:
+              field: alternative
+              kind: null_literal
+  inside:
+    kind: method_declaration
+    all:
+      - has:
+          field: type
+          matches: returned-collection
+      - not:
+          has:
+            kind: modifiers
+            has:
+              matches: nullable-annotation
+    stopBy:
+      any:
+        - kind: lambda_expression
+        - kind: method_declaration
+        - kind: constructor_declaration
