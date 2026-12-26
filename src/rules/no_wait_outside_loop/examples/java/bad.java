@@ -160,4 +160,25 @@ class Bad {
             });
         }
     }
+
+    // An enum body is not a class body: the stop is at its method and its constructor.
+    void waitInALocalEnumInALoop() {
+        for (Object item : items()) {
+            enum Gate {
+                OPEN;
+
+                Gate() {
+                    synchronized (this) {
+                        this.wait(1); // proctor: expect
+                    }
+                }
+
+                void pass() throws InterruptedException {
+                    synchronized (this) {
+                        this.wait(); // proctor: expect
+                    }
+                }
+            }
+        }
+    }
 }

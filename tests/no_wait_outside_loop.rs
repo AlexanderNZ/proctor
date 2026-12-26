@@ -31,7 +31,7 @@ const GOOD_JAVA: &str = "src/rules/no_wait_outside_loop/examples/java/good.java"
 // The line and column of each finding that a copy of the `bad` example gives. Each pair was
 // worked out by hand from the marked lines of the example: the line of the marker, and the
 // column of the word `wait`, which the finding starts at (not the receiver before it).
-const BAD_JAVA_PLACES: [(usize, usize); 18] = [
+const BAD_JAVA_PLACES: [(usize, usize); 20] = [
     (11, 9),
     (15, 9),
     (19, 9),
@@ -50,6 +50,8 @@ const BAD_JAVA_PLACES: [(usize, usize); 18] = [
     (134, 23),
     (147, 22),
     (158, 26),
+    (172, 30),
+    (178, 30),
 ];
 
 /// The concise output of C2 at `level`, at each of `places` (line, column) in `path`.
