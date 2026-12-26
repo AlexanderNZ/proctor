@@ -48,6 +48,11 @@ pub mod no_wait_outside_loop {
     pub mod rule;
 }
 
+pub mod no_unsafe_double_checked_locking {
+    //! C3 `no-unsafe-double-checked-locking`.
+    pub mod rule;
+}
+
 pub mod no_undeclared_layer_import {
     //! L1 `no-undeclared-layer-import`.
     pub mod rule;
@@ -299,6 +304,7 @@ pub static REGISTRY: &[RuleSpec] = &[
     no_call_without_timeout::rule::RULE,
     no_catch_all::rule::RULE,
     no_wait_outside_loop::rule::RULE,
+    no_unsafe_double_checked_locking::rule::RULE,
     no_undeclared_layer_import::rule::RULE,
     no_layer_cycle::rule::RULE,
     no_banned_package_import::rule::RULE,
@@ -739,6 +745,7 @@ mod tests {
                 ("no-call-without-timeout", "core", 1, "required"),
                 ("no-catch-all", "core", 2, "report-only"),
                 ("no-wait-outside-loop", "core", 3, "required"),
+                ("no-unsafe-double-checked-locking", "core", 4, "required"),
                 ("no-undeclared-layer-import", "layers", 1, "required"),
                 ("no-layer-cycle", "layers", 2, "required"),
                 ("no-banned-package-import", "layers", 3, "required"),

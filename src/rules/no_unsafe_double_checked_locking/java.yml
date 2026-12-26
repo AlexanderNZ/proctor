@@ -1,0 +1,97 @@
+# C3 no-unsafe-double-checked-locking, in Java: double-checked locking that assigns a
+# field the file declares without `volatile`. The words of a finding are in rule.rs.
+# The examples are the tests.
+#
+# The finding starts at `synchronized`. The name of the field is `$F`, and a
+# metavariable keeps the first value it binds, so the order of the parts matters
+# (docs/design/language-rules.md, "How a pattern ties two names"): each part is one
+# item of an explicit `all`, run in the order written. The assignment binds `$F`
+# first, and only then is the declaration looked for. With the declaration first,
+# `$F` would bind to the first field of the class that is not `volatile`, often a
+# `static final` logger, and nearly every real case would be missed.
+rule:
+  kind: synchronized_statement
+  all:
+    # 1. The lock is in the body of an `if` that compares something with `null`. The
+    #    `field` makes it the body, not the `else`, and a method, lambda or class body
+    #    ends the search.
+    - inside:
+        kind: if_statement
+        field: consequence
+        has:
+          field: condition
+          matches: null-check
+        stopBy:
+          any:
+            - kind: method_declaration
+            - kind: constructor_declaration
+            - kind: lambda_expression
+            - kind: class_body
+    # 2. The lock holds an `if` that compares with `null`, and the body of that `if`
+    #    assigns a field: `f = ...` or `this.f = ...`. A chain, `f = r = ...`, binds
+    #    its first target. This binds `$F`.
+    - has:
+        kind: if_statement
+        stopBy: end
+        all:
+          - has:
+              field: condition
+              matches: null-check
+          - has:
+              field: consequence
+              has:
+                kind: assignment_expression
+                stopBy: end
+                has:
+                  field: left
+                  any:
+                    - kind: identifier
+                      pattern: $F
+                    - kind: field_access
+                      all:
+                        - has:
+                            field: object
+                            kind: this
+                        - has:
+                            field: field
+                            kind: identifier
+                            pattern: $F
+    # 3. A class that declares `$F` with no `volatile` modifier. Only the fields of
+    #    the class itself are read: the `has` stops at the children of the body.
+    - inside:
+        kind: class_body
+        stopBy: end
+        has:
+          kind: field_declaration
+          all:
+            # Any declarator, not the `declarator` field: a field lookup reads the
+            # first one only, and `T a, f;` declares `f` second.
+            - has:
+                kind: variable_declarator
+                has:
+                  field: name
+                  kind: identifier
+                  pattern: $F
+            - not:
+                has:
+                  kind: modifiers
+                  has:
+                    regex: '^volatile$'
+
+utils:
+  # `(x == null)` or `(null == x)`: the condition of an `if`, with its parentheses.
+  null-check:
+    kind: parenthesized_expression
+    has:
+      kind: binary_expression
+      all:
+        - has:
+            field: operator
+            regex: '^==$'
+        - any:
+            - has:
+                field: right
+                kind: null_literal
+            - has:
+                field: left
+                kind: null_literal
