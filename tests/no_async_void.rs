@@ -337,6 +337,10 @@ fn an_event_handler_gives_no_finding() {
         "object sender, RoutedPropertyChangedEventArgs<double> e",
         "object sender, System.Data.DataEventArgs<string> e",
         "object sender, DataEventArgs<string>? e",
+        "object sender, global::EventArgs e",
+        "object sender, global::ClickEventArgs e",
+        "object sender, global::DataEventArgs<string> e",
+        "object sender, global::ClickEventArgs? e",
     ] {
         assert_clean(&class_with(&format!(
             "    private async void OnClick({parameters})\n    {{\n        await Task.Delay(1);\n    }}"
@@ -362,6 +366,8 @@ fn a_method_that_is_nearly_an_event_handler_is_a_finding() {
         "object sender, Wrapper<EventArgs> wrapper",
         "object sender, System.Wrapper<EventArgs> wrapper",
         "object sender, Wrapper<EventArgs>? wrapper",
+        "object sender, global::Wrapper<EventArgs> wrapper",
+        "object sender, global::EventArgsFactory factory",
         "",
     ] {
         assert_one_finding(

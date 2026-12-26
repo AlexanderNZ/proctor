@@ -84,13 +84,23 @@ utils:
         has:
           kind: identifier
           regex: 'EventArgs$'
+      # A qualifier is a `qualified_name` (`System.EventArgs`) or an `alias_qualified_name`
+      # (`global::EventArgs`). The field `name` is the last name in both.
       - kind: qualified_name
         has:
           field: name
-          any:
-            - kind: identifier
-              regex: 'EventArgs$'
-            - kind: generic_name
-              has:
-                kind: identifier
-                regex: 'EventArgs$'
+          matches: last-name-event-args
+      - kind: alias_qualified_name
+        has:
+          field: name
+          matches: last-name-event-args
+
+  # The last name of a qualified type: an identifier or a generic name that ends in `EventArgs`.
+  last-name-event-args:
+    any:
+      - kind: identifier
+        regex: 'EventArgs$'
+      - kind: generic_name
+        has:
+          kind: identifier
+          regex: 'EventArgs$'

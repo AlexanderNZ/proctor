@@ -56,6 +56,11 @@ public class Good
         await Task.Delay(1);
     }
 
+    private async void OnGlobalQualifiedType(object sender, global::EventArgs e)
+    {
+        await Task.Delay(1);
+    }
+
     private async void OnNullableArgs(object sender, MyEventArgs? e)
     {
         await Task.Delay(1);
