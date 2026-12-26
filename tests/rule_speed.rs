@@ -264,6 +264,51 @@ fn typescript_unit(index: usize, flagged: bool, jsx: bool) -> String {
         .unwrap();
     }
     text.push_str(&typescript_wrapper_unit(index, flagged));
+    text.push_str(&typescript_return_type_unit(index, flagged));
+    text
+}
+
+/// A TypeScript class and many functions with written return types, for C12 `no-any-return-type`.
+/// The return type of each one is a near miss: `unknown`, `Promise<unknown>`, `any[]`,
+/// `Promise<any[]>`, `Record<string, any>`, or a function type that returns `any`, and a parameter
+/// or a property of type `any` sits beside it. Each function has a name, so the rule tests the
+/// return type of the function for many names. When `flagged`, the unit also holds functions,
+/// methods, signatures and arrow functions that return `any` or `Promise<any>`.
+fn typescript_return_type_unit(index: usize, flagged: bool) -> String {
+    let mut text = format!("export class Reader{index} {{\n  payload: any = null;\n\n");
+    for member in 0..30 {
+        write!(
+            text,
+            "  read{member}(key: any, tags: any[]): unknown {{\n    return key;\n  }}\n\n  async load{member}(): Promise<unknown> {{\n    return [];\n  }}\n\n  rows{member}(): Record<string, any> {{\n    return {{}};\n  }}\n\n  later{member}(): () => any {{\n    return () => 1;\n  }}\n\n"
+        )
+        .unwrap();
+    }
+    text.push_str("}\n\n");
+    for member in 0..30 {
+        write!(
+            text,
+            "export function list{index}x{member}(input: any): any[] {{\n  return [input];\n}}\n\nexport const arrow{index}x{member} = async (input: any): Promise<any[]> => [input];\n\nexport type Handler{index}x{member} = (event: any) => any;\n\n"
+        )
+        .unwrap();
+    }
+    if flagged {
+        writeln!(text, "export abstract class Source{index} {{").unwrap();
+        for member in 0..20 {
+            write!(
+                text,
+                "  next{member}(key: string): any {{\n    return key;\n  }}\n\n  abstract more{member}(): Promise<any>;\n\n"
+            )
+            .unwrap();
+        }
+        text.push_str("}\n\n");
+        for member in 0..20 {
+            write!(
+                text,
+                "export function parse{index}x{member}(text: string): any {{\n  return JSON.parse(text);\n}}\n\nexport const load{index}x{member} = async (id: string): Promise<any> => fetch(id);\n\nexport interface Port{index}x{member} {{\n  read(): any;\n}}\n\n"
+            )
+            .unwrap();
+        }
+    }
     text
 }
 

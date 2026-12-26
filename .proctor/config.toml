@@ -2,7 +2,7 @@
 # The core pack turns on every rule at its recommended level (docs/design/packs.md).
 
 [packs]
-core = { level = "required", reviewed = 12 }
+core = { level = "required", reviewed = 13 }
 
 [check]
 # The example files of each rule are the rule's tests: `bad` files break the
