@@ -848,6 +848,16 @@ const ONE_FINDING_SARIF: &str = r#"{
             },
             {
               "help": {
+                "markdown": "@explain:no-object-literal-assertion@",
+                "text": "@explain:no-object-literal-assertion@"
+              },
+              "id": "no-object-literal-assertion",
+              "shortDescription": {
+                "text": "a type assertion on a literal stops the type checker from checking it"
+              }
+            },
+            {
+              "help": {
                 "markdown": "@explain:no-undeclared-layer-import@",
                 "text": "@explain:no-undeclared-layer-import@"
               },
