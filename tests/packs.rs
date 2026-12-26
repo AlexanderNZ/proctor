@@ -15,7 +15,7 @@ use assert_fs::TempDir;
 use assert_fs::prelude::*;
 
 /// The block of `core`, up to its `here` line. The `found` line and the closing line follow.
-const CORE_HEAD: &str = "core (edition 7): any code in a supported language\n  needs: nothing\n";
+const CORE_HEAD: &str = "core (edition 8): any code in a supported language\n  needs: nothing\n";
 
 /// The `found` line of `core`, the block of `layers` when it is off, and the closing line of the
 /// output, as the designs give them (docs/design/layers.md, "The `layers` pack").
@@ -141,7 +141,7 @@ fn core_is_off_with_a_proctor_folder_that_has_no_configuration_file() {
 #[test]
 fn the_output_is_exactly_the_text_of_the_design() {
     let expected = "\
-core (edition 7): any code in a supported language
+core (edition 8): any code in a supported language
   needs: nothing
   here: on, level required, reviewed 1
   found: nothing to set up
@@ -163,7 +163,7 @@ A maintainer switches a pack on in .proctor/config.toml. proctor never does. An 
 #[test]
 fn the_layers_block_comes_after_core_with_its_here_line_and_nothing_found_in_an_empty_repository() {
     let expected = "\
-core (edition 7): any code in a supported language
+core (edition 8): any code in a supported language
   needs: nothing
   here: off
   found: nothing to set up
@@ -382,14 +382,14 @@ fn several_named_rules_are_in_the_order_of_the_registry_with_the_level_each_line
 
 #[test]
 fn a_reviewed_ahead_of_this_proctor_is_printed_as_the_file_has_it() {
-    let config = "[packs]\ncore = { level = \"flagged\", reviewed = 8 }\n";
+    let config = "[packs]\ncore = { level = \"flagged\", reviewed = 9 }\n";
 
     let output = Repo::with_config(config).packs();
 
     assert_eq!(output.status.code(), Some(0));
     assert_eq!(
         stdout(&output),
-        core_output("on, level flagged, reviewed 8")
+        core_output("on, level flagged, reviewed 9")
     );
     // The command has one output: the note of `check` about this goes to no stream here.
     assert_eq!(stderr(&output), "");

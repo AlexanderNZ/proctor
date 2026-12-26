@@ -3,7 +3,7 @@
 //! user's repository. F7 once took 66 of 69 seconds on a large monorepo, and no test noticed.
 //!
 //! For each language, the test writes one large generated file. The file holds the shapes that the
-//! rules read: imports, calls, `try` and `catch`, loops, `wait` calls, lazy fields behind `synchronized` blocks, `catch` of an interrupt in long methods, `lock()` statements in a file that imports a lock, classes with many members and an `equals` method, functions with a flag argument and calls
+//! rules read: imports, calls, `try` and `catch`, loops, `wait` calls, lazy fields behind `synchronized` blocks, `catch` of an interrupt in long methods, `lock()` statements in a file that imports a lock, classes with many members and an `equals` method, `async` methods with long parameter lists, functions with a flag argument and calls
 //! that pause. Then it runs `proctor check` with one rule on, for each rule that has a pattern in
 //! that language, and compares the time of each rule with the median time of the rules on the same
 //! file. The rules come from the registry and the languages from the rule's own list, so a rule or
@@ -266,10 +266,47 @@ fn typescript_unit(index: usize, flagged: bool, jsx: bool) -> String {
     text
 }
 
+/// A C# class with many `async` methods, for C7 `no-async-void`. The `async void` methods have
+/// parameter lists of up to ten parameters, so the check of the event-handler shape counts them.
+/// The near misses are `async Task` methods, event handlers, an override and local functions. When
+/// `flagged`, the class also holds `async void` methods that are not event handlers.
+fn csharp_async_unit(index: usize, flagged: bool) -> String {
+    let mut text = format!("class Async{index}\n{{\n");
+    for member in 0..30 {
+        let parameters = (0..member % 10)
+            .map(|parameter| format!("int p{parameter}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        write!(
+            text,
+            "    async Task Task{member}({parameters})\n    {{\n        await Step{member}();\n        async void Local{member}(object sender, EventArgs e)\n        {{\n            await Step{member}();\n        }}\n    }}\n\n    async void OnEvent{member}(object sender, EventArgs e)\n    {{\n        await Step{member}();\n    }}\n\n    override async void Over{member}()\n    {{\n        await Step{member}();\n    }}\n\n"
+        )
+        .unwrap();
+    }
+    if flagged {
+        for member in 0..10 {
+            let parameters = (0..member)
+                .map(|parameter| format!("int p{parameter}"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            write!(
+                text,
+                "    async void Flagged{member}({parameters})\n    {{\n        await Step{member}();\n        async void Local({parameters})\n        {{\n            await Step{member}();\n        }}\n    }}\n\n"
+            )
+            .unwrap();
+        }
+    }
+    text.push_str("}\n\n");
+    text
+}
+
 fn csharp_unit(index: usize, flagged: bool) -> String {
-    let mut text = format!(
+    let mut text = csharp_async_unit(index, flagged);
+    write!(
+        text,
         "class Step{index}\n{{\n    string Run(string path)\n    {{\n        var value = Compute({index});\n        Render(value, path);\n        Log(\"step {index}\");\n        try\n        {{\n            File.Delete(path);\n        }}\n        catch (IOException e)\n        {{\n            Handle(e);\n        }}\n        for (var attempt = 0; attempt < 3; attempt++)\n        {{\n            Retry(attempt);\n        }}\n        return value;\n    }}\n}}\n\n"
-    );
+    )
+    .unwrap();
     if flagged {
         write!(
             text,

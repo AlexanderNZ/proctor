@@ -408,10 +408,7 @@ fn a_method_with_an_expression_body_is_a_finding() {
 fn a_rules_line_in_a_repository_with_no_csharp_file_gives_exit_0_no_error_and_no_note() {
     let repo = Repo::with_rules(C7_REQUIRED);
     repo.track("src/lib.rs", "pub fn f() {}\n");
-    repo.track(
-        "src/Order.java",
-        "class Order {\n    void save() {}\n}\n",
-    );
+    repo.track("src/Order.java", "class Order {\n    void save() {}\n}\n");
     repo.track(
         "src/view.ts",
         "export async function save(): Promise<void> {}\n",
@@ -459,10 +456,7 @@ fn with_core_reviewed_at_8_the_async_void_is_a_finding_at_the_level_of_the_pack_
     let output = repo.check(&[]);
 
     assert_eq!(output.status.code(), Some(1));
-    assert_eq!(
-        stdout(&output),
-        c7_line("required", "src/Orders.cs", 5, 23)
-    );
+    assert_eq!(stdout(&output), c7_line("required", "src/Orders.cs", 5, 23));
     assert_eq!(notes(&output), "");
 }
 
@@ -474,10 +468,7 @@ fn a_rules_line_beats_the_trial_and_the_note_stops_listing_the_rule() {
     let output = repo.check(&[]);
 
     assert_eq!(output.status.code(), Some(1));
-    assert_eq!(
-        stdout(&output),
-        c7_line("required", "src/Orders.cs", 5, 23)
-    );
+    assert_eq!(stdout(&output), c7_line("required", "src/Orders.cs", 5, 23));
     assert_eq!(notes(&output), "");
 }
 

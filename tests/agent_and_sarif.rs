@@ -788,6 +788,16 @@ const ONE_FINDING_SARIF: &str = r#"{
             },
             {
               "help": {
+                "markdown": "@explain:no-async-void@",
+                "text": "@explain:no-async-void@"
+              },
+              "id": "no-async-void",
+              "shortDescription": {
+                "text": "an `async void` method can't be awaited, so its errors reach no caller"
+              }
+            },
+            {
+              "help": {
                 "markdown": "@explain:no-undeclared-layer-import@",
                 "text": "@explain:no-undeclared-layer-import@"
               },
