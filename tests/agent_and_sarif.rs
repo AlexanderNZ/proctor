@@ -748,6 +748,16 @@ const ONE_FINDING_SARIF: &str = r#"{
             },
             {
               "help": {
+                "markdown": "@explain:no-unsafe-double-checked-locking@",
+                "text": "@explain:no-unsafe-double-checked-locking@"
+              },
+              "id": "no-unsafe-double-checked-locking",
+              "shortDescription": {
+                "text": "double-checked locking on a field that isn't `volatile` can hand out an object before it's built"
+              }
+            },
+            {
+              "help": {
                 "markdown": "@explain:no-undeclared-layer-import@",
                 "text": "@explain:no-undeclared-layer-import@"
               },

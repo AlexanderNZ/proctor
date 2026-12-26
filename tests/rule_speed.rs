@@ -3,7 +3,7 @@
 //! user's repository. F7 once took 66 of 69 seconds on a large monorepo, and no test noticed.
 //!
 //! For each language, the test writes one large generated file. The file holds the shapes that the
-//! rules read: imports, calls, `try` and `catch`, loops, `wait` calls, functions with a flag argument and calls
+//! rules read: imports, calls, `try` and `catch`, loops, `wait` calls, lazy fields behind `synchronized` blocks, functions with a flag argument and calls
 //! that pause. Then it runs `proctor check` with one rule on, for each rule that has a pattern in
 //! that language, and compares the time of each rule with the median time of the rules on the same
 //! file. The rules come from the registry and the languages from the rule's own list, so a rule or
@@ -102,10 +102,40 @@ fn rust_unit(index: usize, flagged: bool) -> String {
     text
 }
 
-fn java_unit(index: usize, flagged: bool) -> String {
+/// A Java class with many fields and many `synchronized` blocks, for C3
+/// `no-unsafe-double-checked-locking`: the rule looks for the declaration of a field in the
+/// class that holds the lock, and the cost of that search grows with the fields of the class.
+/// Each lock is a near miss: its field is `volatile`, or its check is not a `null` check. When
+/// `flagged`, the class also holds one double-checked lock on a field that is not `volatile`.
+fn java_lazy_unit(index: usize, flagged: bool) -> String {
     let mut text = format!(
-        "class Step{index} {{\n    String run(Path path) {{\n        String value = compute({index});\n        render(value, path);\n        log(\"step {index}\");\n        try {{\n            Files.delete(path);\n        }} catch (IOException e) {{\n            handle(e);\n        }}\n        for (int attempt = 0; attempt < 3; attempt++) {{\n            retry(attempt);\n        }}\n        synchronized (this) {{\n            while (!ready({index})) {{\n                wait();\n            }}\n        }}\n        return value;\n    }}\n}}\n\n"
+        "class Lazy{index} {{\n    private static final Logger LOG = Logger.getLogger(\"lazy{index}\");\n"
     );
+    for field in 0..12 {
+        writeln!(text, "    private int plain{field};").unwrap();
+    }
+    text.push_str("    private volatile Helper safe;\n    private Helper plainLazy;\n    private boolean ready;\n\n");
+    for block in 0..4 {
+        write!(
+            text,
+            "    Helper safe{block}() {{\n        if (safe == null) {{\n            synchronized (this) {{\n                if (safe == null) {{\n                    safe = new Helper();\n                }}\n            }}\n        }}\n        return safe;\n    }}\n\n    void flag{block}() {{\n        if (!ready) {{\n            synchronized (this) {{\n                ready = true;\n            }}\n        }}\n    }}\n\n"
+        )
+        .unwrap();
+    }
+    if flagged {
+        text.push_str(
+            "    Helper unsafe() {\n        if (plainLazy == null) {\n            synchronized (this) {\n                if (plainLazy == null) {\n                    plainLazy = new Helper();\n                }\n            }\n        }\n        return plainLazy;\n    }\n",
+        );
+    }
+    text.push_str("}\n\n");
+    text
+}
+
+fn java_unit(index: usize, flagged: bool) -> String {
+    let mut text = java_lazy_unit(index, flagged);
+    text.push_str(&format!(
+        "class Step{index} {{\n    String run(Path path) {{\n        String value = compute({index});\n        render(value, path);\n        log(\"step {index}\");\n        try {{\n            Files.delete(path);\n        }} catch (IOException e) {{\n            handle(e);\n        }}\n        for (int attempt = 0; attempt < 3; attempt++) {{\n            retry(attempt);\n        }}\n        synchronized (this) {{\n            while (!ready({index})) {{\n                wait();\n            }}\n        }}\n        return value;\n    }}\n}}\n\n"
+    ));
     if flagged {
         write!(
             text,
