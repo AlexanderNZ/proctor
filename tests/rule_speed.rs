@@ -133,9 +133,11 @@ fn java_lazy_unit(index: usize, flagged: bool) -> String {
 
 fn java_unit(index: usize, flagged: bool) -> String {
     let mut text = java_lazy_unit(index, flagged);
-    text.push_str(&format!(
+    write!(
+        text,
         "class Step{index} {{\n    String run(Path path) {{\n        String value = compute({index});\n        render(value, path);\n        log(\"step {index}\");\n        try {{\n            Files.delete(path);\n        }} catch (IOException e) {{\n            handle(e);\n        }}\n        for (int attempt = 0; attempt < 3; attempt++) {{\n            retry(attempt);\n        }}\n        synchronized (this) {{\n            while (!ready({index})) {{\n                wait();\n            }}\n        }}\n        return value;\n    }}\n}}\n\n"
-    ));
+    )
+    .unwrap();
     if flagged {
         write!(
             text,
