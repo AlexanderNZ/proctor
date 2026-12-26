@@ -1,0 +1,63 @@
+# C17 no-float-literal-equality, in TypeScript and TSX: `==`, `!=`, `===` or `!==` with a number
+# literal written with a `.` or an exponent, other than zero, on one side. TypeScript and TSX read
+# this one file: the grammars give the same node kinds for what it matches. The words of a finding
+# are in rule.rs. The examples are the tests.
+#
+# The finding starts at the comparison. The literal may be negated (`-0.5`, a `unary_expression`)
+# or in parentheses, to three levels. A literal whose digits are all zero is never flagged.
+#
+# A `number` is a float when its text has a `.`, or an exponent after decimal digits. So an
+# integer (`3`), a hex, binary or octal literal (`0xE`, `0b1`) and a `bigint` (`10n`) are not
+# flagged: a literal written as `3` says the code means a whole number, which a double holds
+# exactly. The second regex asks for a digit that is not zero in the digits before any exponent:
+# `0.0`, `0.`, `.0` and `0e5` are not flagged.
+utils:
+  float-literal:
+    any:
+      - kind: number
+        all:
+          - regex: '^(?:[0-9_]*\.[0-9_]*|[0-9_]+[eE][+-]?[0-9_]+)(?:[eE][+-]?[0-9_]+)?$'
+          - regex: '^[0-9_.]*[1-9]'
+  operand-1:
+    any:
+      - matches: float-literal
+      - kind: parenthesized_expression
+        has:
+          matches: float-literal
+      - kind: unary_expression
+        regex: '^-'
+        has:
+          matches: float-literal
+  operand-2:
+    any:
+      - matches: operand-1
+      - kind: parenthesized_expression
+        has:
+          matches: operand-1
+      - kind: unary_expression
+        regex: '^-'
+        has:
+          matches: operand-1
+  operand-3:
+    any:
+      - matches: operand-2
+      - kind: parenthesized_expression
+        has:
+          matches: operand-2
+      - kind: unary_expression
+        regex: '^-'
+        has:
+          matches: operand-2
+rule:
+  kind: binary_expression
+  all:
+    - has:
+        field: operator
+        regex: '^(?:==|!=|===|!==)$'
+    - any:
+        - has:
+            field: left
+            matches: operand-3
+        - has:
+            field: right
+            matches: operand-3

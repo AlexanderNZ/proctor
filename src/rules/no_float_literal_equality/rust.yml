@@ -1,0 +1,64 @@
+# C17 no-float-literal-equality, in Rust: `==` or `!=` with a floating-point literal, other than
+# zero, on one side. The words of a finding are in rule.rs. The examples are the tests.
+#
+# The finding starts at the comparison. The literal may be negated (`-0.5`, a `negative_literal`)
+# or in parentheses, to three levels. A literal whose digits are all zero is never flagged.
+#
+# A literal is a `float_literal` (`0.1`, `1.`, `2.5e3`, `1.5_f32`), or an `integer_literal` that
+# ends in `f32` or `f64` (`1f64`): the grammar reads that as an integer with a suffix. The first
+# regex asks for a digit from 1 to 9 before any exponent or suffix, so `0.0`, `0.`, `0e0` and
+# `0.0_f64` are not flagged. A hex, binary or octal integer starts with `0x`, `0b` or `0o`, so the
+# `f32` of `0x1f32` is not a suffix.
+utils:
+  float-literal:
+    any:
+      - kind: float_literal
+        regex: '^[0-9_.]*[1-9]'
+      - kind: integer_literal
+        regex: '^[0-9_]*[1-9][0-9_]*f(?:32|64)$'
+  operand-1:
+    any:
+      - matches: float-literal
+      - kind: negative_literal
+        has:
+          matches: float-literal
+      - kind: parenthesized_expression
+        has:
+          matches: float-literal
+      - kind: unary_expression
+        regex: '^-'
+        has:
+          matches: float-literal
+  operand-2:
+    any:
+      - matches: operand-1
+      - kind: parenthesized_expression
+        has:
+          matches: operand-1
+      - kind: unary_expression
+        regex: '^-'
+        has:
+          matches: operand-1
+  operand-3:
+    any:
+      - matches: operand-2
+      - kind: parenthesized_expression
+        has:
+          matches: operand-2
+      - kind: unary_expression
+        regex: '^-'
+        has:
+          matches: operand-2
+rule:
+  kind: binary_expression
+  all:
+    - has:
+        field: operator
+        regex: '^(?:==|!=)$'
+    - any:
+        - has:
+            field: left
+            matches: operand-3
+        - has:
+            field: right
+            matches: operand-3
