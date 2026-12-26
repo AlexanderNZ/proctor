@@ -246,6 +246,14 @@ fn notes(output: &Output) -> String {
     lines.iter().flat_map(|line| [*line, "\n"]).collect()
 }
 
+/// The note when `reviewed` is `reviewed` and a Rust file puts C14 `no-unsafe-without-safety-comment`
+/// (edition 15) on trial: it names that rule alone.
+fn rust_trial_note(reviewed: u32) -> String {
+    format!(
+        "proctor: core is at edition 15 and you reviewed edition {reviewed}. On trial, running report-only: no-unsafe-without-safety-comment. See its findings with `proctor check --include-report-only`, then set packs.core.reviewed = 15\n"
+    )
+}
+
 fn example(file: &str) -> String {
     fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(file)).unwrap()
 }
@@ -590,10 +598,10 @@ fn a_rules_line_in_a_repository_with_no_typescript_file_gives_exit_0_no_error_an
 
 /// The note when `reviewed` is 11: C11, C12 and C13 are on trial, and `reviewed` moves to 14. A
 /// TypeScript file puts both on trial.
-const TRIAL_NOTE: &str = "proctor: core is at edition 14 and you reviewed edition 11. On trial, running report-only: no-object-wrapper-types, no-any-return-type, no-object-literal-assertion. See its findings with `proctor check --include-report-only`, then set packs.core.reviewed = 14\n";
+const TRIAL_NOTE: &str = "proctor: core is at edition 15 and you reviewed edition 11. On trial, running report-only: no-object-wrapper-types, no-any-return-type, no-object-literal-assertion. See its findings with `proctor check --include-report-only`, then set packs.core.reviewed = 15\n";
 
 /// The note when `reviewed` is 11 and a `[rules]` line names C11: C12 and C13 are on trial.
-const TRIAL_NOTE_C12_AND_C13: &str = "proctor: core is at edition 14 and you reviewed edition 11. On trial, running report-only: no-any-return-type, no-object-literal-assertion. See its findings with `proctor check --include-report-only`, then set packs.core.reviewed = 14\n";
+const TRIAL_NOTE_C12_AND_C13: &str = "proctor: core is at edition 15 and you reviewed edition 11. On trial, running report-only: no-any-return-type, no-object-literal-assertion. See its findings with `proctor check --include-report-only`, then set packs.core.reviewed = 15\n";
 
 #[test]
 fn with_core_reviewed_at_11_the_type_is_not_printed_the_note_names_the_rule_and_include_report_only_prints_it()
@@ -649,9 +657,11 @@ fn in_a_repository_with_only_rust_java_and_csharp_files_the_rule_is_not_on_trial
     let packs = repo.run("packs", &[]);
 
     assert_eq!(check.status.code(), Some(0), "{}", stderr(&check));
-    assert_eq!(notes(&check), "");
+    assert_eq!(notes(&check), rust_trial_note(11));
     assert!(
-        stdout(&packs).contains("  here: on, level required, reviewed 11\n"),
+        stdout(&packs).contains(
+            "  here: on, level required, reviewed 11; on trial: no-unsafe-without-safety-comment\n"
+        ),
         "{}",
         stdout(&packs)
     );
@@ -661,7 +671,7 @@ fn in_a_repository_with_only_rust_java_and_csharp_files_the_rule_is_not_on_trial
 fn the_first_committable_typescript_file_puts_the_rule_on_trial_on_the_next_run() {
     let repo = Repo::with_core_reviewed(11, "");
     repo.track("src/lib.rs", "pub fn f() {}\n");
-    assert_eq!(notes(&repo.check(&[])), "");
+    assert_eq!(notes(&repo.check(&[])), rust_trial_note(11));
 
     repo.dir
         .child("src/view.ts")
@@ -671,14 +681,17 @@ fn the_first_committable_typescript_file_puts_the_rule_on_trial_on_the_next_run(
     let packs = repo.run("packs", &[]);
 
     assert_eq!(check.status.code(), Some(0), "{}", stderr(&check));
-    assert_eq!(notes(&check), TRIAL_NOTE);
+    assert_eq!(
+        notes(&check),
+        TRIAL_NOTE.replace(". See its", ", no-unsafe-without-safety-comment. See its")
+    );
     assert_eq!(
         stdout(&check),
         c11_line("report-only", "src/view.ts", 4, 21)
     );
     assert!(
         stdout(&packs).contains(
-            "  here: on, level required, reviewed 11; on trial: no-object-wrapper-types, no-any-return-type, no-object-literal-assertion\n"
+            "  here: on, level required, reviewed 11; on trial: no-object-wrapper-types, no-any-return-type, no-object-literal-assertion, no-unsafe-without-safety-comment\n"
         ),
         "{}",
         stdout(&packs)
@@ -723,7 +736,7 @@ fn explain_prints_the_pack_edition_level_and_languages_and_names_each_language_i
 fn explain_core_lists_the_rule_at_edition_12_with_its_languages() {
     let text = explain("core");
 
-    assert!(text.starts_with("core (edition 14): "), "{text}");
+    assert!(text.starts_with("core (edition 15): "), "{text}");
     assert!(
         text.contains(
             "  C11 no-object-wrapper-types: recommended level required, edition 12; languages: TypeScript, TSX\n"

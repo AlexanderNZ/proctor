@@ -111,9 +111,10 @@ fn rust_unit(index: usize, flagged: bool) -> String {
 /// blocks and impls with a long run of comments that holds no proof, and a long list of blocks
 /// under one comment, where only the first is covered.
 fn rust_unsafe_unit(index: usize, flagged: bool) -> String {
-    let run = (0..40)
-        .map(|line| format!("    // Line {line} of a long note.\n"))
-        .collect::<String>();
+    let mut run = String::new();
+    for line in 0..40 {
+        writeln!(run, "    // Line {line} of a long note.").unwrap();
+    }
     let mut text = String::new();
     for member in 0..30 {
         write!(

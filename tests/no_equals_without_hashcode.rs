@@ -171,6 +171,14 @@ fn notes(output: &Output) -> String {
     lines.iter().flat_map(|line| [*line, "\n"]).collect()
 }
 
+/// The note when `reviewed` is `reviewed` and a Rust file puts C14 `no-unsafe-without-safety-comment`
+/// (edition 15) on trial: it names that rule alone.
+fn rust_trial_note(reviewed: u32) -> String {
+    format!(
+        "proctor: core is at edition 15 and you reviewed edition {reviewed}. On trial, running report-only: no-unsafe-without-safety-comment. See its findings with `proctor check --include-report-only`, then set packs.core.reviewed = 15\n"
+    )
+}
+
 fn example(file: &str) -> String {
     fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(file)).unwrap()
 }
@@ -446,7 +454,7 @@ fn an_equals_without_gethashcode_in_a_csharp_file_is_no_finding_because_the_rule
 // The trial of a rule that joined `core` at edition 7.
 
 /// The note when `reviewed` is 6: C6 is on trial alone, and `reviewed` moves to 7.
-const TRIAL_NOTE: &str = "proctor: core is at edition 14 and you reviewed edition 6. On trial, running report-only: no-equals-without-hashcode. See its findings with `proctor check --include-report-only`, then set packs.core.reviewed = 14\n";
+const TRIAL_NOTE: &str = "proctor: core is at edition 15 and you reviewed edition 6. On trial, running report-only: no-equals-without-hashcode. See its findings with `proctor check --include-report-only`, then set packs.core.reviewed = 15\n";
 
 #[test]
 fn with_core_reviewed_at_6_the_equals_is_not_printed_the_note_names_the_rule_and_include_report_only_prints_it()
@@ -508,9 +516,11 @@ fn in_a_repository_with_only_rust_files_the_rule_is_not_on_trial_and_no_note_nam
     let packs = repo.run("packs", &[]);
 
     assert_eq!(check.status.code(), Some(0), "{}", stderr(&check));
-    assert_eq!(notes(&check), "");
+    assert_eq!(notes(&check), rust_trial_note(6));
     assert!(
-        stdout(&packs).contains("  here: on, level required, reviewed 6\n"),
+        stdout(&packs).contains(
+            "  here: on, level required, reviewed 6; on trial: no-unsafe-without-safety-comment\n"
+        ),
         "{}",
         stdout(&packs)
     );
@@ -520,7 +530,7 @@ fn in_a_repository_with_only_rust_files_the_rule_is_not_on_trial_and_no_note_nam
 fn the_first_committable_java_file_puts_the_rule_on_trial_on_the_next_run() {
     let repo = Repo::with_core_reviewed(6, "");
     repo.track("src/lib.rs", "pub fn f() {}\n");
-    assert_eq!(notes(&repo.check(&[])), "");
+    assert_eq!(notes(&repo.check(&[])), rust_trial_note(6));
 
     repo.dir
         .child("src/Order.java")
@@ -530,14 +540,17 @@ fn the_first_committable_java_file_puts_the_rule_on_trial_on_the_next_run() {
     let packs = repo.run("packs", &[]);
 
     assert_eq!(check.status.code(), Some(0), "{}", stderr(&check));
-    assert_eq!(notes(&check), TRIAL_NOTE);
+    assert_eq!(
+        notes(&check),
+        TRIAL_NOTE.replace(". See its", ", no-unsafe-without-safety-comment. See its")
+    );
     assert_eq!(
         stdout(&check),
         c6_line("report-only", "src/Order.java", 5, 20)
     );
     assert!(
         stdout(&packs).contains(
-            "  here: on, level required, reviewed 6; on trial: no-equals-without-hashcode\n"
+            "  here: on, level required, reviewed 6; on trial: no-equals-without-hashcode, no-unsafe-without-safety-comment\n"
         ),
         "{}",
         stdout(&packs)
@@ -583,7 +596,7 @@ fn explain_prints_the_pack_edition_level_and_language_and_names_each_language_it
 fn explain_core_lists_the_rule_at_edition_7_with_its_language() {
     let text = explain("core");
 
-    assert!(text.starts_with("core (edition 14): "), "{text}");
+    assert!(text.starts_with("core (edition 15): "), "{text}");
     assert!(
         text.contains(
             "  C6 no-equals-without-hashcode: recommended level required, edition 7; languages: Java\n"

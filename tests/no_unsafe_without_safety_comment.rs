@@ -373,7 +373,9 @@ fn a_comment_that_does_not_start_with_safety_and_a_colon_is_no_proof() {
 #[test]
 fn a_proof_after_the_block_or_after_another_statement_is_no_proof() {
     assert_findings(
-        &in_a_function("    let byte = unsafe { *pointer };\n    // SAFETY: the pointer is live.\n    byte"),
+        &in_a_function(
+            "    let byte = unsafe { *pointer };\n    // SAFETY: the pointer is live.\n    byte",
+        ),
         &[(2, 16)],
     );
     assert_findings(
@@ -415,22 +417,32 @@ fn a_proof_placed_where_the_design_says_gives_no_finding() {
         format!("    {proof}\n    unsafe {{ pointer.read() }};\n    1"),
         format!("    {proof}\n    unsafe {{ *pointer }}"),
         // Above a match arm, and above the body of an arm.
-        format!("    match 1 {{\n        {proof}\n        0 => unsafe {{ *pointer }},\n        _ => 0,\n    }}"),
-        format!("    match 1 {{\n        0 =>\n        {proof}\n        unsafe {{ *pointer }},\n        _ => 0,\n    }}"),
+        format!(
+            "    match 1 {{\n        {proof}\n        0 => unsafe {{ *pointer }},\n        _ => 0,\n    }}"
+        ),
+        format!(
+            "    match 1 {{\n        0 =>\n        {proof}\n        unsafe {{ *pointer }},\n        _ => 0,\n    }}"
+        ),
         // Above an argument on its own line.
         format!("    combine(\n        1,\n        {proof}\n        unsafe {{ *pointer }},\n    )"),
         // A comment with an attribute between, and a comment with a blank line between.
-        format!("    {proof}\n    #[allow(unused_unsafe)]\n    let byte = unsafe {{ *pointer }};\n    byte"),
+        format!(
+            "    {proof}\n    #[allow(unused_unsafe)]\n    let byte = unsafe {{ *pointer }};\n    byte"
+        ),
         format!("    {proof}\n\n    let byte = unsafe {{ *pointer }};\n    byte"),
         // The proof is several lines, and the SAFETY line is the first of them.
-        format!("    {proof}\n    // It stays live while the caller holds the lock.\n    let byte = unsafe {{ *pointer }};\n    byte"),
+        format!(
+            "    {proof}\n    // It stays live while the caller holds the lock.\n    let byte = unsafe {{ *pointer }};\n    byte"
+        ),
         // A block comment.
         "    /* SAFETY: the pointer is live. */\n    let byte = unsafe { *pointer };\n    byte"
             .to_string(),
         // The first thing in the block.
         format!("    let byte = unsafe {{\n        {proof}\n        *pointer\n    }};\n    byte"),
         // Above the statement that holds the block, which covers two blocks in it.
-        format!("    {proof}\n    let sum = unsafe {{ *pointer }} + unsafe {{ *pointer.add(1) }};\n    sum"),
+        format!(
+            "    {proof}\n    let sum = unsafe {{ *pointer }} + unsafe {{ *pointer.add(1) }};\n    sum"
+        ),
     ];
     for body in placements {
         assert_clean(&in_a_function(&body));
@@ -469,9 +481,15 @@ fn the_word_in_a_comment_a_string_or_a_name_gives_no_finding() {
 #[test]
 fn an_unsafe_block_in_a_file_that_is_not_rust_is_not_read() {
     for (path, source) in [
-        ("src/Order.cs", "class Order\n{\n    void Read() { unsafe { Touch(); } }\n}\n"),
+        (
+            "src/Order.cs",
+            "class Order\n{\n    void Read() { unsafe { Touch(); } }\n}\n",
+        ),
         ("src/view.ts", "export const unsafe = { x: 1 };\n"),
-        ("src/Order.java", "class Order { void read() { int unsafe = 1; } }\n"),
+        (
+            "src/Order.java",
+            "class Order { void read() { int unsafe = 1; } }\n",
+        ),
     ] {
         let output = check_file(path, source);
         assert_eq!(output.status.code(), Some(0), "{path}: {}", stderr(&output));
@@ -515,7 +533,12 @@ fn with_core_reviewed_at_14_the_unsafe_is_not_printed_the_note_names_the_rule_an
     assert_eq!(loud.status.code(), Some(0));
     assert_eq!(
         stdout(&loud),
-        c14_line("report-only", "src/lib.rs", ONE_BLOCK_PLACE.0, ONE_BLOCK_PLACE.1)
+        c14_line(
+            "report-only",
+            "src/lib.rs",
+            ONE_BLOCK_PLACE.0,
+            ONE_BLOCK_PLACE.1
+        )
     );
     assert_eq!(notes(&loud), TRIAL_NOTE);
     assert_eq!(repo.logged_findings().len(), 2);
@@ -531,7 +554,12 @@ fn with_core_reviewed_at_15_the_unsafe_is_a_required_finding_and_there_is_no_not
     assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
     assert_eq!(
         stdout(&output),
-        c14_line("required", "src/lib.rs", ONE_BLOCK_PLACE.0, ONE_BLOCK_PLACE.1)
+        c14_line(
+            "required",
+            "src/lib.rs",
+            ONE_BLOCK_PLACE.0,
+            ONE_BLOCK_PLACE.1
+        )
     );
     assert_eq!(notes(&output), "");
 }
@@ -546,7 +574,12 @@ fn a_rules_line_beats_the_trial_and_the_note_stops_listing_the_rule() {
     assert_eq!(output.status.code(), Some(1));
     assert_eq!(
         stdout(&output),
-        c14_line("required", "src/lib.rs", ONE_BLOCK_PLACE.0, ONE_BLOCK_PLACE.1)
+        c14_line(
+            "required",
+            "src/lib.rs",
+            ONE_BLOCK_PLACE.0,
+            ONE_BLOCK_PLACE.1
+        )
     );
     assert_eq!(notes(&output), "");
 }
@@ -601,7 +634,12 @@ fn the_first_committable_rust_file_puts_the_rule_on_trial_on_the_next_run() {
     assert_eq!(notes(&check), TRIAL_NOTE);
     assert_eq!(
         stdout(&check),
-        c14_line("report-only", "src/lib.rs", ONE_BLOCK_PLACE.0, ONE_BLOCK_PLACE.1)
+        c14_line(
+            "report-only",
+            "src/lib.rs",
+            ONE_BLOCK_PLACE.0,
+            ONE_BLOCK_PLACE.1
+        )
     );
     assert!(
         stdout(&packs).contains(
@@ -630,7 +668,9 @@ fn explain_prints_the_pack_edition_level_and_languages_and_names_each_language_i
     let text = explain("no-unsafe-without-safety-comment");
 
     assert!(
-        text.starts_with("pack: core (edition 15); recommended level: required; languages: Rust\n\n"),
+        text.starts_with(
+            "pack: core (edition 15); recommended level: required; languages: Rust\n\n"
+        ),
         "{text}"
     );
     assert!(

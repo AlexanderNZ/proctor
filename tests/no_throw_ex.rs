@@ -171,6 +171,14 @@ fn notes(output: &Output) -> String {
     lines.iter().flat_map(|line| [*line, "\n"]).collect()
 }
 
+/// The note when `reviewed` is `reviewed` and a Rust file puts C14 `no-unsafe-without-safety-comment`
+/// (edition 15) on trial: it names that rule alone.
+fn rust_trial_note(reviewed: u32) -> String {
+    format!(
+        "proctor: core is at edition 15 and you reviewed edition {reviewed}. On trial, running report-only: no-unsafe-without-safety-comment. See its findings with `proctor check --include-report-only`, then set packs.core.reviewed = 15\n"
+    )
+}
+
 fn example(file: &str) -> String {
     fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(file)).unwrap()
 }
@@ -521,10 +529,10 @@ fn a_rules_line_in_a_repository_with_no_csharp_file_gives_exit_0_no_error_and_no
 
 /// The note when `reviewed` is 9: C9 and the later C10 `no-throw-in-dispose-or-finalizer` (edition
 /// 11) are on trial, and `reviewed` moves to 11.
-const TRIAL_NOTE: &str = "proctor: core is at edition 14 and you reviewed edition 9. On trial, running report-only: no-throw-ex, no-throw-in-dispose-or-finalizer. See its findings with `proctor check --include-report-only`, then set packs.core.reviewed = 14\n";
+const TRIAL_NOTE: &str = "proctor: core is at edition 15 and you reviewed edition 9. On trial, running report-only: no-throw-ex, no-throw-in-dispose-or-finalizer. See its findings with `proctor check --include-report-only`, then set packs.core.reviewed = 15\n";
 
 /// The note when `reviewed` is 9 and a `[rules]` line names C9: C10 is on trial alone.
-const TRIAL_NOTE_C10_ONLY: &str = "proctor: core is at edition 14 and you reviewed edition 9. On trial, running report-only: no-throw-in-dispose-or-finalizer. See its findings with `proctor check --include-report-only`, then set packs.core.reviewed = 14\n";
+const TRIAL_NOTE_C10_ONLY: &str = "proctor: core is at edition 15 and you reviewed edition 9. On trial, running report-only: no-throw-in-dispose-or-finalizer. See its findings with `proctor check --include-report-only`, then set packs.core.reviewed = 15\n";
 
 #[test]
 fn with_core_reviewed_at_9_the_throw_is_not_printed_the_note_names_the_rule_and_include_report_only_prints_it()
@@ -589,9 +597,11 @@ fn in_a_repository_with_only_rust_and_java_files_the_rule_is_not_on_trial_and_no
     let packs = repo.run("packs", &[]);
 
     assert_eq!(check.status.code(), Some(0), "{}", stderr(&check));
-    assert_eq!(notes(&check), "");
+    assert_eq!(notes(&check), rust_trial_note(9));
     assert!(
-        stdout(&packs).contains("  here: on, level required, reviewed 9\n"),
+        stdout(&packs).contains(
+            "  here: on, level required, reviewed 9; on trial: no-unsafe-without-safety-comment\n"
+        ),
         "{}",
         stdout(&packs)
     );
@@ -601,20 +611,23 @@ fn in_a_repository_with_only_rust_and_java_files_the_rule_is_not_on_trial_and_no
 fn the_first_committable_csharp_file_puts_the_rule_on_trial_on_the_next_run() {
     let repo = Repo::with_core_reviewed(9, "");
     repo.track("src/lib.rs", "pub fn f() {}\n");
-    assert_eq!(notes(&repo.check(&[])), "");
+    assert_eq!(notes(&repo.check(&[])), rust_trial_note(9));
 
     repo.dir.child("src/Orders.cs").write_str(THROW_E).unwrap();
     let check = repo.check(&["--include-report-only"]);
     let packs = repo.run("packs", &[]);
 
     assert_eq!(check.status.code(), Some(0), "{}", stderr(&check));
-    assert_eq!(notes(&check), TRIAL_NOTE);
+    assert_eq!(
+        notes(&check),
+        TRIAL_NOTE.replace(". See its", ", no-unsafe-without-safety-comment. See its")
+    );
     assert_eq!(
         stdout(&check),
         c9_line("report-only", "src/Orders.cs", 14, 13)
     );
     assert!(
-        stdout(&packs).contains("  here: on, level required, reviewed 9; on trial: no-throw-ex, no-throw-in-dispose-or-finalizer\n"),
+        stdout(&packs).contains("  here: on, level required, reviewed 9; on trial: no-throw-ex, no-throw-in-dispose-or-finalizer, no-unsafe-without-safety-comment\n"),
         "{}",
         stdout(&packs)
     );
@@ -653,7 +666,7 @@ fn explain_prints_the_pack_edition_level_and_language_and_names_each_language_it
 fn explain_core_lists_the_rule_at_edition_10_with_its_language() {
     let text = explain("core");
 
-    assert!(text.starts_with("core (edition 14): "), "{text}");
+    assert!(text.starts_with("core (edition 15): "), "{text}");
     assert!(
         text.contains("  C9 no-throw-ex: recommended level required, edition 10; languages: C#\n"),
         "{text}"

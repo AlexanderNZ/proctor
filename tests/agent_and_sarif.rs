@@ -858,6 +858,16 @@ const ONE_FINDING_SARIF: &str = r#"{
             },
             {
               "help": {
+                "markdown": "@explain:no-unsafe-without-safety-comment@",
+                "text": "@explain:no-unsafe-without-safety-comment@"
+              },
+              "id": "no-unsafe-without-safety-comment",
+              "shortDescription": {
+                "text": "an `unsafe` block or `unsafe impl` with no comment that says why it is sound"
+              }
+            },
+            {
+              "help": {
                 "markdown": "@explain:no-undeclared-layer-import@",
                 "text": "@explain:no-undeclared-layer-import@"
               },
