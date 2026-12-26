@@ -3,7 +3,7 @@
 //! user's repository. F7 once took 66 of 69 seconds on a large monorepo, and no test noticed.
 //!
 //! For each language, the test writes one large generated file. The file holds the shapes that the
-//! rules read: imports, calls, `try` and `catch`, loops, `wait` calls, lazy fields behind `synchronized` blocks, `catch` of an interrupt in long methods, functions with a flag argument and calls
+//! rules read: imports, calls, `try` and `catch`, loops, `wait` calls, lazy fields behind `synchronized` blocks, `catch` of an interrupt in long methods, `lock()` statements in a file that imports a lock, functions with a flag argument and calls
 //! that pause. Then it runs `proctor check` with one rule on, for each rule that has a pattern in
 //! that language, and compares the time of each rule with the median time of the rules on the same
 //! file. The rules come from the registry and the languages from the rule's own list, so a rule or
@@ -64,7 +64,7 @@ fn header(language: Language) -> &'static str {
             "use std::fs;\nuse std::thread::sleep;\nuse std::time::Duration;\nuse reqwest::{Client, Url};\n\n"
         }
         Language::Java => {
-            "import java.io.IOException;\nimport java.net.URI;\nimport java.net.http.HttpClient;\nimport java.net.http.HttpRequest;\nimport java.nio.file.Files;\nimport java.nio.file.Path;\nimport java.util.concurrent.TimeUnit;\n\n"
+            "import java.io.IOException;\nimport java.net.URI;\nimport java.net.http.HttpClient;\nimport java.net.http.HttpRequest;\nimport java.nio.file.Files;\nimport java.nio.file.Path;\nimport java.util.concurrent.TimeUnit;\nimport java.util.concurrent.locks.Lock;\nimport java.util.concurrent.locks.ReentrantLock;\n\n"
         }
         Language::TypeScript | Language::Tsx => {
             "import axios from \"axios\";\nimport { setTimeout as sleep } from \"node:timers/promises\";\n\n"
@@ -163,9 +163,46 @@ fn java_interrupt_unit(index: usize, flagged: bool) -> String {
     text
 }
 
+/// A Java class with many `lock()` statements, for C5 `no-lock-without-finally-unlock`. The
+/// file imports a lock (see [`header`]), so the rule reads each `lock()` statement: one that has
+/// its `try` and `finally` passes at the first test, and one that lacks it makes the rule search
+/// the file for the import. Each lock is a near miss: a comment between `lock()` and its `try`,
+/// a `lock()` inside the `try` it guards, a receiver that is a call, or a `lock` call of the
+/// domain that takes an argument. When `flagged`, the class also holds a method whose `lock()`
+/// has no `try` after it, and one that unlocks another lock in its `finally`.
+fn java_lock_unit(index: usize, flagged: bool) -> String {
+    let mut text = format!(
+        "class Locker{index} {{\n    private final Lock lock = new ReentrantLock();\n    private final Lock other = new ReentrantLock();\n    private int count;\n\n"
+    );
+    for method in 0..3 {
+        writeln!(text, "    void guarded{method}() {{").unwrap();
+        for step in 0..10 {
+            write!(
+                text,
+                "        lock.lock();\n        // The lock is held from here.\n        try {{\n            count += {step};\n        }} finally {{\n            lock.unlock();\n        }}\n        account.lock(\"step {step}\");\n"
+            )
+            .unwrap();
+        }
+        text.push_str("    }\n\n");
+        write!(
+            text,
+            "    void inside{method}() {{\n        try {{\n            lock.lock();\n            locks.get(count).lock();\n            count++;\n        }} finally {{\n            lock.unlock();\n            locks.get(count).unlock();\n        }}\n    }}\n\n"
+        )
+        .unwrap();
+    }
+    if flagged {
+        text.push_str(
+            "    void unguarded() {\n        lock.lock();\n        count++;\n        lock.unlock();\n    }\n\n    void wrongLock() {\n        other.lock();\n        try {\n            count++;\n        } finally {\n            lock.unlock();\n        }\n    }\n",
+        );
+    }
+    text.push_str("}\n\n");
+    text
+}
+
 fn java_unit(index: usize, flagged: bool) -> String {
     let mut text = java_lazy_unit(index, flagged);
     text.push_str(&java_interrupt_unit(index, flagged));
+    text.push_str(&java_lock_unit(index, flagged));
     write!(
         text,
         "class Step{index} {{\n    String run(Path path) {{\n        String value = compute({index});\n        render(value, path);\n        log(\"step {index}\");\n        try {{\n            Files.delete(path);\n        }} catch (IOException e) {{\n            handle(e);\n        }}\n        for (int attempt = 0; attempt < 3; attempt++) {{\n            retry(attempt);\n        }}\n        synchronized (this) {{\n            while (!ready({index})) {{\n                wait();\n            }}\n        }}\n        return value;\n    }}\n}}\n\n"

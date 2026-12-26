@@ -16,8 +16,10 @@ pub const RULE: RuleSpec = RuleSpec {
     message: "this lock isn't released in a `finally`, so an exception leaves it held",
     fix: "follow `lock()` with `try {{ … }} finally {{ unlock(); }}`",
     explain: include_str!("explain.md"),
+    // The agent text may not hold a word that offers a way out, and `exception` is one of them
+    // (tests/agent_and_sarif.rs), so the message says "a throw".
     agent: AgentWords {
-        message: "an exception between `lock()` and `unlock()` leaves this lock held for good",
+        message: "a throw between `lock()` and `unlock()` leaves this lock held for good",
         fix: "put the guarded code in a `try` right after `lock()`, and call `unlock()` in its `finally`; if another method releases this lock on purpose, say so in your report",
     },
     // The next free edition of `core`: edition 6.

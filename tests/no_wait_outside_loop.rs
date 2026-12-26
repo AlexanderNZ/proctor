@@ -289,14 +289,14 @@ fn a_wait_in_a_rust_or_csharp_or_typescript_file_is_no_finding_because_the_rule_
 }
 
 // The trial of a rule that joined `core` at edition 3, and its filter by language (test 4a).
-// With `reviewed` at 2 this rule, C3 `no-unsafe-double-checked-locking` (edition 4) and C4
-// `no-interrupt-swallow` (edition 5) are on trial, so the note names all three. With `reviewed`
-// at 5 none is.
+// With `reviewed` at 2 this rule, C3 `no-unsafe-double-checked-locking` (edition 4), C4
+// `no-interrupt-swallow` (edition 5) and C5 `no-lock-without-finally-unlock` (edition 6) are on
+// trial, so the note names all four. With `reviewed` at 6 none is.
 
-const TRIAL_NOTE: &str = "proctor: core is at edition 5 and you reviewed edition 2. On trial, running report-only: no-wait-outside-loop, no-unsafe-double-checked-locking, no-interrupt-swallow. See its findings with `proctor check --include-report-only`, then set packs.core.reviewed = 5\n";
+const TRIAL_NOTE: &str = "proctor: core is at edition 6 and you reviewed edition 2. On trial, running report-only: no-wait-outside-loop, no-unsafe-double-checked-locking, no-interrupt-swallow, no-lock-without-finally-unlock. See its findings with `proctor check --include-report-only`, then set packs.core.reviewed = 6\n";
 
-/// The note when a `[rules]` line has taken C2 out of the trial: C3 and C4 are on trial.
-const TRIAL_NOTE_C3_AND_C4: &str = "proctor: core is at edition 5 and you reviewed edition 2. On trial, running report-only: no-unsafe-double-checked-locking, no-interrupt-swallow. See its findings with `proctor check --include-report-only`, then set packs.core.reviewed = 5\n";
+/// The note when a `[rules]` line has taken C2 out of the trial: C3, C4 and C5 are on trial.
+const TRIAL_NOTE_C3_TO_C5: &str = "proctor: core is at edition 6 and you reviewed edition 2. On trial, running report-only: no-unsafe-double-checked-locking, no-interrupt-swallow, no-lock-without-finally-unlock. See its findings with `proctor check --include-report-only`, then set packs.core.reviewed = 6\n";
 
 #[test]
 fn with_core_reviewed_at_2_a_wait_is_not_printed_is_in_the_log_and_exits_0() {
@@ -344,8 +344,8 @@ fn include_report_only_prints_the_trial_finding_as_report_only_and_exits_0() {
 }
 
 #[test]
-fn with_core_reviewed_at_5_the_wait_is_a_finding_at_the_level_of_the_pack_and_there_is_no_note() {
-    let repo = Repo::with_core_reviewed(5, "");
+fn with_core_reviewed_at_6_the_wait_is_a_finding_at_the_level_of_the_pack_and_there_is_no_note() {
+    let repo = Repo::with_core_reviewed(6, "");
     repo.track("src/Queue.java", WAIT_IN_JAVA);
 
     let output = repo.check(&[]);
@@ -370,7 +370,7 @@ fn a_rules_line_beats_the_trial_and_the_note_stops_listing_the_rule() {
         stdout(&output),
         concise_at("required", "src/Queue.java", &WAIT_PLACE)
     );
-    assert_eq!(notes(&output), TRIAL_NOTE_C3_AND_C4);
+    assert_eq!(notes(&output), TRIAL_NOTE_C3_TO_C5);
 }
 
 #[test]
@@ -382,7 +382,7 @@ fn a_rules_line_of_off_turns_the_rule_off_and_the_note_stops_listing_the_rule() 
 
     assert_eq!(output.status.code(), Some(0));
     assert_eq!(stdout(&output), "");
-    assert_eq!(notes(&output), TRIAL_NOTE_C3_AND_C4);
+    assert_eq!(notes(&output), TRIAL_NOTE_C3_TO_C5);
     assert_eq!(repo.logged_findings().len(), 0);
 }
 
@@ -488,7 +488,7 @@ fn the_first_committable_java_file_puts_the_rule_on_trial_on_the_next_run() {
     assert!(
         stdout(&packs)
             .contains(
-            "  here: on, level required, reviewed 2; on trial: no-wait-outside-loop, no-unsafe-double-checked-locking, no-interrupt-swallow\n"
+            "  here: on, level required, reviewed 2; on trial: no-wait-outside-loop, no-unsafe-double-checked-locking, no-interrupt-swallow, no-lock-without-finally-unlock\n"
         ),
         "{}",
         stdout(&packs)
@@ -497,7 +497,7 @@ fn the_first_committable_java_file_puts_the_rule_on_trial_on_the_next_run() {
 
 #[test]
 fn when_reviewed_has_passed_the_edition_the_first_java_file_meets_the_rule_at_its_level() {
-    let repo = Repo::with_core_reviewed(5, "");
+    let repo = Repo::with_core_reviewed(6, "");
     repo.track("src/lib.rs", "pub fn f() {}\n");
     assert_eq!(repo.check(&[]).status.code(), Some(0));
 
@@ -515,7 +515,7 @@ fn when_reviewed_has_passed_the_edition_the_first_java_file_meets_the_rule_at_it
     );
     assert_eq!(notes(&check), "");
     assert!(
-        stdout(&packs).contains("  here: on, level required, reviewed 5\n"),
+        stdout(&packs).contains("  here: on, level required, reviewed 6\n"),
         "{}",
         stdout(&packs)
     );
@@ -558,7 +558,7 @@ fn explain_prints_the_pack_edition_level_and_language_and_names_each_language_it
 fn explain_core_lists_the_rule_at_edition_3_with_its_language() {
     let text = explain("core");
 
-    assert!(text.starts_with("core (edition 5): "), "{text}");
+    assert!(text.starts_with("core (edition 6): "), "{text}");
     assert!(
         text.contains(
             "  C2 no-wait-outside-loop: recommended level required, edition 3; languages: Java\n"

@@ -231,7 +231,7 @@ fn the_agent_format_gives_the_agent_words_of_the_rule() {
     assert_eq!(output.status.code(), Some(1));
     let text = stdout(&output);
     assert!(
-        text.contains("an exception between `lock()` and `unlock()` leaves this lock held for good"),
+        text.contains("a throw between `lock()` and `unlock()` leaves this lock held for good"),
         "{text}"
     );
     assert!(

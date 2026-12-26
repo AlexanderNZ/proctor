@@ -373,10 +373,14 @@ fn a_catch_of_thread_interrupted_exception_in_a_csharp_file_is_no_finding_becaus
     assert_eq!(stdout(&output), "");
 }
 
-// The trial of a rule that joined `core` at edition 5.
+// The trial of a rule that joined `core` at edition 5. C5 `no-lock-without-finally-unlock`
+// (edition 6) joined later, so it is on trial beside C4 until `reviewed` is 6.
 
-/// The note when `reviewed` is 4: C4 is on trial alone, and `reviewed` moves to 5.
-const TRIAL_NOTE: &str = "proctor: core is at edition 5 and you reviewed edition 4. On trial, running report-only: no-interrupt-swallow. See its findings with `proctor check --include-report-only`, then set packs.core.reviewed = 5\n";
+/// The note when `reviewed` is 4: C4 and C5 are on trial, and `reviewed` moves to 6.
+const TRIAL_NOTE: &str = "proctor: core is at edition 6 and you reviewed edition 4. On trial, running report-only: no-interrupt-swallow, no-lock-without-finally-unlock. See its findings with `proctor check --include-report-only`, then set packs.core.reviewed = 6\n";
+
+/// The note when a `[rules]` line has taken C4 out of the trial: C5 is on trial alone.
+const TRIAL_NOTE_C5_ONLY: &str = "proctor: core is at edition 6 and you reviewed edition 4. On trial, running report-only: no-lock-without-finally-unlock. See its findings with `proctor check --include-report-only`, then set packs.core.reviewed = 6\n";
 
 #[test]
 fn with_core_reviewed_at_4_the_catch_is_not_printed_the_note_names_the_rule_and_include_report_only_prints_it()
@@ -397,8 +401,8 @@ fn with_core_reviewed_at_4_the_catch_is_not_printed_the_note_names_the_rule_and_
 }
 
 #[test]
-fn with_core_reviewed_at_5_the_catch_is_a_finding_at_the_level_of_the_pack_and_there_is_no_note() {
-    let repo = Repo::with_core_reviewed(5, "");
+fn with_core_reviewed_at_6_the_catch_is_a_finding_at_the_level_of_the_pack_and_there_is_no_note() {
+    let repo = Repo::with_core_reviewed(6, "");
     repo.track("src/Job.java", RETURNING_CATCH);
 
     let output = repo.check(&[]);
@@ -417,7 +421,7 @@ fn a_rules_line_beats_the_trial_and_the_note_stops_listing_the_rule() {
 
     assert_eq!(output.status.code(), Some(1));
     assert_eq!(stdout(&output), c4_line("required", "src/Job.java", 6, 11));
-    assert_eq!(notes(&output), "");
+    assert_eq!(notes(&output), TRIAL_NOTE_C5_ONLY);
 }
 
 #[test]
@@ -458,7 +462,7 @@ fn the_first_committable_java_file_puts_the_rule_on_trial_on_the_next_run() {
     );
     assert!(
         stdout(&packs)
-            .contains("  here: on, level required, reviewed 4; on trial: no-interrupt-swallow\n"),
+            .contains("  here: on, level required, reviewed 4; on trial: no-interrupt-swallow, no-lock-without-finally-unlock\n"),
         "{}",
         stdout(&packs)
     );
@@ -500,9 +504,9 @@ fn explain_prints_the_pack_edition_level_and_language_and_names_each_language_it
 fn explain_core_lists_the_rule_at_edition_5_with_its_language() {
     let text = explain("core");
 
-    assert!(text.starts_with("core (edition 5): "), "{text}");
+    assert!(text.starts_with("core (edition 6): "), "{text}");
     assert!(
-        text.ends_with(
+        text.contains(
             "  C4 no-interrupt-swallow: recommended level required, edition 5; languages: Java\n"
         ),
         "{text}"

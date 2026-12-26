@@ -768,6 +768,16 @@ const ONE_FINDING_SARIF: &str = r#"{
             },
             {
               "help": {
+                "markdown": "@explain:no-lock-without-finally-unlock@",
+                "text": "@explain:no-lock-without-finally-unlock@"
+              },
+              "id": "no-lock-without-finally-unlock",
+              "shortDescription": {
+                "text": "a lock released outside a `finally` stays held when the code it guards throws"
+              }
+            },
+            {
+              "help": {
                 "markdown": "@explain:no-undeclared-layer-import@",
                 "text": "@explain:no-undeclared-layer-import@"
               },
