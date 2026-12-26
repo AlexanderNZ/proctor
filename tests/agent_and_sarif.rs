@@ -798,6 +798,16 @@ const ONE_FINDING_SARIF: &str = r#"{
             },
             {
               "help": {
+                "markdown": "@explain:no-lock-on-public-object@",
+                "text": "@explain:no-lock-on-public-object@"
+              },
+              "id": "no-lock-on-public-object",
+              "shortDescription": {
+                "text": "a `lock` on an object that other code can reach can deadlock with code you don't control"
+              }
+            },
+            {
+              "help": {
                 "markdown": "@explain:no-undeclared-layer-import@",
                 "text": "@explain:no-undeclared-layer-import@"
               },

@@ -436,8 +436,12 @@ fn a_rules_line_in_a_repository_with_no_csharp_file_gives_exit_0_no_error_and_no
 
 // The trial of a rule that joined `core` at edition 8.
 
-/// The note when `reviewed` is 7: C7 is on trial alone, and `reviewed` moves to 8.
-const TRIAL_NOTE: &str = "proctor: core is at edition 8 and you reviewed edition 7. On trial, running report-only: no-async-void. See its findings with `proctor check --include-report-only`, then set packs.core.reviewed = 8\n";
+/// The note when `reviewed` is 7: C7 and the later C8 `no-lock-on-public-object` (edition 9) are on
+/// trial, and `reviewed` moves to 9.
+const TRIAL_NOTE: &str = "proctor: core is at edition 9 and you reviewed edition 7. On trial, running report-only: no-async-void, no-lock-on-public-object. See its findings with `proctor check --include-report-only`, then set packs.core.reviewed = 9\n";
+
+/// The note when `reviewed` is 7 and a `[rules]` line names C7: C8 is on trial alone.
+const TRIAL_NOTE_C8_ONLY: &str = "proctor: core is at edition 9 and you reviewed edition 7. On trial, running report-only: no-lock-on-public-object. See its findings with `proctor check --include-report-only`, then set packs.core.reviewed = 9\n";
 
 #[test]
 fn with_core_reviewed_at_7_the_async_void_is_not_printed_the_note_names_the_rule_and_include_report_only_prints_it()
@@ -461,9 +465,9 @@ fn with_core_reviewed_at_7_the_async_void_is_not_printed_the_note_names_the_rule
 }
 
 #[test]
-fn with_core_reviewed_at_8_the_async_void_is_a_finding_at_the_level_of_the_pack_and_there_is_no_note()
+fn with_core_reviewed_at_9_the_async_void_is_a_finding_at_the_level_of_the_pack_and_there_is_no_note()
  {
-    let repo = Repo::with_core_reviewed(8, "");
+    let repo = Repo::with_core_reviewed(9, "");
     repo.track("src/Orders.cs", ASYNC_VOID);
 
     let output = repo.check(&[]);
@@ -482,7 +486,8 @@ fn a_rules_line_beats_the_trial_and_the_note_stops_listing_the_rule() {
 
     assert_eq!(output.status.code(), Some(1));
     assert_eq!(stdout(&output), c7_line("required", "src/Orders.cs", 5, 23));
-    assert_eq!(notes(&output), "");
+    // C8 `no-lock-on-public-object` (edition 9) is still on trial, and the note names it alone.
+    assert_eq!(notes(&output), TRIAL_NOTE_C8_ONLY);
 }
 
 #[test]
@@ -524,7 +529,7 @@ fn the_first_committable_csharp_file_puts_the_rule_on_trial_on_the_next_run() {
     );
     assert!(
         stdout(&packs)
-            .contains("  here: on, level required, reviewed 7; on trial: no-async-void\n"),
+            .contains("  here: on, level required, reviewed 7; on trial: no-async-void, no-lock-on-public-object\n"),
         "{}",
         stdout(&packs)
     );
@@ -563,11 +568,9 @@ fn explain_prints_the_pack_edition_level_and_language_and_names_each_language_it
 fn explain_core_lists_the_rule_at_edition_8_with_its_language() {
     let text = explain("core");
 
-    assert!(text.starts_with("core (edition 8): "), "{text}");
+    assert!(text.starts_with("core (edition 9): "), "{text}");
     assert!(
-        text.ends_with(
-            "  C7 no-async-void: recommended level required, edition 8; languages: C#\n"
-        ),
+        text.contains("  C7 no-async-void: recommended level required, edition 8; languages: C#\n"),
         "{text}"
     );
 }

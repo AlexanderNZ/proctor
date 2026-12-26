@@ -294,13 +294,13 @@ fn a_wait_in_a_rust_or_csharp_or_typescript_file_is_no_finding_because_the_rule_
 // `no-equals-without-hashcode` (edition 7) are on
 // trial, so the note names all five. With `reviewed` at 7 none is.
 
-const TRIAL_NOTE: &str = "proctor: core is at edition 8 and you reviewed edition 2. On trial, running report-only: no-wait-outside-loop, no-unsafe-double-checked-locking, no-interrupt-swallow, no-lock-without-finally-unlock, no-equals-without-hashcode. See its findings with `proctor check --include-report-only`, then set packs.core.reviewed = 8\n";
+const TRIAL_NOTE: &str = "proctor: core is at edition 9 and you reviewed edition 2. On trial, running report-only: no-wait-outside-loop, no-unsafe-double-checked-locking, no-interrupt-swallow, no-lock-without-finally-unlock, no-equals-without-hashcode. See its findings with `proctor check --include-report-only`, then set packs.core.reviewed = 9\n";
 
 /// The note when a `[rules]` line has taken C2 out of the trial: C3 to C6 are on trial.
-const TRIAL_NOTE_C3_TO_C6: &str = "proctor: core is at edition 8 and you reviewed edition 2. On trial, running report-only: no-unsafe-double-checked-locking, no-interrupt-swallow, no-lock-without-finally-unlock, no-equals-without-hashcode. See its findings with `proctor check --include-report-only`, then set packs.core.reviewed = 8\n";
+const TRIAL_NOTE_C3_TO_C6: &str = "proctor: core is at edition 9 and you reviewed edition 2. On trial, running report-only: no-unsafe-double-checked-locking, no-interrupt-swallow, no-lock-without-finally-unlock, no-equals-without-hashcode. See its findings with `proctor check --include-report-only`, then set packs.core.reviewed = 9\n";
 
-/// The note of a repository with a C# file and no Java file: C7 is on trial alone.
-const TRIAL_NOTE_C7_ONLY: &str = "proctor: core is at edition 8 and you reviewed edition 2. On trial, running report-only: no-async-void. See its findings with `proctor check --include-report-only`, then set packs.core.reviewed = 8\n";
+/// The note of a repository with a C# file and no Java file: C7 and C8 are on trial.
+const TRIAL_NOTE_C7_AND_C8: &str = "proctor: core is at edition 9 and you reviewed edition 2. On trial, running report-only: no-async-void, no-lock-on-public-object. See its findings with `proctor check --include-report-only`, then set packs.core.reviewed = 9\n";
 
 #[test]
 fn with_core_reviewed_at_2_a_wait_is_not_printed_is_in_the_log_and_exits_0() {
@@ -348,8 +348,8 @@ fn include_report_only_prints_the_trial_finding_as_report_only_and_exits_0() {
 }
 
 #[test]
-fn with_core_reviewed_at_8_the_wait_is_a_finding_at_the_level_of_the_pack_and_there_is_no_note() {
-    let repo = Repo::with_core_reviewed(8, "");
+fn with_core_reviewed_at_9_the_wait_is_a_finding_at_the_level_of_the_pack_and_there_is_no_note() {
+    let repo = Repo::with_core_reviewed(9, "");
     repo.track("src/Queue.java", WAIT_IN_JAVA);
 
     let output = repo.check(&[]);
@@ -417,12 +417,13 @@ fn a_typescript_or_csharp_file_does_not_put_the_rule_on_trial() {
     let packs = repo.run("packs", &[]);
 
     assert_eq!(check.status.code(), Some(0), "{}", stderr(&check));
-    // The C# file puts C7 `no-async-void` (edition 8) on trial, and no other rule: the note
+    // The C# file puts C7 `no-async-void` (edition 8) and C8 `no-lock-on-public-object` (edition 9)
+    // on trial, and no other rule: the note
     // does not name this rule.
-    assert_eq!(notes(&check), TRIAL_NOTE_C7_ONLY);
+    assert_eq!(notes(&check), TRIAL_NOTE_C7_AND_C8);
     assert!(
         stdout(&packs)
-            .contains("  here: on, level required, reviewed 2; on trial: no-async-void\n"),
+            .contains("  here: on, level required, reviewed 2; on trial: no-async-void, no-lock-on-public-object\n"),
         "{}",
         stdout(&packs)
     );
@@ -504,7 +505,7 @@ fn the_first_committable_java_file_puts_the_rule_on_trial_on_the_next_run() {
 
 #[test]
 fn when_reviewed_has_passed_the_edition_the_first_java_file_meets_the_rule_at_its_level() {
-    let repo = Repo::with_core_reviewed(8, "");
+    let repo = Repo::with_core_reviewed(9, "");
     repo.track("src/lib.rs", "pub fn f() {}\n");
     assert_eq!(repo.check(&[]).status.code(), Some(0));
 
@@ -522,7 +523,7 @@ fn when_reviewed_has_passed_the_edition_the_first_java_file_meets_the_rule_at_it
     );
     assert_eq!(notes(&check), "");
     assert!(
-        stdout(&packs).contains("  here: on, level required, reviewed 8\n"),
+        stdout(&packs).contains("  here: on, level required, reviewed 9\n"),
         "{}",
         stdout(&packs)
     );
@@ -565,7 +566,7 @@ fn explain_prints_the_pack_edition_level_and_language_and_names_each_language_it
 fn explain_core_lists_the_rule_at_edition_3_with_its_language() {
     let text = explain("core");
 
-    assert!(text.starts_with("core (edition 8): "), "{text}");
+    assert!(text.starts_with("core (edition 9): "), "{text}");
     assert!(
         text.contains(
             "  C2 no-wait-outside-loop: recommended level required, edition 3; languages: Java\n"

@@ -181,7 +181,7 @@ fn explain_prints_the_pack_core_with_its_purpose_its_needs_its_edition_and_each_
     assert_eq!(
         String::from_utf8(output.stdout).unwrap(),
         "\
-core (edition 8): any code in a supported language
+core (edition 9): any code in a supported language
   needs: nothing
 
 rules:
@@ -197,6 +197,7 @@ rules:
   C5 no-lock-without-finally-unlock: recommended level required, edition 6; languages: Java
   C6 no-equals-without-hashcode: recommended level required, edition 7; languages: Java
   C7 no-async-void: recommended level required, edition 8; languages: C#
+  C8 no-lock-on-public-object: recommended level required, edition 9; languages: C#
 "
     );
 }

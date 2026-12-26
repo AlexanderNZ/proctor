@@ -3,7 +3,7 @@
 //! user's repository. F7 once took 66 of 69 seconds on a large monorepo, and no test noticed.
 //!
 //! For each language, the test writes one large generated file. The file holds the shapes that the
-//! rules read: imports, calls, `try` and `catch`, loops, `wait` calls, lazy fields behind `synchronized` blocks, `catch` of an interrupt in long methods, `lock()` statements in a file that imports a lock, classes with many members and an `equals` method, `async` methods with long parameter lists, functions with a flag argument and calls
+//! rules read: imports, calls, `try` and `catch`, loops, `wait` calls, lazy fields behind `synchronized` blocks, `catch` of an interrupt in long methods, `lock()` statements in a file that imports a lock, classes with many members and an `equals` method, `async` methods with long parameter lists, `lock` statements around long bodies, functions with a flag argument and calls
 //! that pause. Then it runs `proctor check` with one rule on, for each rule that has a pattern in
 //! that language, and compares the time of each rule with the median time of the rules on the same
 //! file. The rules come from the registry and the languages from the rule's own list, so a rule or
@@ -300,8 +300,38 @@ fn csharp_async_unit(index: usize, flagged: bool) -> String {
     text
 }
 
+/// A C# class with many `lock` statements, for C8 `no-lock-on-public-object`. The near misses are
+/// locks on fields, on `this.gate` and on a call, with a body of many statements and locks inside
+/// locks. When `flagged`, the class also holds locks on `this`, on a `typeof` expression and on
+/// string literals, each around a long body.
+fn csharp_lock_unit(index: usize, flagged: bool) -> String {
+    let body = "            Touch(count);\n".repeat(20);
+    let mut text = format!(
+        "class Locks{index}\n{{\n    private readonly object gate = new object();\n    private int count;\n\n"
+    );
+    for member in 0..30 {
+        write!(
+            text,
+            "    void Safe{member}()\n    {{\n        lock (gate)\n        {{\n            lock (this.gate)\n            {{\n{body}            }}\n            lock (GateFor({member}))\n            {{\n                Log(this);\n            }}\n        }}\n    }}\n\n"
+        )
+        .unwrap();
+    }
+    if flagged {
+        for member in 0..10 {
+            write!(
+                text,
+                "    void Flagged{member}()\n    {{\n        lock (this)\n        {{\n{body}        }}\n        lock (typeof(Locks{index}))\n        {{\n{body}        }}\n        lock (\"name{member}\")\n        {{\n{body}        }}\n    }}\n\n"
+            )
+            .unwrap();
+        }
+    }
+    text.push_str("}\n\n");
+    text
+}
+
 fn csharp_unit(index: usize, flagged: bool) -> String {
     let mut text = csharp_async_unit(index, flagged);
+    text.push_str(&csharp_lock_unit(index, flagged));
     write!(
         text,
         "class Step{index}\n{{\n    string Run(string path)\n    {{\n        var value = Compute({index});\n        Render(value, path);\n        Log(\"step {index}\");\n        try\n        {{\n            File.Delete(path);\n        }}\n        catch (IOException e)\n        {{\n            Handle(e);\n        }}\n        for (var attempt = 0; attempt < 3; attempt++)\n        {{\n            Retry(attempt);\n        }}\n        return value;\n    }}\n}}\n\n"
