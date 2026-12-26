@@ -11,6 +11,9 @@
 # them is not read. The `not` key then lets a `throw` go that has, at any depth, a `try` block
 # above it whose `try` has a `catch`: a `catch` can take the failure. A `throw` in the `catch` or
 # in the `finally` of that `try` is not in its block, so it stays a finding, a bare `throw;` too.
+# The block of a `try` is the only `block` whose parent is the `try_statement`: the block of a
+# `catch` has the `catch_clause` as its parent, and the block of a `finally` has the
+# `finally_clause`.
 rule:
   any:
     - kind: throw_statement
@@ -58,7 +61,6 @@ rule:
   not:
     inside:
       kind: block
-      field: body
       stopBy: end
       inside:
         kind: try_statement

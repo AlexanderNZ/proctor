@@ -472,13 +472,13 @@ fn each_catch_of_one_try_is_judged_by_its_own_variable() {
 }
 
 // The overlap with R1 and C1 (test 7, and docs/design/language-rules.md, "Where these rules meet
-// R1 and C1"). The test turns on `core` with no `[rules]` line, reviewed at edition 10, so C9 runs
+// R1 and C1"). The test turns on `core` with no `[rules]` line, reviewed at edition 11, so C9 runs
 // at its recommended level. `--include-report-only` also prints each rule that is still on trial,
 // so the line that the test expects is every finding that any `core` rule gives.
 
 #[test]
 fn a_catch_that_logs_and_throws_its_variable_gives_the_c9_finding_only() {
-    let repo = Repo::with_core_reviewed(10, "");
+    let repo = Repo::with_core_reviewed(11, "");
     repo.track(
         "src/Orders.cs",
         "using System;\n\npublic class Orders\n{\n    public void Add()\n    {\n        try\n        {\n            Save();\n        }\n        catch (Exception e)\n        {\n            Log(e);\n            throw e;\n        }\n    }\n}\n",
@@ -519,8 +519,12 @@ fn a_rules_line_in_a_repository_with_no_csharp_file_gives_exit_0_no_error_and_no
 
 // The trial of a rule that joined `core` at edition 10.
 
-/// The note when `reviewed` is 9: C9 is on trial alone, and `reviewed` moves to 10.
-const TRIAL_NOTE: &str = "proctor: core is at edition 10 and you reviewed edition 9. On trial, running report-only: no-throw-ex. See its findings with `proctor check --include-report-only`, then set packs.core.reviewed = 10\n";
+/// The note when `reviewed` is 9: C9 and the later C10 `no-throw-in-dispose-or-finalizer` (edition
+/// 11) are on trial, and `reviewed` moves to 11.
+const TRIAL_NOTE: &str = "proctor: core is at edition 11 and you reviewed edition 9. On trial, running report-only: no-throw-ex, no-throw-in-dispose-or-finalizer. See its findings with `proctor check --include-report-only`, then set packs.core.reviewed = 11\n";
+
+/// The note when `reviewed` is 9 and a `[rules]` line names C9: C10 is on trial alone.
+const TRIAL_NOTE_C10_ONLY: &str = "proctor: core is at edition 11 and you reviewed edition 9. On trial, running report-only: no-throw-in-dispose-or-finalizer. See its findings with `proctor check --include-report-only`, then set packs.core.reviewed = 11\n";
 
 #[test]
 fn with_core_reviewed_at_9_the_throw_is_not_printed_the_note_names_the_rule_and_include_report_only_prints_it()
@@ -544,8 +548,8 @@ fn with_core_reviewed_at_9_the_throw_is_not_printed_the_note_names_the_rule_and_
 }
 
 #[test]
-fn with_core_reviewed_at_10_the_throw_is_a_finding_at_the_level_of_the_pack_and_there_is_no_note() {
-    let repo = Repo::with_core_reviewed(10, "");
+fn with_core_reviewed_at_11_the_throw_is_a_finding_at_the_level_of_the_pack_and_there_is_no_note() {
+    let repo = Repo::with_core_reviewed(11, "");
     repo.track("src/Orders.cs", THROW_E);
 
     let output = repo.check(&[]);
@@ -570,7 +574,9 @@ fn a_rules_line_beats_the_trial_and_the_note_stops_listing_the_rule() {
         stdout(&output),
         c9_line("required", "src/Orders.cs", 14, 13)
     );
-    assert_eq!(notes(&output), "");
+    // C10 `no-throw-in-dispose-or-finalizer` (edition 11) is still on trial, and the note names it
+    // alone.
+    assert_eq!(notes(&output), TRIAL_NOTE_C10_ONLY);
 }
 
 #[test]
@@ -608,7 +614,7 @@ fn the_first_committable_csharp_file_puts_the_rule_on_trial_on_the_next_run() {
         c9_line("report-only", "src/Orders.cs", 14, 13)
     );
     assert!(
-        stdout(&packs).contains("  here: on, level required, reviewed 9; on trial: no-throw-ex\n"),
+        stdout(&packs).contains("  here: on, level required, reviewed 9; on trial: no-throw-ex, no-throw-in-dispose-or-finalizer\n"),
         "{}",
         stdout(&packs)
     );
@@ -647,9 +653,9 @@ fn explain_prints_the_pack_edition_level_and_language_and_names_each_language_it
 fn explain_core_lists_the_rule_at_edition_10_with_its_language() {
     let text = explain("core");
 
-    assert!(text.starts_with("core (edition 10): "), "{text}");
+    assert!(text.starts_with("core (edition 11): "), "{text}");
     assert!(
-        text.ends_with("  C9 no-throw-ex: recommended level required, edition 10; languages: C#\n"),
+        text.contains("  C9 no-throw-ex: recommended level required, edition 10; languages: C#\n"),
         "{text}"
     );
 }

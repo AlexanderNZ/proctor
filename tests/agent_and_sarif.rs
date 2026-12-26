@@ -818,6 +818,16 @@ const ONE_FINDING_SARIF: &str = r#"{
             },
             {
               "help": {
+                "markdown": "@explain:no-throw-in-dispose-or-finalizer@",
+                "text": "@explain:no-throw-in-dispose-or-finalizer@"
+              },
+              "id": "no-throw-in-dispose-or-finalizer",
+              "shortDescription": {
+                "text": "an exception thrown from `Dispose` or a finalizer hides the error that was already on its way, or ends the process"
+              }
+            },
+            {
+              "help": {
                 "markdown": "@explain:no-undeclared-layer-import@",
                 "text": "@explain:no-undeclared-layer-import@"
               },
