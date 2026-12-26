@@ -1,0 +1,80 @@
+# C4 no-interrupt-swallow, in Java: a `catch` of `InterruptedException` that neither
+# rethrows nor restores the interrupt. The words of a finding are in rule.rs. The
+# examples are the tests.
+#
+# The finding starts at `catch`, as R1's does. The cheap tests run first (the type, then
+# the body), and the search of the whole method for a call named `interrupt` runs last,
+# so it runs only for a `catch` that has already lost the interrupt.
+rule:
+  kind: catch_clause
+  all:
+    # 1. The `catch` takes `InterruptedException`: alone, in a multi-catch, or by its
+    #    full name. A multi-catch has one child for each type.
+    - has:
+        kind: catch_formal_parameter
+        has:
+          kind: catch_type
+          has:
+            any:
+              - kind: type_identifier
+                regex: '^InterruptedException$'
+              - kind: scoped_type_identifier
+                regex: '^java\.lang\.InterruptedException$'
+    # 2. The body has no `throw`, at any depth: a rethrow, a wrap and a `throw` in a
+    #    branch all pass the interrupt up.
+    - not:
+        has:
+          field: body
+          has:
+            kind: throw_statement
+            stopBy: end
+    # 3. The book's one exception: a class that extends `Thread` controls all the code
+    #    above it on the stack. Only the nearest class body counts, so a nested class or
+    #    an anonymous class inside a `Thread` is judged by its own superclass.
+    - not:
+        inside:
+          kind: class_body
+          stopBy:
+            kind: class_body
+          inside:
+            any:
+              - kind: class_declaration
+                has:
+                  kind: superclass
+                  has:
+                    any:
+                      - kind: type_identifier
+                        regex: '^Thread$'
+                      - kind: scoped_type_identifier
+                        regex: '^java\.lang\.Thread$'
+              # `new Thread() { ... }` extends `Thread` too.
+              - kind: object_creation_expression
+                has:
+                  field: type
+                  any:
+                    - kind: type_identifier
+                      regex: '^Thread$'
+                    - kind: scoped_type_identifier
+                      regex: '^java\.lang\.Thread$'
+    # 4. The nearest method, constructor or lambda holds no call named `interrupt`, in
+    #    the `catch` or anywhere else in its body, such as a later `finally`. The
+    #    nearest only: a lambda is judged by its own body, and a class body ends the
+    #    search for an initializer block.
+    - not:
+        inside:
+          any:
+            - kind: method_declaration
+            - kind: constructor_declaration
+            - kind: lambda_expression
+          stopBy:
+            any:
+              - kind: method_declaration
+              - kind: constructor_declaration
+              - kind: lambda_expression
+              - kind: class_body
+          has:
+            kind: method_invocation
+            stopBy: end
+            has:
+              field: name
+              regex: '^interrupt$'
