@@ -44,8 +44,9 @@ utils:
             kind: parameter_list
             matches: event-handler-parameters
 
-  # Exactly two parameters, and the type of the second ends in `EventArgs`, also with a `?`.
-  # `nthChild` counts the parameters only, so an attribute on a parameter does not move them.
+  # Exactly two parameters, and the name of the type of the second ends in `EventArgs`. The name
+  # is the last name of the type: type arguments, a `?` and a qualifier do not count. `nthChild`
+  # counts the parameters only, so an attribute on a parameter does not move them.
   event-handler-parameters:
     all:
       - has:
@@ -56,7 +57,7 @@ utils:
               kind: parameter
           has:
             field: type
-            regex: 'EventArgs\??$'
+            matches: type-named-event-args
       - not:
           has:
             kind: parameter
@@ -64,3 +65,32 @@ utils:
               position: 3
               ofRule:
                 kind: parameter
+
+  # A type whose name ends in `EventArgs`, with or without a `?`.
+  type-named-event-args:
+    any:
+      - matches: plain-type-named-event-args
+      - kind: nullable_type
+        has:
+          matches: plain-type-named-event-args
+
+  # `EventArgs`, `DataEventArgs<string>`, `System.EventArgs` or `System.DataEventArgs<string>`.
+  # The type arguments are not a child of the identifier, so `Wrapper<EventArgs>` does not match.
+  plain-type-named-event-args:
+    any:
+      - kind: identifier
+        regex: 'EventArgs$'
+      - kind: generic_name
+        has:
+          kind: identifier
+          regex: 'EventArgs$'
+      - kind: qualified_name
+        has:
+          field: name
+          any:
+            - kind: identifier
+              regex: 'EventArgs$'
+            - kind: generic_name
+              has:
+                kind: identifier
+                regex: 'EventArgs$'

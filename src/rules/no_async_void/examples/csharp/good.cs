@@ -61,6 +61,16 @@ public class Good
         await Task.Delay(1);
     }
 
+    private async void OnGenericArgs(object sender, DataEventArgs<string> e)
+    {
+        await Task.Delay(1);
+    }
+
+    private async void OnQualifiedGenericArgs(object sender, System.Data.DataEventArgs<string>? e)
+    {
+        await Task.Delay(1);
+    }
+
     private async void WithAnExpressionBody(object sender, EventArgs e) => await Task.Delay(1);
 
     private async void WithAnAttributeOnTheParameter([In] object sender, EventArgs e)
@@ -98,7 +108,7 @@ public class Good
         await LocalTask();
     }
 
-    // A lambda has no written return type, so the rule does not read it.
+    // A lambda and an anonymous method have no written return type, so the rule does not read them.
 
     public void Lambdas(Button button, List<int> list)
     {
@@ -107,6 +117,10 @@ public class Good
             await Task.Delay(1);
         };
         list.ForEach(async x => await Task.Delay(x));
+        button.Click += async delegate
+        {
+            await Task.Delay(1);
+        };
     }
 }
 

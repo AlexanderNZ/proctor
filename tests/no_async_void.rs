@@ -333,6 +333,10 @@ fn an_event_handler_gives_no_finding() {
         "object? sender, RoutedEventArgs e",
         "object sender, System.EventArgs e",
         "object sender, ClickEventArgs? e",
+        "object sender, DataEventArgs<string> e",
+        "object sender, RoutedPropertyChangedEventArgs<double> e",
+        "object sender, System.Data.DataEventArgs<string> e",
+        "object sender, DataEventArgs<string>? e",
     ] {
         assert_clean(&class_with(&format!(
             "    private async void OnClick({parameters})\n    {{\n        await Task.Delay(1);\n    }}"
@@ -355,6 +359,9 @@ fn a_method_that_is_nearly_an_event_handler_is_a_finding() {
         "EventArgs e, object sender",
         "object sender, EventArgs e, int extra",
         "object sender, EventArgsFactory factory",
+        "object sender, Wrapper<EventArgs> wrapper",
+        "object sender, System.Wrapper<EventArgs> wrapper",
+        "object sender, Wrapper<EventArgs>? wrapper",
         "",
     ] {
         assert_one_finding(
@@ -388,7 +395,7 @@ fn a_virtual_method_is_a_finding_because_it_is_not_an_override() {
 #[test]
 fn an_async_lambda_that_becomes_an_action_gives_no_finding_because_it_has_no_written_return_type() {
     assert_clean(&class_with(
-        "    public void Wire(Button button, List<int> list)\n    {\n        button.Click += async (s, e) => await Task.Delay(1);\n        list.ForEach(async x => await Task.Delay(x));\n    }",
+        "    public void Wire(Button button, List<int> list)\n    {\n        button.Click += async (s, e) => await Task.Delay(1);\n        list.ForEach(async x => await Task.Delay(x));\n        button.Click += async delegate { await Task.Delay(1); };\n    }",
     ));
 }
 
