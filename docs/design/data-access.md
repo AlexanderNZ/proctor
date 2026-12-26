@@ -103,7 +103,7 @@ A Rust name counts as a method, as a plain function, and after its crate's path,
 A **repository field** is declared in the file, outside any function, with a type whose name is a repository's:
 
 - Java: a field (`private final OrderRepository orders;`).
-- C#: a field or a property, or a parameter of a primary constructor (`class OrderService(IOrderRepository orders)`).
+- C#: a field or a property, or a parameter of a class's primary constructor (`class OrderService(IOrderRepository orders)`). A record's or a struct's primary constructor doesn't count: a service that holds a repository is a class.
 - TypeScript and TSX: a class property, or a constructor parameter with `private`, `protected`, `public` or `readonly` (NestJS's `@InjectRepository(Order) private orders: Repository<Order>`).
 
 **A repository's type name** is `<Prefix>Repository`, `<Prefix>Repo` or `<Prefix>Dao`, where the prefix is at least one letter (`OrderRepository`, `IOrderRepository`, `OrderDao`), or `Repository<…>` and `IRepository<…>` with a type argument (TypeORM, the generic repository of .NET). A bare `Repository`, as git2, JGit and many domain models name a git or code-hosting repository, doesn't count.
@@ -155,7 +155,7 @@ A read inside a lambda inside a loop body still counts: `orderRepository.findByI
 **Not flagged:**
 
 - **A page read.** The loop that reads a page at a time is the right way to walk a large table. A read is a page read when its chain holds text with `OFFSET`, `FETCH NEXT`, or `LIMIT` followed by a parameter (`LIMIT ?`, `LIMIT $2`, `LIMIT :size`, `LIMIT @size`; a `LIMIT 1` is one row and doesn't count); when its chain holds `setFirstResult(..)` (JPA), `Skip(..)` (C#), `.skip(..)` (a TypeORM query builder) or `.offset(..)` (Diesel); when an argument is a call of `PageRequest.of(..)` (Spring Data); or when an argument is an object written in place with a `skip` or `offset` key (Prisma, TypeORM, Sequelize). The text of the read's chain counts; text given in an earlier statement, as JDBC's `prepareStatement`, isn't seen.
-- **A Mockito stub:** a read that is the argument of `when(..)` or `given(..)`. It sets up a fake; it reads nothing.
+- **A Mockito stub:** a read that is the argument of `when(..)` or `given(..)`. It sets up a fake; it reads nothing. This holds in Java (Mockito) and in TypeScript and TSX (ts-mockito, which has the same `when(..)`). C# has no Mockito, and its mock libraries take a lambda (`Setup(r => r.FindById(1))`), which no D1 shape counts, so the C# pattern has no stub exclusion.
 - **A write.** An `INSERT` or `UPDATE` per row is also a round trip per row, but the books' rule is about reads ("never do repeated queries on the same table to get multiple rows"), and a write per row is often the only way to give each row its own values. The read text above sorts the two, also for Cypher writes that start with `MATCH` and SQL writes that start with `WITH`. A batch write (`UNWIND` in Cypher, a multi-row `INSERT` in SQL) is a different question.
 
 **False alarms, named, each with its answer:**

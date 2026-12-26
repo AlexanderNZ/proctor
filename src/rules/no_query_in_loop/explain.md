@@ -9,7 +9,7 @@ A read on a repository field, inside the body of a loop or inside a function tha
 **A repository field** is declared in the file, outside any function, with a type whose name is a repository's:
 
 - Java: a field (`private final OrderRepository orders;`).
-- C#: a field, a property, or a parameter of a primary constructor (`class OrderService(IOrderRepository orders)`).
+- C#: a field, a property, or a parameter of a class's primary constructor (`class OrderService(IOrderRepository orders)`).
 - TypeScript and TSX: a class property, or a constructor parameter with `private`, `protected`, `public` or `readonly` (`@InjectRepository(Order) private orders: Repository<Order>`).
 
 A repository's type name is `<Prefix>Repository`, `<Prefix>Repo` or `<Prefix>Dao`, where the prefix starts with a letter (`OrderRepository`, `IOrderRepository`, `OrderDao`, `CrudRepository<Order, Long>`), or `Repository<…>` or `IRepository<…>` with a type argument. A bare `Repository`, as git libraries and many domain models name a code repository, doesn't count.
