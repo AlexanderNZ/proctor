@@ -4,26 +4,39 @@
 use std::fmt::Write;
 
 use crate::draft::{INNER_FOLDERS, OUTER_FOLDERS};
-use crate::rules::{LAYERS, Membership, PACKS, PackSpec, REGISTRY, RuleSpec, known};
+use crate::language::Language;
+use crate::rules::{LAYERS, PACKS, PackSpec, REGISTRY, RuleSpec, known};
 
 /// The words of a rule that is in no pack, as the line above its explanation.
 const NO_PACK_LINE: &str = "always on, in no pack";
 
 /// What `proctor explain` prints for `rule`: one line of the facts that the
-/// registry holds (its pack, edition and recommended level), a blank line, and
-/// the explanation. The explanation does not state those facts itself. The
-/// `sarif` format uses this text as the help of the rule.
+/// registry holds (its pack, edition and recommended level, and the languages of a pattern
+/// rule), a blank line, and the explanation. The explanation does not state those facts
+/// itself. The `sarif` format uses this text as the help of the rule.
 #[must_use]
 pub fn text(rule: &RuleSpec) -> String {
-    let line = rule
-        .membership
-        .map_or_else(|| NO_PACK_LINE.to_owned(), Membership::line);
+    let line = rule.membership.map_or_else(
+        || NO_PACK_LINE.to_owned(),
+        |membership| format!("{}{}", membership.line(), languages_part(rule)),
+    );
     format!("{line}\n\n{}", rule.explain)
+}
+
+/// The part that ends the facts line of a pattern rule, in `proctor explain <rule>` and in
+/// `proctor explain <pack>`: `; languages: ` and the languages of its patterns, with `, `
+/// between them. It is empty for a rule of another kind, whose languages are not a list in
+/// the registry (docs/design/language-rules.md, "The policy").
+fn languages_part(rule: &RuleSpec) -> String {
+    rule.languages().map_or_else(String::new, |languages| {
+        let titles: Vec<&str> = languages.into_iter().map(Language::title).collect();
+        format!("; languages: {}", titles.join(", "))
+    })
 }
 
 /// What `proctor explain` prints for a pack: what it is for, what it needs and its
 /// edition, then each of its rules with its code, slug, recommended level and
-/// edition, in the order of the registry (docs/design/packs.md, "What a pack is"). The pack
+/// edition, and the languages of a pattern rule, in the order of the registry (docs/design/packs.md, "What a pack is"). The pack
 /// `layers` ends with the folder names behind the naming mark of `proctor layers draft`
 /// (docs/design/layers.md, "Two marks on an entry, and only two").
 #[must_use]
@@ -43,11 +56,12 @@ pub fn pack_text(pack: &PackSpec) -> String {
         // Writing to a `String` cannot fail.
         let _ = writeln!(
             text,
-            "  {} {}: recommended level {}, edition {}",
+            "  {} {}: recommended level {}, edition {}{}",
             rule.code,
             rule.id,
             membership.recommended.word(),
-            membership.edition
+            membership.edition,
+            languages_part(rule)
         );
     }
     if pack.name == LAYERS {

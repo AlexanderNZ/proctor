@@ -18,10 +18,16 @@ fn explain(slug: &str) -> std::process::Output {
         .unwrap()
 }
 
-/// The facts line that `explain` prints above the explanation of a rule in the pack `core`
-/// (docs/design/packs.md, "What a pack is"). The words are the spec, not read from the registry.
-fn core_line(level: &str) -> String {
-    format!("pack: core (edition 1); recommended level: {level}\n\n")
+/// The languages of a pattern rule with a pattern in each supported language, as the facts
+/// line names them (docs/design/language-rules.md, "The policy").
+const EVERY_LANGUAGE: &str = "Rust, Java, TypeScript, TSX, C#";
+
+/// The facts line that `explain` prints above the explanation of a pattern rule in the pack
+/// `core` at edition 1, with `languages` at its end (docs/design/packs.md, "What a pack is";
+/// docs/design/language-rules.md, "The policy"). The words are the spec, not read from the
+/// registry.
+fn core_line(level: &str, languages: &str) -> String {
+    format!("pack: core (edition 1); recommended level: {level}; languages: {languages}\n\n")
 }
 
 /// The registry is the one place for the recommended level (docs/design/packs.md): the facts
@@ -44,7 +50,7 @@ fn explain_prints_the_explanation_of_r1_on_stdout_and_exits_0() {
     .unwrap();
     assert_eq!(
         String::from_utf8(output.stdout).unwrap(),
-        format!("{}{saved}", core_line("required"))
+        format!("{}{saved}", core_line("required", EVERY_LANGUAGE))
     );
 }
 
@@ -59,7 +65,7 @@ fn explain_prints_the_explanation_of_f7_with_its_level_and_what_it_misses() {
     )
     .unwrap();
     let text = String::from_utf8(output.stdout).unwrap();
-    assert_eq!(text, format!("{}{saved}", core_line("flagged")));
+    assert_eq!(text, format!("{}{saved}", core_line("flagged", EVERY_LANGUAGE)));
     assert!(text.contains("\n# no-sleep-to-wait (F7)\n"), "{text}");
     assert_level_is_stated_only_in_the_facts_line(&text);
     assert!(text.contains("## False alarms and what to do"), "{text}");
@@ -77,7 +83,7 @@ fn explain_prints_the_explanation_of_r7a_with_its_level_its_false_alarms_and_wha
     )
     .unwrap();
     let text = String::from_utf8(output.stdout).unwrap();
-    assert_eq!(text, format!("{}{saved}", core_line("flagged")));
+    assert_eq!(text, format!("{}{saved}", core_line("flagged", EVERY_LANGUAGE)));
     assert!(text.contains("\n# no-endless-loop (R7a)\n"), "{text}");
     assert_level_is_stated_only_in_the_facts_line(&text);
     assert!(text.contains("## False alarms and what to do"), "{text}");
@@ -95,7 +101,14 @@ fn explain_prints_the_explanation_of_r7b_with_its_level_its_false_alarms_and_wha
     )
     .unwrap();
     let text = String::from_utf8(output.stdout).unwrap();
-    assert_eq!(text, format!("{}{saved}", core_line("required")));
+    // R7b has no C# pattern (its explanation says why), so the facts line leaves C# out.
+    assert_eq!(
+        text,
+        format!(
+            "{}{saved}",
+            core_line("required", "Rust, Java, TypeScript, TSX")
+        )
+    );
     assert!(
         text.contains("\n# no-call-without-timeout (R7b)\n"),
         "{text}"
@@ -116,7 +129,7 @@ fn explain_prints_the_explanation_of_f2_with_its_level_its_false_alarms_and_what
     )
     .unwrap();
     let text = String::from_utf8(output.stdout).unwrap();
-    assert_eq!(text, format!("{}{saved}", core_line("flagged")));
+    assert_eq!(text, format!("{}{saved}", core_line("flagged", EVERY_LANGUAGE)));
     assert!(text.contains("\n# no-flag-argument (F2)\n"), "{text}");
     assert_level_is_stated_only_in_the_facts_line(&text);
     assert!(text.contains("## False alarms and what to do"), "{text}");
@@ -163,12 +176,12 @@ core (edition 2): any code in a supported language
   needs: nothing
 
 rules:
-  R1 no-swallowed-error: recommended level required, edition 1
-  F7 no-sleep-to-wait: recommended level flagged, edition 1
-  R7a no-endless-loop: recommended level flagged, edition 1
-  F2 no-flag-argument: recommended level flagged, edition 1
-  R7b no-call-without-timeout: recommended level required, edition 1
-  C1 no-catch-all: recommended level report-only, edition 2
+  R1 no-swallowed-error: recommended level required, edition 1; languages: Rust, Java, TypeScript, TSX, C#
+  F7 no-sleep-to-wait: recommended level flagged, edition 1; languages: Rust, Java, TypeScript, TSX, C#
+  R7a no-endless-loop: recommended level flagged, edition 1; languages: Rust, Java, TypeScript, TSX, C#
+  F2 no-flag-argument: recommended level flagged, edition 1; languages: Rust, Java, TypeScript, TSX, C#
+  R7b no-call-without-timeout: recommended level required, edition 1; languages: Rust, Java, TypeScript, TSX
+  C1 no-catch-all: recommended level report-only, edition 2; languages: Java, TypeScript, TSX, C#
 "
     );
 }

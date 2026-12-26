@@ -565,7 +565,9 @@ fn explain_prints_the_pack_and_edition_of_the_rule_and_says_why_rust_has_no_patt
     let text = explain("no-catch-all");
 
     assert!(
-        text.starts_with("pack: core (edition 2); recommended level: report-only\n\n"),
+        text.starts_with(
+            "pack: core (edition 2); recommended level: report-only; languages: Java, TypeScript, TSX, C#\n\n"
+        ),
         "{text}"
     );
     assert!(text.contains("\n# no-catch-all (C1)\n"), "{text}");
@@ -584,7 +586,9 @@ fn explain_core_lists_the_rule_at_edition_2() {
 
     assert!(text.starts_with("core (edition 2): "), "{text}");
     assert!(
-        text.ends_with("  C1 no-catch-all: recommended level report-only, edition 2\n"),
+        text.ends_with(
+            "  C1 no-catch-all: recommended level report-only, edition 2; languages: Java, TypeScript, TSX, C#\n"
+        ),
         "{text}"
     );
 }

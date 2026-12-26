@@ -84,6 +84,26 @@ pub struct RuleSpec {
     pub kind: RuleKind,
 }
 
+impl RuleSpec {
+    /// The languages of a pattern rule: the language of each of its patterns, once each, in
+    /// the order of [`Language::ALL`]. `None` for a rule of another kind: the languages of a
+    /// boundary rule are not a list in the registry, and its explanation names them
+    /// (docs/design/language-rules.md, "The policy").
+    #[must_use]
+    pub fn languages(&self) -> Option<Vec<Language>> {
+        let RuleKind::Pattern(patterns) = self.kind else {
+            return None;
+        };
+        Some(
+            Language::ALL
+                .iter()
+                .copied()
+                .filter(|language| patterns.iter().any(|pattern| pattern.language == *language))
+                .collect(),
+        )
+    }
+}
+
 /// The facts that a rule holds about its pack. The three belong together: a rule
 /// that is in a pack has all of them, so none can be missing
 /// (docs/design/packs.md, "What a pack is"). They never change for a rule.
@@ -377,6 +397,170 @@ mod tests {
             }
         }
         Ok(())
+    }
+
+    /// Why a registry breaks the rule of explanations, or `Ok` when it keeps it: for each
+    /// supported language that a pattern rule has no pattern for, the explanation of the rule
+    /// names the language (docs/design/language-rules.md, "The policy", and "How we'll know it
+    /// works", test 5). TSX is the TypeScript grammar for JSX: when a rule has neither, an
+    /// explanation that names TypeScript names both. The reason itself is prose, which a test
+    /// cannot judge.
+    fn unexplained_languages(registry: &[RuleSpec]) -> Result<(), String> {
+        for rule in registry {
+            let Some(languages) = rule.languages() else {
+                continue;
+            };
+            for &language in Language::ALL {
+                if languages.contains(&language) {
+                    continue;
+                }
+                let name = if language == Language::Tsx
+                    && !languages.contains(&Language::TypeScript)
+                {
+                    Language::TypeScript.title()
+                } else {
+                    language.title()
+                };
+                if !names(rule.explain, name) {
+                    return Err(format!(
+                        "{} has no {} pattern, and its explanation does not name {name}",
+                        rule.id,
+                        language.title()
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// True when `text` holds `name` as a whole word: no letter or digit comes just before it
+    /// or just after it, so `JavaScript` does not name Java.
+    fn names(text: &str, name: &str) -> bool {
+        text.match_indices(name).any(|(start, _)| {
+            let before = text[..start].chars().next_back();
+            let after = text[start + name.len()..].chars().next();
+            !before.is_some_and(char::is_alphanumeric) && !after.is_some_and(char::is_alphanumeric)
+        })
+    }
+
+    /// A pattern in `language`. The test never compiles it, so its YAML is empty.
+    const fn pattern(language: Language) -> LanguagePattern {
+        LanguagePattern {
+            language,
+            yaml: "",
+            offending_code: crate::pattern::OffendingCode::Matched,
+        }
+    }
+
+    /// A pattern rule with the patterns `patterns` and the explanation `explain`.
+    fn explained(patterns: &'static [LanguagePattern], explain: &'static str) -> RuleSpec {
+        RuleSpec {
+            id: "a",
+            explain,
+            kind: RuleKind::Pattern(patterns),
+            ..no_swallowed_error::rule::RULE
+        }
+    }
+
+    const NO_CSHARP: &[LanguagePattern] = &[
+        pattern(Language::Rust),
+        pattern(Language::Java),
+        pattern(Language::TypeScript),
+        pattern(Language::Tsx),
+    ];
+
+    const RUST_ONLY: &[LanguagePattern] = &[pattern(Language::Rust)];
+
+    #[test]
+    fn a_rule_with_no_csharp_pattern_whose_explanation_does_not_name_csharp_breaks_the_check() {
+        let rules = [explained(
+            NO_CSHARP,
+            "# a\n\nIn Rust, Java, TypeScript and TSX, a call with no timeout.\n",
+        )];
+
+        assert_eq!(
+            unexplained_languages(&rules),
+            Err("a has no C# pattern, and its explanation does not name C#".to_owned())
+        );
+    }
+
+    #[test]
+    fn a_rule_with_no_csharp_pattern_whose_explanation_names_csharp_keeps_the_check() {
+        let rules = [explained(
+            NO_CSHARP,
+            "# a\n\nIn C#, nothing is flagged: the client has a default timeout.\n",
+        )];
+
+        assert_eq!(unexplained_languages(&rules), Ok(()));
+    }
+
+    #[test]
+    fn a_name_inside_a_longer_word_does_not_name_the_language() {
+        let rules = [explained(
+            RUST_ONLY,
+            "No pattern in JavaScript, TypeScript or C#.\n",
+        )];
+
+        assert_eq!(
+            unexplained_languages(&rules),
+            Err("a has no Java pattern, and its explanation does not name Java".to_owned())
+        );
+    }
+
+    #[test]
+    fn a_rule_with_neither_typescript_nor_tsx_names_both_by_naming_typescript() {
+        let rules = [explained(
+            RUST_ONLY,
+            "Java, TypeScript and C# have no such call.\n",
+        )];
+
+        assert_eq!(unexplained_languages(&rules), Ok(()));
+    }
+
+    #[test]
+    fn a_rule_with_typescript_and_no_tsx_must_name_tsx() {
+        const NO_TSX: &[LanguagePattern] = &[
+            pattern(Language::Rust),
+            pattern(Language::Java),
+            pattern(Language::TypeScript),
+            pattern(Language::CSharp),
+        ];
+        let rules = [explained(NO_TSX, "In TypeScript, a call.\n")];
+
+        assert_eq!(
+            unexplained_languages(&rules),
+            Err("a has no TSX pattern, and its explanation does not name TSX".to_owned())
+        );
+    }
+
+    #[test]
+    fn a_boundary_rule_is_not_held_to_the_check_because_its_languages_are_no_list() {
+        let rules = [RuleSpec {
+            explain: "",
+            ..no_layer_cycle::rule::RULE
+        }];
+
+        assert_eq!(unexplained_languages(&rules), Ok(()));
+    }
+
+    #[test]
+    fn the_explanation_of_every_rule_of_the_registry_names_each_language_it_has_no_pattern_for() {
+        assert_eq!(unexplained_languages(REGISTRY), Ok(()));
+    }
+
+    #[test]
+    fn the_languages_of_a_pattern_rule_are_those_of_its_patterns_once_each_in_the_order_of_all() {
+        const OUT_OF_ORDER: &[LanguagePattern] = &[
+            pattern(Language::CSharp),
+            pattern(Language::Rust),
+            pattern(Language::CSharp),
+        ];
+
+        assert_eq!(
+            explained(OUT_OF_ORDER, "").languages(),
+            Some(vec![Language::Rust, Language::CSharp])
+        );
+        assert_eq!(no_layer_cycle::rule::RULE.languages(), None);
     }
 
     /// A rule with the slug `id`, in `pack` at `edition`, with the level `recommended`.

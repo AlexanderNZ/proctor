@@ -6,6 +6,10 @@ An entry starts with the subsection `### Consumer impact` when the release needs
 
 ## [Unreleased]
 
+### Consumer impact
+
+- **`proctor explain` names the languages of a pattern rule.** The facts line above a rule's explanation now ends with its languages, the languages of its patterns: `pack: core (edition 2); recommended level: report-only; languages: Java, TypeScript, TSX, C#`. Each pattern rule's line in `proctor explain <pack>` ends the same way. The help of each rule in `--format sarif` is that text, so it changes too. A boundary rule's lines don't change: its explanation names its languages (`docs/design/language-rules.md`).
+
 ## [0.5.0] - 2026-12-22
 
 ### Consumer impact
