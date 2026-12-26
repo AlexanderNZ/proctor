@@ -263,6 +263,45 @@ fn typescript_unit(index: usize, flagged: bool, jsx: bool) -> String {
         )
         .unwrap();
     }
+    text.push_str(&typescript_wrapper_unit(index, flagged));
+    text
+}
+
+/// A TypeScript interface and a `declare global` block with many typed members, for C11
+/// `no-object-wrapper-types`. The type of each member is a near miss: a lowercase primitive type,
+/// a type with a wrapper name as a part, a qualified name, a type argument or a union. Each member
+/// of the `declare global` block sits under a declaration named like a wrapper, and a call of a
+/// wrapper function is a value, so the search for the name of a declaration runs for many type
+/// names. When `flagged`, the unit also holds an interface with members that use a wrapper name.
+fn typescript_wrapper_unit(index: usize, flagged: bool) -> String {
+    let mut text = format!("export interface Fields{index} {{\n");
+    for member in 0..40 {
+        writeln!(
+            text,
+            "  field{member}: string | StringLike | Array<number> | glyphs.Symbol | Map<string, BooleanFlags>;\n  read{member}(count: number, label: bigint): Promise<symbol | NumberRange>;"
+        )
+        .unwrap();
+    }
+    text.push_str("}\n\ndeclare global {\n  interface String {\n");
+    for member in 0..20 {
+        writeln!(text, "    extra{member}(count: number): string;").unwrap();
+    }
+    write!(
+        text,
+        "  }}\n}}\n\nexport const converted{index} = [String(1), Number(\"2\"), Boolean(0), BigInt(3), Symbol(\"four\")];\n\n"
+    )
+    .unwrap();
+    if flagged {
+        writeln!(text, "export interface Boxed{index} {{").unwrap();
+        for member in 0..10 {
+            writeln!(
+                text,
+                "  text{member}: String;\n  size{member}?: Array<Number> | null;\n  read{member}(flag: Boolean): Promise<BigInt>;\n  tag{member}: Symbol[];"
+            )
+            .unwrap();
+        }
+        text.push_str("}\n\n");
+    }
     text
 }
 
