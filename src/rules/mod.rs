@@ -63,6 +63,11 @@ pub mod no_lock_without_finally_unlock {
     pub mod rule;
 }
 
+pub mod no_equals_without_hashcode {
+    //! C6 `no-equals-without-hashcode`.
+    pub mod rule;
+}
+
 pub mod no_undeclared_layer_import {
     //! L1 `no-undeclared-layer-import`.
     pub mod rule;
@@ -317,6 +322,7 @@ pub static REGISTRY: &[RuleSpec] = &[
     no_unsafe_double_checked_locking::rule::RULE,
     no_interrupt_swallow::rule::RULE,
     no_lock_without_finally_unlock::rule::RULE,
+    no_equals_without_hashcode::rule::RULE,
     no_undeclared_layer_import::rule::RULE,
     no_layer_cycle::rule::RULE,
     no_banned_package_import::rule::RULE,
@@ -760,6 +766,7 @@ mod tests {
                 ("no-unsafe-double-checked-locking", "core", 4, "required"),
                 ("no-interrupt-swallow", "core", 5, "required"),
                 ("no-lock-without-finally-unlock", "core", 6, "required"),
+                ("no-equals-without-hashcode", "core", 7, "required"),
                 ("no-undeclared-layer-import", "layers", 1, "required"),
                 ("no-layer-cycle", "layers", 2, "required"),
                 ("no-banned-package-import", "layers", 3, "required"),
