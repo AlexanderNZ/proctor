@@ -868,6 +868,16 @@ const ONE_FINDING_SARIF: &str = r#"{
             },
             {
               "help": {
+                "markdown": "@explain:no-hardcoded-secret@",
+                "text": "@explain:no-hardcoded-secret@"
+              },
+              "id": "no-hardcoded-secret",
+              "shortDescription": {
+                "text": "a secret is written in the code, so everyone who can read the code can read the secret"
+              }
+            },
+            {
+              "help": {
                 "markdown": "@explain:no-undeclared-layer-import@",
                 "text": "@explain:no-undeclared-layer-import@"
               },

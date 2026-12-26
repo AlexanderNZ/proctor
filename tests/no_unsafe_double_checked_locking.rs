@@ -167,10 +167,18 @@ fn notes(output: &Output) -> String {
 }
 
 /// The note when `reviewed` is `reviewed` and a Rust file puts C14 `no-unsafe-without-safety-comment`
-/// (edition 15) on trial: it names that rule alone.
+/// (edition 15) and C15 `no-hardcoded-secret` (edition 16) on trial: it names those two rules.
 fn rust_trial_note(reviewed: u32) -> String {
     format!(
-        "proctor: core is at edition 15 and you reviewed edition {reviewed}. On trial, running report-only: no-unsafe-without-safety-comment. See its findings with `proctor check --include-report-only`, then set packs.core.reviewed = 15\n"
+        "proctor: core is at edition 16 and you reviewed edition {reviewed}. On trial, running report-only: no-unsafe-without-safety-comment, no-hardcoded-secret. See its findings with `proctor check --include-report-only`, then set packs.core.reviewed = 16\n"
+    )
+}
+
+/// The note when `reviewed` is `reviewed` and a file in a language of C15 `no-hardcoded-secret`
+/// (edition 16) puts it on trial: it names that rule alone.
+fn secret_trial_note(reviewed: u32) -> String {
+    format!(
+        "proctor: core is at edition 16 and you reviewed edition {reviewed}. On trial, running report-only: no-hardcoded-secret. See its findings with `proctor check --include-report-only`, then set packs.core.reviewed = 16\n"
     )
 }
 
@@ -317,10 +325,10 @@ fn double_checked_locking_in_a_csharp_or_typescript_file_is_no_finding_because_t
 // joined later, so they are on trial beside C3 until `reviewed` is 7.
 
 /// The note when a `[rules]` line has taken C3 out of the trial: C4, C5 and C6 are on trial.
-const TRIAL_NOTE_C4_TO_C6: &str = "proctor: core is at edition 15 and you reviewed edition 3. On trial, running report-only: no-interrupt-swallow, no-lock-without-finally-unlock, no-equals-without-hashcode. See its findings with `proctor check --include-report-only`, then set packs.core.reviewed = 15\n";
+const TRIAL_NOTE_C4_TO_C6: &str = "proctor: core is at edition 16 and you reviewed edition 3. On trial, running report-only: no-interrupt-swallow, no-lock-without-finally-unlock, no-equals-without-hashcode, no-hardcoded-secret. See its findings with `proctor check --include-report-only`, then set packs.core.reviewed = 16\n";
 
 /// The note when `reviewed` is 3: C3 to C6 are on trial, and `reviewed` moves to 7.
-const TRIAL_NOTE: &str = "proctor: core is at edition 15 and you reviewed edition 3. On trial, running report-only: no-unsafe-double-checked-locking, no-interrupt-swallow, no-lock-without-finally-unlock, no-equals-without-hashcode. See its findings with `proctor check --include-report-only`, then set packs.core.reviewed = 15\n";
+const TRIAL_NOTE: &str = "proctor: core is at edition 16 and you reviewed edition 3. On trial, running report-only: no-unsafe-double-checked-locking, no-interrupt-swallow, no-lock-without-finally-unlock, no-equals-without-hashcode, no-hardcoded-secret. See its findings with `proctor check --include-report-only`, then set packs.core.reviewed = 16\n";
 
 #[test]
 fn with_core_reviewed_at_3_the_lock_is_not_printed_the_note_names_the_rule_and_include_report_only_prints_it()
@@ -355,7 +363,7 @@ fn with_core_reviewed_at_9_the_lock_is_a_finding_at_the_level_of_the_pack_and_th
         stdout(&output),
         concise_at("required", "src/Registry.java", &LAZY_PLACE)
     );
-    assert_eq!(notes(&output), "");
+    assert_eq!(notes(&output), secret_trial_note(9));
 }
 
 #[test]
@@ -385,7 +393,7 @@ fn in_a_repository_with_only_rust_files_the_rule_is_not_on_trial_and_no_note_nam
     assert_eq!(notes(&check), rust_trial_note(3));
     assert!(
         stdout(&packs).contains(
-            "  here: on, level required, reviewed 3; on trial: no-unsafe-without-safety-comment\n"
+            "  here: on, level required, reviewed 3; on trial: no-unsafe-without-safety-comment, no-hardcoded-secret\n"
         ),
         "{}",
         stdout(&packs)
@@ -408,7 +416,10 @@ fn the_first_committable_java_file_puts_the_rule_on_trial_on_the_next_run() {
     assert_eq!(check.status.code(), Some(0), "{}", stderr(&check));
     assert_eq!(
         notes(&check),
-        TRIAL_NOTE.replace(". See its", ", no-unsafe-without-safety-comment. See its")
+        TRIAL_NOTE.replace(
+            ", no-hardcoded-secret. See its",
+            ", no-unsafe-without-safety-comment, no-hardcoded-secret. See its"
+        )
     );
     assert_eq!(
         stdout(&check),
@@ -416,7 +427,7 @@ fn the_first_committable_java_file_puts_the_rule_on_trial_on_the_next_run() {
     );
     assert!(
         stdout(&packs).contains(
-            "  here: on, level required, reviewed 3; on trial: no-unsafe-double-checked-locking, no-interrupt-swallow, no-lock-without-finally-unlock, no-equals-without-hashcode, no-unsafe-without-safety-comment\n"
+            "  here: on, level required, reviewed 3; on trial: no-unsafe-double-checked-locking, no-interrupt-swallow, no-lock-without-finally-unlock, no-equals-without-hashcode, no-unsafe-without-safety-comment, no-hardcoded-secret\n"
         ),
         "{}",
         stdout(&packs)
@@ -462,7 +473,7 @@ fn explain_prints_the_pack_edition_level_and_language_and_names_each_language_it
 fn explain_core_lists_the_rule_at_edition_4_with_its_language() {
     let text = explain("core");
 
-    assert!(text.starts_with("core (edition 15): "), "{text}");
+    assert!(text.starts_with("core (edition 16): "), "{text}");
     assert!(
         text.contains(
             "  C3 no-unsafe-double-checked-locking: recommended level required, edition 4; languages: Java\n"
