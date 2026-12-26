@@ -89,7 +89,7 @@ export class OrderService {
   // `getReference..` returns a proxy with no query.
   async references(ids: number[]) {
     for (const id of ids) {
-      this.orders.getReference(id);
+      this.orders.getReferenceById(id);
     }
   }
 

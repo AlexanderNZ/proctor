@@ -31,8 +31,8 @@ A finding starts at the name of the read method, so a chain over many lines give
 ### What is not a finding
 
 - **A read in the loop's header.** The iterable of an enhanced `for` or a `for…of` runs once. A `while` condition and a `for` condition or update run on every pass, but a read there is almost always a cursor (`while ((row = dao.findNext(c)) != null)`) or a retry (`while (repo.existsByToken(t))`), the two loops that read on purpose.
-- **A page read**, because reading a page at a time is the right way to walk a large table: an argument is `PageRequest.of(..)` (Spring Data), or an argument is an object written in place with a `skip` or `offset` key (Prisma, TypeORM, Sequelize).
-- **A Mockito stub:** a read that is the argument of `when(..)` or `given(..)`. It sets up a fake; it reads nothing.
+- **A page read**, because reading a page at a time is the right way to walk a large table: in Java, an argument is `PageRequest.of(..)` (Spring Data); in TypeScript and TSX, an argument is an object written in place with a `skip` or `offset` key (Prisma, TypeORM, Sequelize).
+- **A Mockito stub** in Java, and a ts-mockito stub in TypeScript and TSX: a read that is the argument of `when(..)` or `given(..)`. It sets up a fake; it reads nothing.
 - **A write**, such as `save` or `delete`. A write for each row is also a round trip for each row, but the books' rule is about reads, and a write for each row is often the only way to give each row its own values.
 - **`Optional.map(..)`** in Java, which looks like a stream's `map` but runs once: a chain with no stream start doesn't iterate.
 - **A method reference or a method group passed to some other method** in a loop body, such as `cache.computeIfAbsent(id, orders::findById)`: the rule can't see whether it's called once or for each item.
@@ -44,7 +44,7 @@ Martin Fowler's *Patterns of Enterprise Application Architecture*, "Reading in D
 
 ## False alarms and what to do
 
-- **A page loop that this rule doesn't recognise:** keyset paging, or a Spring `Pageable` kept in a variable (`pageable = page.nextPageable()`). Answer: an `allow` that says it's a page loop.
+- **A page loop that this rule doesn't recognise:** keyset paging, a Spring `Pageable` kept in a variable (`pageable = page.nextPageable()`), or a C# repository method that takes a page number. Answer: an `allow` that says it's a page loop.
 - **A retry loop** that runs one read again until it succeeds, such as a check that a new random token isn't taken yet. Answer: an `allow` with the reason.
 - **A loop over a short fixed list:** shards, tables, a list of countries. Answer: an `allow` that names the list.
 - **A walk along a chain of rows,** where each row names the next, so the next read needs the last one's result. Answer: one recursive query (`WITH RECURSIVE`), or an `allow`.

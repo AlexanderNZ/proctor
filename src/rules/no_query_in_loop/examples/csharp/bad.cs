@@ -14,6 +14,7 @@ public class OrderService
     private LineDao lines;
     private readonly IRepository<Invoice> invoices;
     private readonly Data.ShipmentRepository shipments;
+    private readonly Repository<Note> notes;
 
     public IRefundRepository Refunds { get; }
 
@@ -61,6 +62,7 @@ public class OrderService
             await shipments.FindByOrderAsync(id); // proctor: expect
             await Refunds.FindAsync(id); // proctor: expect
             await this.Refunds.FindAsync(id); // proctor: expect
+            await notes.FindAsync(id); // proctor: expect
         }
     }
 

@@ -85,7 +85,7 @@ public class OrderService
     {
         foreach (var id in ids)
         {
-            _orders.GetReference(id);
+            _orders.GetReferenceById(id);
         }
     }
 
