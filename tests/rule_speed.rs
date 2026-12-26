@@ -3,7 +3,7 @@
 //! user's repository. F7 once took 66 of 69 seconds on a large monorepo, and no test noticed.
 //!
 //! For each language, the test writes one large generated file. The file holds the shapes that the
-//! rules read: imports, calls, `try` and `catch`, loops, `wait` calls, lazy fields behind `synchronized` blocks, `catch` of an interrupt in long methods, `lock()` statements in a file that imports a lock, classes with many members and an `equals` method, `async` methods with long parameter lists, `lock` statements around long bodies, `throw` statements in nested `catch` clauses, `throw` statements in `Dispose` methods and finalizers, `unsafe` blocks under long runs of comments, names that say secret with a placeholder or a secret as the value, PEM keys and `Bearer` values under any name, functions with a flag argument and calls
+//! rules read: imports, calls, `try` and `catch`, loops, `wait` calls, lazy fields behind `synchronized` blocks, `catch` of an interrupt in long methods, `lock()` statements in a file that imports a lock, classes with many members and an `equals` method, `async` methods with long parameter lists, `lock` statements around long bodies, `throw` statements in nested `catch` clauses, `throw` statements in `Dispose` methods and finalizers, `unsafe` blocks under long runs of comments, names that say secret with a placeholder or a secret as the value, PEM keys and `Bearer` values under any name, methods whose `return null` sits under deep blocks and lambdas, functions with a flag argument and calls
 //! that pause. Then it runs `proctor check` with one rule on, for each rule that has a pattern in
 //! that language, and compares the time of each rule with the median time of the rules on the same
 //! file. The rules come from the registry and the languages from the rule's own list, so a rule or
@@ -281,6 +281,7 @@ fn java_unit(index: usize, flagged: bool) -> String {
     text.push_str(&java_lock_unit(index, flagged));
     text.push_str(&java_equals_unit(index, flagged));
     text.push_str(&secret_unit(Language::Java, index, flagged));
+    text.push_str(&null_collection_unit(Language::Java, index, flagged));
     write!(
         text,
         "class Step{index} {{\n    String run(Path path) {{\n        String value = compute({index});\n        render(value, path);\n        log(\"step {index}\");\n        try {{\n            Files.delete(path);\n        }} catch (IOException e) {{\n            handle(e);\n        }}\n        for (int attempt = 0; attempt < 3; attempt++) {{\n            retry(attempt);\n        }}\n        synchronized (this) {{\n            while (!ready({index})) {{\n                wait();\n            }}\n        }}\n        return value;\n    }}\n}}\n\n"
@@ -320,6 +321,113 @@ fn typescript_unit(index: usize, flagged: bool, jsx: bool) -> String {
         index,
         flagged,
     ));
+    text.push_str(&null_collection_unit(
+        if jsx {
+            Language::Tsx
+        } else {
+            Language::TypeScript
+        },
+        index,
+        flagged,
+    ));
+    text
+}
+
+/// Many functions with a `return` of `null` and a written return type, for C16
+/// `no-return-null-collection`: the rule reads each `return` and searches up for the function that
+/// owns it, so the cost grows with the number of returns and with the depth of the blocks around
+/// them. Each near miss gives `null` to a type that says "none" or to a type that is not a
+/// collection, or puts the `return` in a lambda, and one method holds a long chain of blocks and
+/// lambdas around its returns. No finding comes of it. When `flagged`, the unit also holds methods
+/// that return `null` where the type is a collection, an array or a promise of one. Rust has no
+/// pattern for the rule, so its unit is empty.
+fn null_collection_unit(language: Language, index: usize, flagged: bool) -> String {
+    // The text of a class that holds `{m}` members: its head, a near miss and a flagged member.
+    // `{m}` is the number of the member.
+    let (head, near, hit) = match language {
+        Language::Rust => return String::new(),
+        Language::Java => (
+            format!("class Lists{index} {{\n"),
+            "    @Nullable List<String> a{m}() { return null; }\n    Entry b{m}() { return null; }\n    String c{m}() { return null; }\n    CompletableFuture<@Nullable List<String>> d{m}() { return null; }\n    List<String> e{m}() {\n        Supplier<String> none = () -> { return null; };\n        return List.of();\n    }\n",
+            "    List<String> f{m}() { return null; }\n    String[] g{m}(boolean found, String[] items) { return found ? items : null; }\n    CompletableFuture<Set<String>> h{m}() { return null; }\n",
+        ),
+        Language::CSharp => (
+            format!("class Lists{index}\n{{\n"),
+            "    List<int>? A{m}() { return null; }\n    string B{m}() { return null; }\n    Task<List<int>?> C{m}() { return null; }\n    string D{m} { get { return null; } }\n    List<int> E{m}()\n    {\n        Func<string> none = () => { return null; };\n        return new List<int>();\n    }\n",
+            "    List<int> F{m}() { return null; }\n    int[] G{m}() => null;\n    List<int> H{m} { get { return null; } }\n    Task<HashSet<int>> I{m}() { return null; }\n",
+        ),
+        // TypeScript and TSX read the same shapes.
+        Language::TypeScript | Language::Tsx => (
+            format!("export class Lists{index} {{\n"),
+            "  a{m}(): string[] | null { return null; }\n  b{m}(): string | null { return null; }\n  c{m}(): Promise<string[] | null> { return null; }\n  d{m}(): string[] {\n    const none = () => { return null; };\n    return [];\n  }\n",
+            "  e{m}(): string[] { return null; }\n  f{m}(): Set<string> { return undefined; }\n  g{m} = (): Map<string, number> => null;\n  h{m}(): Promise<string[]> { return null; }\n",
+        ),
+    };
+    let mut text = head;
+    for member in 0..20 {
+        text.push_str(&near.replace("{m}", &member.to_string()));
+    }
+    if flagged {
+        for member in 0..10 {
+            text.push_str(&hit.replace("{m}", &member.to_string()));
+        }
+    }
+    text.push_str("}\n\n");
+    text.push_str(&deep_returns(language, index));
+    text
+}
+
+/// A method that returns a collection, with many nested blocks and lambdas, for C16
+/// `no-return-null-collection`. Each lambda holds a `return` of `null` and the innermost block
+/// returns an empty collection, so no return is a finding: a lambda has no declared type. The
+/// search up from the `return` of a lambda stops at the lambda, and the search from the innermost
+/// `return` passes through every level.
+fn deep_returns(language: Language, index: usize) -> String {
+    let (head, block_open, lambda_open, lambda_close, leaf, tail) = match language {
+        Language::Rust => return String::new(),
+        Language::Java => (
+            format!("class Deep{index} {{\n    List<String> run(int mode) {{\n"),
+            "if (mode > {d}) {\n",
+            "Supplier<String> f{d} = () -> {\n",
+            "};\n",
+            "return List.of();\n",
+            "    }\n}\n\n",
+        ),
+        Language::CSharp => (
+            format!("class Deep{index}\n{{\n    List<int> Run(int mode)\n    {{\n"),
+            "if (mode > {d}) {\n",
+            "Func<string> f{d} = () => {\n",
+            "};\n",
+            "return new List<int>();\n",
+            "    }\n}\n\n",
+        ),
+        Language::TypeScript | Language::Tsx => (
+            format!("export function deep{index}(mode: number): string[] {{\n"),
+            "if (mode > {d}) {\n",
+            "const f{d} = () => {\n",
+            "};\n",
+            "return [];\n",
+            "}\n\n",
+        ),
+    };
+    let mut text = head;
+    let mut closers = Vec::new();
+    for level in 0..40 {
+        if level % 2 == 0 {
+            text.push_str(&block_open.replace("{d}", &level.to_string()));
+            closers.push("}\n");
+        } else {
+            text.push_str(&lambda_open.replace("{d}", &level.to_string()));
+            text.push_str("return null;\n");
+            closers.push(lambda_close);
+        }
+    }
+    text.push_str(leaf);
+    for closer in closers.iter().rev() {
+        text.push_str(closer);
+    }
+    text.push_str(leaf);
+    text.push_str(tail);
     text
 }
 
@@ -589,6 +697,7 @@ fn csharp_unit(index: usize, flagged: bool) -> String {
     text.push_str(&csharp_throw_unit(index, flagged));
     text.push_str(&csharp_dispose_unit(index, flagged));
     text.push_str(&secret_unit(Language::CSharp, index, flagged));
+    text.push_str(&null_collection_unit(Language::CSharp, index, flagged));
     write!(
         text,
         "class Step{index}\n{{\n    string Run(string path)\n    {{\n        var value = Compute({index});\n        Render(value, path);\n        Log(\"step {index}\");\n        try\n        {{\n            File.Delete(path);\n        }}\n        catch (IOException e)\n        {{\n            Handle(e);\n        }}\n        for (var attempt = 0; attempt < 3; attempt++)\n        {{\n            Retry(attempt);\n        }}\n        return value;\n    }}\n}}\n\n"
