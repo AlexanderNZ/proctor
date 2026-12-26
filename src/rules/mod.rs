@@ -738,6 +738,7 @@ mod tests {
                 ("no-flag-argument", "core", 1, "flagged"),
                 ("no-call-without-timeout", "core", 1, "required"),
                 ("no-catch-all", "core", 2, "report-only"),
+                ("no-wait-outside-loop", "core", 3, "required"),
                 ("no-undeclared-layer-import", "layers", 1, "required"),
                 ("no-layer-cycle", "layers", 2, "required"),
                 ("no-banned-package-import", "layers", 3, "required"),
