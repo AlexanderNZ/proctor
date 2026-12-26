@@ -375,18 +375,18 @@ fn an_allow_that_names_c1_covers_c1_only() {
 
 const CATCH_ALL_IN_JAVA: &str = "class Job {\n    void run() {\n        try {\n            work();\n        } catch (Exception e) {\n            fallback();\n        }\n    }\n}\n";
 
-// A Java file puts C2 `no-wait-outside-loop` (edition 3) and C3 `no-unsafe-double-checked-locking`
-// (edition 4) on trial too, with C1. A TSX file is
+// A Java file puts C2 `no-wait-outside-loop` (edition 3), C3 `no-unsafe-double-checked-locking`
+// (edition 4) and C4 `no-interrupt-swallow` (edition 5) on trial too, with C1. A TSX file is
 // in the languages of C1 only.
-const TRIAL_NOTE: &str = "proctor: core is at edition 4 and you reviewed edition 1. On trial, running report-only: no-catch-all, no-wait-outside-loop, no-unsafe-double-checked-locking. See its findings with `proctor check --include-report-only`, then set packs.core.reviewed = 4\n";
+const TRIAL_NOTE: &str = "proctor: core is at edition 5 and you reviewed edition 1. On trial, running report-only: no-catch-all, no-wait-outside-loop, no-unsafe-double-checked-locking, no-interrupt-swallow. See its findings with `proctor check --include-report-only`, then set packs.core.reviewed = 5\n";
 
-const TRIAL_NOTE_TSX: &str = "proctor: core is at edition 4 and you reviewed edition 1. On trial, running report-only: no-catch-all. See its findings with `proctor check --include-report-only`, then set packs.core.reviewed = 4\n";
+const TRIAL_NOTE_TSX: &str = "proctor: core is at edition 5 and you reviewed edition 1. On trial, running report-only: no-catch-all. See its findings with `proctor check --include-report-only`, then set packs.core.reviewed = 5\n";
 
-/// The note of a repository that reviewed edition 2: C1 has left the note, and C2 and C3 are on trial.
-const TRIAL_NOTE_AT_2: &str = "proctor: core is at edition 4 and you reviewed edition 2. On trial, running report-only: no-wait-outside-loop, no-unsafe-double-checked-locking. See its findings with `proctor check --include-report-only`, then set packs.core.reviewed = 4\n";
+/// The note of a repository that reviewed edition 2: C1 has left the note, and C2, C3 and C4 are on trial.
+const TRIAL_NOTE_AT_2: &str = "proctor: core is at edition 5 and you reviewed edition 2. On trial, running report-only: no-wait-outside-loop, no-unsafe-double-checked-locking, no-interrupt-swallow. See its findings with `proctor check --include-report-only`, then set packs.core.reviewed = 5\n";
 
 /// The note of a repository that reviewed edition 1, and where the `[rules]` table names C1.
-const TRIAL_NOTE_WITHOUT_C1: &str = "proctor: core is at edition 4 and you reviewed edition 1. On trial, running report-only: no-wait-outside-loop, no-unsafe-double-checked-locking. See its findings with `proctor check --include-report-only`, then set packs.core.reviewed = 4\n";
+const TRIAL_NOTE_WITHOUT_C1: &str = "proctor: core is at edition 5 and you reviewed edition 1. On trial, running report-only: no-wait-outside-loop, no-unsafe-double-checked-locking, no-interrupt-swallow. See its findings with `proctor check --include-report-only`, then set packs.core.reviewed = 5\n";
 
 #[test]
 fn with_core_reviewed_at_1_a_catch_all_is_not_printed_is_in_the_log_and_exits_0() {
@@ -453,7 +453,7 @@ fn with_core_reviewed_at_2_the_note_no_longer_names_the_rule() {
 
     assert_eq!(output.status.code(), Some(0));
     assert_eq!(stdout(&output), "");
-    // Editions 3 and 4 hold C2 and C3, so the note stays, and it names them alone.
+    // Editions 3, 4 and 5 hold C2, C3 and C4, so the note stays, and it names them alone.
     assert_eq!(notes(&output), TRIAL_NOTE_AT_2);
 }
 
@@ -524,7 +524,7 @@ fn proctor_packs_shows_the_rule_on_trial_in_the_core_block() {
     assert_eq!(output.status.code(), Some(0));
     assert!(
         stdout(&output).contains(
-            "  here: on, level required, reviewed 1; on trial: no-catch-all, no-wait-outside-loop, no-unsafe-double-checked-locking\n"
+            "  here: on, level required, reviewed 1; on trial: no-catch-all, no-wait-outside-loop, no-unsafe-double-checked-locking, no-interrupt-swallow\n"
         ),
         "{}",
         stdout(&output)
@@ -631,7 +631,7 @@ fn the_first_committable_java_file_puts_the_rule_on_trial_on_the_next_run() {
     );
     assert!(
         stdout(&packs).contains(
-            "  here: on, level required, reviewed 1; on trial: no-catch-all, no-wait-outside-loop, no-unsafe-double-checked-locking\n"
+            "  here: on, level required, reviewed 1; on trial: no-catch-all, no-wait-outside-loop, no-unsafe-double-checked-locking, no-interrupt-swallow\n"
         ),
         "{}",
         stdout(&packs)
@@ -720,7 +720,7 @@ fn explain_prints_the_pack_and_edition_of_the_rule_and_says_why_rust_has_no_patt
 fn explain_core_lists_the_rule_at_edition_2() {
     let text = explain("core");
 
-    assert!(text.starts_with("core (edition 4): "), "{text}");
+    assert!(text.starts_with("core (edition 5): "), "{text}");
     assert!(
         text.contains(
             "  C1 no-catch-all: recommended level report-only, edition 2; languages: Java, TypeScript, TSX, C#\n"

@@ -758,6 +758,16 @@ const ONE_FINDING_SARIF: &str = r#"{
             },
             {
               "help": {
+                "markdown": "@explain:no-interrupt-swallow@",
+                "text": "@explain:no-interrupt-swallow@"
+              },
+              "id": "no-interrupt-swallow",
+              "shortDescription": {
+                "text": "a caught interrupt that isn't restored is lost, so the code that asked the thread to stop never learns it"
+              }
+            },
+            {
+              "help": {
                 "markdown": "@explain:no-undeclared-layer-import@",
                 "text": "@explain:no-undeclared-layer-import@"
               },

@@ -181,7 +181,7 @@ fn explain_prints_the_pack_core_with_its_purpose_its_needs_its_edition_and_each_
     assert_eq!(
         String::from_utf8(output.stdout).unwrap(),
         "\
-core (edition 4): any code in a supported language
+core (edition 5): any code in a supported language
   needs: nothing
 
 rules:
@@ -193,6 +193,7 @@ rules:
   C1 no-catch-all: recommended level report-only, edition 2; languages: Java, TypeScript, TSX, C#
   C2 no-wait-outside-loop: recommended level required, edition 3; languages: Java
   C3 no-unsafe-double-checked-locking: recommended level required, edition 4; languages: Java
+  C4 no-interrupt-swallow: recommended level required, edition 5; languages: Java
 "
     );
 }

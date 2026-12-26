@@ -16,9 +16,11 @@ pub const RULE: RuleSpec = RuleSpec {
     message: "this `catch` swallows the interrupt, so the code that asked this thread to stop can't see it",
     fix: "call `Thread.currentThread().interrupt()` in the `catch`, or rethrow",
     explain: include_str!("explain.md"),
+    // The agent text may not hold a word that offers a way out, and `exception` is one of them
+    // (tests/agent_and_sarif.rs), so the fix says "rethrow it".
     agent: AgentWords {
         message: "this `catch` clears the thread's interrupt and doesn't restore it",
-        fix: "call `Thread.currentThread().interrupt()` in the `catch`, or rethrow the exception",
+        fix: "call `Thread.currentThread().interrupt()` in the `catch`, or rethrow it",
     },
     // The next free edition of `core`: edition 5.
     membership: Some(Membership {

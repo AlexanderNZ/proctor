@@ -3,7 +3,7 @@
 //! user's repository. F7 once took 66 of 69 seconds on a large monorepo, and no test noticed.
 //!
 //! For each language, the test writes one large generated file. The file holds the shapes that the
-//! rules read: imports, calls, `try` and `catch`, loops, `wait` calls, lazy fields behind `synchronized` blocks, functions with a flag argument and calls
+//! rules read: imports, calls, `try` and `catch`, loops, `wait` calls, lazy fields behind `synchronized` blocks, `catch` of an interrupt in long methods, functions with a flag argument and calls
 //! that pause. Then it runs `proctor check` with one rule on, for each rule that has a pattern in
 //! that language, and compares the time of each rule with the median time of the rules on the same
 //! file. The rules come from the registry and the languages from the rule's own list, so a rule or
@@ -131,8 +131,37 @@ fn java_lazy_unit(index: usize, flagged: bool) -> String {
     text
 }
 
+/// A Java class with long methods that hold many `catch (InterruptedException …)`, for C4
+/// `no-interrupt-swallow`: a `catch` that has lost the interrupt makes the rule search the whole
+/// method for a call named `interrupt`, and the cost of that search grows with the method. Each
+/// `catch` is a near miss: the method restores the interrupt in a `finally` at its end, so the
+/// search reads every statement of the method before it finds the call. When `flagged`, the
+/// class also holds one method whose `catch` swallows the interrupt.
+fn java_interrupt_unit(index: usize, flagged: bool) -> String {
+    let mut text = format!("class Waiter{index} {{\n");
+    for method in 0..3 {
+        write!(text, "    void run{method}() {{\n        boolean interrupted = false;\n").unwrap();
+        for step in 0..10 {
+            write!(
+                text,
+                "        step({step});\n        try {{\n            queue.take();\n        }} catch (InterruptedException e) {{\n            interrupted = true;\n        }}\n"
+            )
+            .unwrap();
+        }
+        text.push_str("        for (int i = 0; i < 20; i++) {\n            work(i);\n        }\n        if (interrupted) {\n            Thread.currentThread().interrupt();\n        }\n    }\n\n");
+    }
+    if flagged {
+        text.push_str(
+            "    void swallow() {\n        try {\n            queue.take();\n        } catch (InterruptedException e) {\n            cleanup();\n        }\n    }\n",
+        );
+    }
+    text.push_str("}\n\n");
+    text
+}
+
 fn java_unit(index: usize, flagged: bool) -> String {
     let mut text = java_lazy_unit(index, flagged);
+    text.push_str(&java_interrupt_unit(index, flagged));
     write!(
         text,
         "class Step{index} {{\n    String run(Path path) {{\n        String value = compute({index});\n        render(value, path);\n        log(\"step {index}\");\n        try {{\n            Files.delete(path);\n        }} catch (IOException e) {{\n            handle(e);\n        }}\n        for (int attempt = 0; attempt < 3; attempt++) {{\n            retry(attempt);\n        }}\n        synchronized (this) {{\n            while (!ready({index})) {{\n                wait();\n            }}\n        }}\n        return value;\n    }}\n}}\n\n"
