@@ -35,27 +35,32 @@ pub const RULE: RuleSpec = RuleSpec {
             language: Language::Rust,
             yaml: include_str!("rust.yml"),
             offending_code: OffendingCode::Matched,
+            shared_utils: None,
         },
         LanguagePattern {
             language: Language::Java,
             yaml: include_str!("java.yml"),
             offending_code: OffendingCode::Matched,
+            shared_utils: None,
         },
         // TypeScript and TSX have a YAML each: only the grammar of TSX has JSX attributes.
         LanguagePattern {
             language: Language::TypeScript,
             yaml: include_str!("typescript.yml"),
             offending_code: OffendingCode::Matched,
+            shared_utils: None,
         },
         LanguagePattern {
             language: Language::Tsx,
             yaml: include_str!("tsx.yml"),
             offending_code: OffendingCode::Matched,
+            shared_utils: None,
         },
         LanguagePattern {
             language: Language::CSharp,
             yaml: include_str!("csharp.yml"),
             offending_code: OffendingCode::Matched,
+            shared_utils: None,
         },
     ]),
 };

@@ -31,5 +31,6 @@ pub const RULE: RuleSpec = RuleSpec {
         language: Language::Java,
         yaml: include_str!("java.yml"),
         offending_code: OffendingCode::Matched,
+        shared_utils: None,
     }]),
 };

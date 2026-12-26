@@ -639,6 +639,7 @@ mod tests {
             language,
             yaml: "",
             offending_code: crate::pattern::OffendingCode::Matched,
+            shared_utils: None,
         }
     }
 

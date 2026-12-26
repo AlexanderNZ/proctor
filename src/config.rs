@@ -1466,6 +1466,7 @@ mod tests {
                 language: Language::CSharp,
                 yaml: "",
                 offending_code: crate::pattern::OffendingCode::Matched,
+                shared_utils: None,
             }];
         let membership = |edition| {
             Some(Membership {

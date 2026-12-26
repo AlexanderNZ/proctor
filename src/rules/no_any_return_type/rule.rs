@@ -34,11 +34,13 @@ pub const RULE: RuleSpec = RuleSpec {
             language: Language::TypeScript,
             yaml: include_str!("typescript.yml"),
             offending_code: OffendingCode::Matched,
+            shared_utils: None,
         },
         LanguagePattern {
             language: Language::Tsx,
             yaml: include_str!("typescript.yml"),
             offending_code: OffendingCode::Matched,
+            shared_utils: None,
         },
     ]),
 };

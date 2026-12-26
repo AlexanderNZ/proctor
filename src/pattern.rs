@@ -37,6 +37,19 @@ pub struct LanguagePattern {
     /// What the fingerprint holds as the offending code. The rule decides: no
     /// language and no word makes a match fingerprint a whole call by itself.
     pub offending_code: OffendingCode,
+    /// A file of `utils` that more than one rule uses, such as the import gates of the
+    /// database libraries (docs/design/data-access.md, "One list in one place"). Its entries
+    /// join the pattern's own `utils`. `None` for a pattern that uses only its own.
+    pub shared_utils: Option<SharedUtils>,
+}
+
+/// A YAML file that holds only `utils`, built into the binary, and the path of that file in
+/// the repository. `include_str!` gives only the text, so the rule writes the path beside it,
+/// and an error in the file names the file.
+#[derive(Debug, Clone, Copy)]
+pub struct SharedUtils {
+    pub path: &'static str,
+    pub yaml: &'static str,
 }
 
 /// The keys that a pattern YAML can hold. The language comes from the
@@ -66,6 +79,52 @@ struct Imported {
     /// Matches a use of a name, and captures that name as `$NAME`. A match
     /// counts only when the text of `$NAME` is one of the names found.
     uses: SerializableRule,
+}
+
+/// The keys that a file of [`SharedUtils`] can hold: `utils` only, because the
+/// rules that use the file give their own shapes. Any other key is an error.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SharedShape {
+    utils: HashMap<String, SerializableRule>,
+}
+
+impl SharedUtils {
+    /// The entries of the file and `own`, the entries of a pattern's own YAML, in one
+    /// map.
+    ///
+    /// The file is checked alone against the grammar of `language` first, so an error
+    /// in it names the file, also for an entry that no rule uses. The file cannot use
+    /// an entry of a rule.
+    fn joined_with(
+        self,
+        own: Option<HashMap<String, SerializableRule>>,
+        language: Language,
+    ) -> Result<HashMap<String, SerializableRule>, String> {
+        let in_file = |reason: String| format!("{}: {reason}", self.path);
+        let shape: SharedShape =
+            ast_grep_config::from_str(self.yaml).map_err(|e| in_file(e.to_string()))?;
+        DeserializeEnv::new(language.grammar())
+            .with_utils(&shape.utils)
+            .map_err(|e| in_file(error_chain(&e)))?;
+        let own = own.unwrap_or_default();
+        let mut both: Vec<&String> = own
+            .keys()
+            .filter(|name| shape.utils.contains_key(*name))
+            .collect();
+        if !both.is_empty() {
+            both.sort();
+            let names: Vec<String> = both.iter().map(|name| format!("`{name}`")).collect();
+            return Err(format!(
+                "{} and the pattern both define {}",
+                self.path,
+                names.join(", ")
+            ));
+        }
+        let mut utils = shape.utils;
+        utils.extend(own);
+        Ok(utils)
+    }
 }
 
 /// A YAML that ast-grep cannot parse. This is a defect in proctor, not in the
@@ -131,7 +190,9 @@ impl LanguagePattern {
     /// # Errors
     ///
     /// A [`PatternError`] when the YAML is not valid YAML, holds a key that is
-    /// not part of a shape, or holds a rule that ast-grep refuses.
+    /// not part of a shape, or holds a rule that ast-grep refuses; and when the
+    /// shared file has the same faults, or defines an entry that the YAML also
+    /// defines. An error in the shared file names its path.
     pub fn compile(&self) -> Result<Pattern, PatternError> {
         let error = |reason: String| PatternError {
             language: self.language,
@@ -139,7 +200,14 @@ impl LanguagePattern {
         };
         let shape: Shape =
             ast_grep_config::from_str(self.yaml).map_err(|e| error(e.to_string()))?;
-        let utils = shape.utils;
+        let utils = match self.shared_utils {
+            None => shape.utils,
+            Some(shared) => Some(
+                shared
+                    .joined_with(shape.utils, self.language)
+                    .map_err(error)?,
+            ),
+        };
         let matcher_of = |rule: SerializableRule| -> Result<RuleCore, PatternError> {
             SerializableRuleCore {
                 rule,
@@ -264,6 +332,7 @@ mod tests {
                 language,
                 yaml: METHOD_WORD,
                 offending_code: OffendingCode::Matched,
+                shared_utils: None,
             }
             .compile()
             .unwrap();
@@ -284,6 +353,7 @@ mod tests {
             language: Language::TypeScript,
             yaml: IMPORTED_CALLS,
             offending_code: OffendingCode::Matched,
+            shared_utils: None,
         }
         .compile()
         .unwrap();
@@ -300,6 +370,7 @@ mod tests {
             language: Language::TypeScript,
             yaml: IMPORTED_CALLS,
             offending_code: OffendingCode::Matched,
+            shared_utils: None,
         }
         .compile()
         .unwrap();
@@ -318,6 +389,7 @@ mod tests {
                 language,
                 yaml: METHOD_WORD,
                 offending_code: OffendingCode::EnclosingCall,
+                shared_utils: None,
             }
             .compile()
             .unwrap();
@@ -334,6 +406,7 @@ mod tests {
             language,
             yaml,
             offending_code: OffendingCode::EnclosingCall,
+            shared_utils: None,
         }
         .compile()
         .unwrap()
@@ -422,6 +495,7 @@ mod tests {
             language: Language::TypeScript,
             yaml: "rule:\n  kind: catch_clause\n",
             offending_code: OffendingCode::EnclosingCall,
+            shared_utils: None,
         }
         .compile()
         .unwrap();
@@ -429,5 +503,122 @@ mod tests {
         let codes: Vec<String> = pattern.find(source).into_iter().map(|m| m.code).collect();
 
         assert_eq!(codes, ["catch (e) {}"]);
+    }
+
+    /// The path that the shared files of these tests give. No file is read from it.
+    const SHARED_PATH: &str = "src/rules/example/imports/typescript.yml";
+
+    /// A shared file with one entry: the word `then` of a method call.
+    const SHARED_THEN: &str =
+        "utils:\n  then-word:\n    kind: property_identifier\n    regex: '^then$'\n";
+
+    /// A pattern in TypeScript with `yaml` as its own YAML and `shared` as its shared file.
+    fn with_shared(yaml: &'static str, shared: &'static str) -> LanguagePattern {
+        LanguagePattern {
+            language: Language::TypeScript,
+            yaml,
+            offending_code: OffendingCode::Matched,
+            shared_utils: Some(SharedUtils {
+                path: SHARED_PATH,
+                yaml: shared,
+            }),
+        }
+    }
+
+    /// The text of the error of a pattern that must not compile.
+    fn compile_error(pattern: LanguagePattern) -> String {
+        match pattern.compile() {
+            Ok(_) => panic!("the pattern compiles"),
+            Err(error) => error.to_string(),
+        }
+    }
+
+    #[test]
+    fn a_rule_finds_what_a_shared_entry_matches_together_with_an_entry_of_its_own() {
+        let source = "job.then(a);\njob.done(b);\nother.then(c);\n";
+        let yaml = "rule:\n  all:\n    - matches: then-word\n    - matches: on-job\nutils:\n  on-job:\n    inside:\n      kind: member_expression\n      has:\n        field: object\n        regex: '^job$'\n";
+
+        let lines: Vec<usize> = with_shared(yaml, SHARED_THEN)
+            .compile()
+            .unwrap()
+            .find(source)
+            .into_iter()
+            .map(|m| m.line)
+            .collect();
+
+        assert_eq!(lines, [1]);
+    }
+
+    #[test]
+    fn a_rule_with_no_utils_of_its_own_finds_what_a_shared_entry_matches() {
+        let source = "job.then(a);\njob.done(b);\n";
+
+        let lines: Vec<usize> = with_shared("rule:\n  matches: then-word\n", SHARED_THEN)
+            .compile()
+            .unwrap()
+            .find(source)
+            .into_iter()
+            .map(|m| m.line)
+            .collect();
+
+        assert_eq!(lines, [1]);
+    }
+
+    #[test]
+    fn an_entry_that_the_rule_and_the_shared_file_both_define_is_an_error_that_names_the_file_and_the_entry()
+     {
+        let yaml = "rule:\n  matches: then-word\nutils:\n  then-word:\n    kind: identifier\n";
+
+        assert_eq!(
+            compile_error(with_shared(yaml, SHARED_THEN)),
+            "the typescript pattern does not parse: \
+             src/rules/example/imports/typescript.yml and the pattern both define `then-word`"
+        );
+    }
+
+    #[test]
+    fn a_shared_file_that_is_not_yaml_is_an_error_that_names_the_file() {
+        let error = compile_error(with_shared(
+            "rule:\n  kind: identifier\n",
+            "utils: { then-word: [",
+        ));
+
+        assert!(
+            error.starts_with(
+                "the typescript pattern does not parse: src/rules/example/imports/typescript.yml: "
+            ),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn a_shared_file_with_a_key_other_than_utils_is_an_error_that_names_the_file_and_the_key() {
+        let error = compile_error(with_shared(
+            "rule:\n  kind: identifier\n",
+            "rule:\n  kind: identifier\nutils:\n  then-word:\n    kind: identifier\n",
+        ));
+
+        assert!(
+            error.starts_with(
+                "the typescript pattern does not parse: src/rules/example/imports/typescript.yml: "
+            ) && error.contains("rule"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn a_shared_entry_that_ast_grep_refuses_is_an_error_that_names_the_file_even_when_no_rule_uses_it()
+     {
+        let error = compile_error(with_shared(
+            "rule:\n  kind: identifier\n",
+            "utils:\n  broken:\n    kind: no_such_node_kind\n",
+        ));
+
+        assert!(
+            error.starts_with(
+                "the typescript pattern does not parse: src/rules/example/imports/typescript.yml: "
+            ) && error.contains("no_such_node_kind"),
+            "{error}"
+        );
     }
 }

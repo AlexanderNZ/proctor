@@ -358,6 +358,7 @@ fn problems_with_yaml(language: Language, yaml: &'static str) -> Vec<String> {
         language,
         yaml,
         offending_code: OffendingCode::Matched,
+        shared_utils: None,
     }]));
     let registry = [RuleSpec {
         kind: RuleKind::Pattern(patterns),
@@ -540,6 +541,7 @@ fn the_typescript_examples_hold_a_catch_with_a_truly_empty_body() {
         language: Language::TypeScript,
         yaml: typescript_yaml_for_empty_bodies_only(),
         offending_code: OffendingCode::Matched,
+        shared_utils: None,
     }
     .compile()
     .unwrap();
@@ -547,6 +549,7 @@ fn the_typescript_examples_hold_a_catch_with_a_truly_empty_body() {
         language: Language::Tsx,
         yaml: typescript_yaml_for_empty_bodies_only(),
         offending_code: OffendingCode::Matched,
+        shared_utils: None,
     }
     .compile()
     .unwrap();
