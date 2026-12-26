@@ -211,7 +211,7 @@ fn notes(output: &Output) -> String {
 /// (edition 15) and C15 `no-hardcoded-secret` (edition 16) on trial: it names those two rules.
 fn rust_trial_note(reviewed: u32) -> String {
     format!(
-        "proctor: core is at edition 17 and you reviewed edition {reviewed}. On trial, running report-only: no-unsafe-without-safety-comment, no-hardcoded-secret. See its findings with `proctor check --include-report-only`, then set packs.core.reviewed = 17\n"
+        "proctor: core is at edition 18 and you reviewed edition {reviewed}. On trial, running report-only: no-unsafe-without-safety-comment, no-hardcoded-secret, no-float-literal-equality. See its findings with `proctor check --include-report-only`, then set packs.core.reviewed = 18\n"
     )
 }
 
@@ -219,7 +219,7 @@ fn rust_trial_note(reviewed: u32) -> String {
 /// (edition 16) puts it on trial: it names that rule alone.
 fn secret_trial_note(reviewed: u32) -> String {
     format!(
-        "proctor: core is at edition 17 and you reviewed edition {reviewed}. On trial, running report-only: no-hardcoded-secret, no-return-null-collection. See its findings with `proctor check --include-report-only`, then set packs.core.reviewed = 17\n"
+        "proctor: core is at edition 18 and you reviewed edition {reviewed}. On trial, running report-only: no-hardcoded-secret, no-return-null-collection, no-float-literal-equality. See its findings with `proctor check --include-report-only`, then set packs.core.reviewed = 18\n"
     )
 }
 
@@ -579,7 +579,7 @@ fn a_rules_line_in_a_repository_with_no_typescript_file_gives_exit_0_no_error_an
 // asks for report-only findings, and it never fails a build.
 
 /// The note when `reviewed` is 13: C13 is on trial, and `reviewed` moves to 14.
-const TRIAL_NOTE: &str = "proctor: core is at edition 17 and you reviewed edition 13. On trial, running report-only: no-object-literal-assertion, no-hardcoded-secret, no-return-null-collection. See its findings with `proctor check --include-report-only`, then set packs.core.reviewed = 17\n";
+const TRIAL_NOTE: &str = "proctor: core is at edition 18 and you reviewed edition 13. On trial, running report-only: no-object-literal-assertion, no-hardcoded-secret, no-return-null-collection, no-float-literal-equality. See its findings with `proctor check --include-report-only`, then set packs.core.reviewed = 18\n";
 
 #[test]
 fn with_core_reviewed_at_13_the_assertion_is_not_printed_the_note_names_the_rule_and_include_report_only_prints_it()
@@ -645,11 +645,14 @@ fn in_a_repository_with_only_rust_java_and_csharp_files_the_rule_is_not_on_trial
     assert_eq!(check.status.code(), Some(0), "{}", stderr(&check));
     assert_eq!(
         notes(&check),
-        rust_trial_note(13).replace(". See its", ", no-return-null-collection. See its")
+        rust_trial_note(13).replace(
+            ", no-float-literal-equality. See its",
+            ", no-return-null-collection, no-float-literal-equality. See its"
+        )
     );
     assert!(
         stdout(&packs).contains(
-            "  here: on, level required, reviewed 13; on trial: no-unsafe-without-safety-comment, no-hardcoded-secret, no-return-null-collection\n"
+            "  here: on, level required, reviewed 13; on trial: no-unsafe-without-safety-comment, no-hardcoded-secret, no-return-null-collection, no-float-literal-equality\n"
         ),
         "{}",
         stdout(&packs)
@@ -673,8 +676,8 @@ fn the_first_committable_typescript_file_puts_the_rule_on_trial_on_the_next_run(
     assert_eq!(
         notes(&check),
         TRIAL_NOTE.replace(
-            ", no-hardcoded-secret, no-return-null-collection. See its",
-            ", no-unsafe-without-safety-comment, no-hardcoded-secret, no-return-null-collection. See its"
+            ", no-hardcoded-secret, no-return-null-collection, no-float-literal-equality. See its",
+            ", no-unsafe-without-safety-comment, no-hardcoded-secret, no-return-null-collection, no-float-literal-equality. See its"
         )
     );
     assert_eq!(
@@ -683,7 +686,7 @@ fn the_first_committable_typescript_file_puts_the_rule_on_trial_on_the_next_run(
     );
     assert!(
         stdout(&packs).contains(
-            "  here: on, level required, reviewed 13; on trial: no-object-literal-assertion, no-unsafe-without-safety-comment, no-hardcoded-secret, no-return-null-collection\n"
+            "  here: on, level required, reviewed 13; on trial: no-object-literal-assertion, no-unsafe-without-safety-comment, no-hardcoded-secret, no-return-null-collection, no-float-literal-equality\n"
         ),
         "{}",
         stdout(&packs)
@@ -726,7 +729,7 @@ fn explain_prints_the_pack_edition_level_and_languages_and_names_each_language_i
 fn explain_core_lists_the_rule_at_edition_14_with_its_languages() {
     let text = explain("core");
 
-    assert!(text.starts_with("core (edition 17): "), "{text}");
+    assert!(text.starts_with("core (edition 18): "), "{text}");
     assert!(
         text.contains(
             "  C13 no-object-literal-assertion: recommended level report-only, edition 14; languages: TypeScript, TSX\n"

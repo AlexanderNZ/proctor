@@ -1,7 +1,7 @@
 # C17 no-float-literal-equality, in Rust: `==` or `!=` with a floating-point literal, other than
 # zero, on one side. The words of a finding are in rule.rs. The examples are the tests.
 #
-# The finding starts at the comparison. The literal may be negated (`-0.5`, a `negative_literal`)
+# The finding starts at the comparison. The literal may be negated (`-0.5`, a `unary_expression`)
 # or in parentheses, to three levels. A literal whose digits are all zero is never flagged.
 #
 # A literal is a `float_literal` (`0.1`, `1.`, `2.5e3`, `1.5_f32`), or an `integer_literal` that
@@ -19,9 +19,6 @@ utils:
   operand-1:
     any:
       - matches: float-literal
-      - kind: negative_literal
-        has:
-          matches: float-literal
       - kind: parenthesized_expression
         has:
           matches: float-literal

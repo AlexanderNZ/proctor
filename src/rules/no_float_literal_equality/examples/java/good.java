@@ -82,6 +82,10 @@ class Prices {
         return c == 'a';
     }
 
+    boolean aPlusSignIsNotAMinusSign(double x) {
+        return x == +0.5;
+    }
+
     boolean aNamedConstant(double x) {
         return x == HALF;
     }

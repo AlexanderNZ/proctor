@@ -123,6 +123,11 @@ class Prices
         return c == 'a';
     }
 
+    bool APlusSignIsNotAMinusSign(double x)
+    {
+        return x == +0.5;
+    }
+
     bool ANamedConstant(double x)
     {
         return x == Half;

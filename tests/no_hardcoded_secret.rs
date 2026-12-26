@@ -1236,8 +1236,16 @@ fn with_core_reviewed_at_15_a_rust_file_puts_the_rule_on_trial_and_the_note_name
     assert_eq!(repo.logged_findings().len(), 2);
 }
 
+/// The note when `reviewed` is `reviewed`, which is past the edition of C15, and a Rust file is
+/// checked: C17 `no-float-literal-equality` (edition 18) is on trial alone.
+fn later_rule_note(reviewed: u32) -> String {
+    format!(
+        "proctor: core is at edition 18 and you reviewed edition {reviewed}. On trial, running report-only: no-float-literal-equality. See its findings with `proctor check --include-report-only`, then set packs.core.reviewed = 18\n"
+    )
+}
+
 /// The note when `reviewed` is 15 and a file in any language of the rule is checked.
-const TRIAL_NOTE: &str = "proctor: core is at edition 17 and you reviewed edition 15. On trial, running report-only: no-hardcoded-secret. See its findings with `proctor check --include-report-only`, then set packs.core.reviewed = 17\n";
+const TRIAL_NOTE: &str = "proctor: core is at edition 18 and you reviewed edition 15. On trial, running report-only: no-hardcoded-secret, no-float-literal-equality. See its findings with `proctor check --include-report-only`, then set packs.core.reviewed = 18\n";
 
 #[test]
 fn a_file_of_each_language_of_the_rule_puts_it_on_trial() {
@@ -1258,14 +1266,18 @@ fn a_file_of_each_language_of_the_rule_puts_it_on_trial() {
         let expected = if path.ends_with(".rs") {
             TRIAL_NOTE.to_owned()
         } else {
-            TRIAL_NOTE.replace(". See its", ", no-return-null-collection. See its")
+            TRIAL_NOTE.replace(
+                ", no-float-literal-equality. See its",
+                ", no-return-null-collection, no-float-literal-equality. See its",
+            )
         };
         assert_eq!(notes(&output), expected, "{path}");
     }
 }
 
 #[test]
-fn with_core_reviewed_at_16_the_secret_is_a_required_finding_and_there_is_no_note() {
+fn with_core_reviewed_at_16_the_secret_is_a_required_finding_and_the_note_names_only_the_later_rule()
+ {
     let repo = Repo::with_core_reviewed(16, "");
     repo.track(
         "src/lib.rs",
@@ -1276,7 +1288,7 @@ fn with_core_reviewed_at_16_the_secret_is_a_required_finding_and_there_is_no_not
 
     assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
     assert_eq!(stdout(&output), c15_line("required", "src/lib.rs", 1, 23));
-    assert_eq!(notes(&output), "");
+    assert_eq!(notes(&output), later_rule_note(16));
 }
 
 #[test]
@@ -1291,7 +1303,7 @@ fn a_rules_line_beats_the_trial_and_the_note_stops_listing_the_rule() {
 
     assert_eq!(output.status.code(), Some(1));
     assert_eq!(stdout(&output), c15_line("required", "src/lib.rs", 1, 23));
-    assert_eq!(notes(&output), "");
+    assert_eq!(notes(&output), later_rule_note(15));
 }
 
 #[test]
@@ -1314,7 +1326,7 @@ fn proctor_packs_lists_the_rule_on_trial_when_a_file_of_its_languages_is_there()
 
     assert!(
         stdout(&packs)
-            .contains("  here: on, level required, reviewed 15; on trial: no-hardcoded-secret\n"),
+            .contains("  here: on, level required, reviewed 15; on trial: no-hardcoded-secret, no-float-literal-equality\n"),
         "{}",
         stdout(&packs)
     );
@@ -1358,7 +1370,7 @@ fn explain_prints_the_pack_line_the_skips_test_code_line_and_the_explanation() {
 fn explain_core_lists_the_rule_at_edition_16_with_all_its_languages() {
     let text = explain("core");
 
-    assert!(text.starts_with("core (edition 17): "), "{text}");
+    assert!(text.starts_with("core (edition 18): "), "{text}");
     assert!(
         text.contains(
             "  C15 no-hardcoded-secret: recommended level required, edition 16; languages: Rust, Java, TypeScript, TSX, C#\n"

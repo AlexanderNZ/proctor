@@ -6,7 +6,7 @@ A floating-point value is compared to a literal with `==` or `!=`, and floating-
 
 In Rust, Java, TypeScript, TSX and C#: `==` or `!=` with a floating-point literal, other than zero, on one side. The finding starts at the comparison, so an `allow` goes on the line above the line where the comparison starts.
 
-The literal can be on either side, can have a minus sign, and can be in brackets, to three levels: `x == 0.1`, `0.1 != x`, `x == -0.5`, `x == (0.5)`, `x == -((0.5))`. A comparison with a literal on both sides is one finding.
+The literal can be on either side, can have a minus sign (a plus sign is not read), and can be in brackets, to three levels: `x == 0.1`, `0.1 != x`, `x == -0.5`, `x == (0.5)`, `x == -((0.5))`. A comparison with a literal on both sides is one finding.
 
 ### The literals, by language
 

@@ -3,7 +3,7 @@
 //! user's repository. F7 once took 66 of 69 seconds on a large monorepo, and no test noticed.
 //!
 //! For each language, the test writes one large generated file. The file holds the shapes that the
-//! rules read: imports, calls, `try` and `catch`, loops, `wait` calls, lazy fields behind `synchronized` blocks, `catch` of an interrupt in long methods, `lock()` statements in a file that imports a lock, classes with many members and an `equals` method, `async` methods with long parameter lists, `lock` statements around long bodies, `throw` statements in nested `catch` clauses, `throw` statements in `Dispose` methods and finalizers, `unsafe` blocks under long runs of comments, names that say secret with a placeholder or a secret as the value, PEM keys and `Bearer` values under any name, methods whose `return null` sits under deep blocks and lambdas, functions with a flag argument and calls
+//! rules read: imports, calls, `try` and `catch`, loops, `wait` calls, lazy fields behind `synchronized` blocks, `catch` of an interrupt in long methods, `lock()` statements in a file that imports a lock, classes with many members and an `equals` method, `async` methods with long parameter lists, `lock` statements around long bodies, `throw` statements in nested `catch` clauses, `throw` statements in `Dispose` methods and finalizers, `unsafe` blocks under long runs of comments, names that say secret with a placeholder or a secret as the value, PEM keys and `Bearer` values under any name, methods whose `return null` sits under deep blocks and lambdas, long runs of comparisons with `==` and `!=` beside literals and brackets, functions with a flag argument and calls
 //! that pause. Then it runs `proctor check` with one rule on, for each rule that has a pattern in
 //! that language, and compares the time of each rule with the median time of the rules on the same
 //! file. The rules come from the registry and the languages from the rule's own list, so a rule or
@@ -101,6 +101,7 @@ fn rust_unit(index: usize, flagged: bool) -> String {
     }
     text.push_str(&rust_unsafe_unit(index, flagged));
     text.push_str(&secret_unit(Language::Rust, index, flagged));
+    text.push_str(&float_unit(Language::Rust, index, flagged));
     text
 }
 
@@ -282,6 +283,7 @@ fn java_unit(index: usize, flagged: bool) -> String {
     text.push_str(&java_equals_unit(index, flagged));
     text.push_str(&secret_unit(Language::Java, index, flagged));
     text.push_str(&null_collection_unit(Language::Java, index, flagged));
+    text.push_str(&float_unit(Language::Java, index, flagged));
     write!(
         text,
         "class Step{index} {{\n    String run(Path path) {{\n        String value = compute({index});\n        render(value, path);\n        log(\"step {index}\");\n        try {{\n            Files.delete(path);\n        }} catch (IOException e) {{\n            handle(e);\n        }}\n        for (int attempt = 0; attempt < 3; attempt++) {{\n            retry(attempt);\n        }}\n        synchronized (this) {{\n            while (!ready({index})) {{\n                wait();\n            }}\n        }}\n        return value;\n    }}\n}}\n\n"
@@ -322,6 +324,15 @@ fn typescript_unit(index: usize, flagged: bool, jsx: bool) -> String {
         flagged,
     ));
     text.push_str(&null_collection_unit(
+        if jsx {
+            Language::Tsx
+        } else {
+            Language::TypeScript
+        },
+        index,
+        flagged,
+    ));
+    text.push_str(&float_unit(
         if jsx {
             Language::Tsx
         } else {
@@ -375,6 +386,85 @@ fn null_collection_unit(language: Language, index: usize, flagged: bool) -> Stri
     text.push_str("}\n\n");
     text.push_str(&deep_returns(language, index));
     text
+}
+
+/// Many comparisons with `==` or `!=`, for C17 `no-float-literal-equality`: the rule reads each
+/// comparison and looks at both operands through up to three levels of brackets and minus signs,
+/// so the cost grows with the number of comparisons and with their nesting. Each near miss
+/// compares two variables, or a literal of zero, or a whole number, or uses `<`, or has a literal
+/// inside a larger expression, or has deep brackets around a sum, and one expression holds a long
+/// chain of them. No finding comes of it. When `flagged`, the unit also holds comparisons with a
+/// literal that is not zero, on either side, negated and in brackets. Every language has a unit.
+fn float_unit(language: Language, index: usize, flagged: bool) -> String {
+    // TypeScript compares with `===`, and the other languages with `==`.
+    let equal = match language {
+        Language::TypeScript | Language::Tsx => "===",
+        _ => "==",
+    };
+    let unequal = match language {
+        Language::TypeScript | Language::Tsx => "!==",
+        _ => "!=",
+    };
+    let near = [
+        format!("x {equal} y"),
+        format!("x {equal} 0.0"),
+        format!("0.0 {unequal} x"),
+        format!("x {equal} -0.0"),
+        format!("x {unequal} (-(0.0))"),
+        format!("x {equal} 1"),
+        "x < 0.1".to_owned(),
+        "x >= 0.1".to_owned(),
+        format!("x * 0.5 {equal} y"),
+        format!("(((x + 0.1))) {equal} y"),
+        format!("x {equal} (((y)))"),
+        format!("x {unequal} y + 0.1"),
+    ];
+    let hit = [
+        format!("x {equal} 0.1"),
+        format!("0.1 {unequal} x"),
+        format!("x {equal} -((0.5))"),
+        format!("(((0.25))) {unequal} x"),
+        format!("(y {equal} 1.5)"),
+    ];
+    // The indent of a statement in the body of the function.
+    let indent = match language {
+        Language::Rust => "    ",
+        Language::TypeScript | Language::Tsx => "  ",
+        Language::Java | Language::CSharp => "        ",
+    };
+    let mut lines = String::new();
+    for _ in 0..20 {
+        for expression in &near {
+            writeln!(lines, "{indent}r = {expression};").unwrap();
+        }
+        // A long chain of comparisons that are no finding.
+        let chain = (0..30)
+            .map(|link| format!("x {equal} y{link}"))
+            .collect::<Vec<_>>()
+            .join(" && ");
+        writeln!(lines, "{indent}r = {chain};").unwrap();
+    }
+    if flagged {
+        for _ in 0..10 {
+            for expression in &hit {
+                writeln!(lines, "{indent}r = {expression};").unwrap();
+            }
+        }
+    }
+    match language {
+        Language::Rust => format!(
+            "fn floats{index}(x: f64, y: f64) -> bool {{\n    let mut r = false;\n{lines}    r\n}}\n\n"
+        ),
+        Language::Java => format!(
+            "class Floats{index} {{\n    boolean run(double x, double y) {{\n        boolean r = false;\n{lines}        return r;\n    }}\n}}\n\n"
+        ),
+        Language::CSharp => format!(
+            "class Floats{index}\n{{\n    bool Run(double x, double y)\n    {{\n        var r = false;\n{lines}        return r;\n    }}\n}}\n\n"
+        ),
+        Language::TypeScript | Language::Tsx => format!(
+            "export function floats{index}(x: number, y: number) {{\n  let r = false;\n{lines}  return r;\n}}\n\n"
+        ),
+    }
 }
 
 /// A method that returns a collection, with many nested blocks and lambdas, for C16
@@ -698,6 +788,7 @@ fn csharp_unit(index: usize, flagged: bool) -> String {
     text.push_str(&csharp_dispose_unit(index, flagged));
     text.push_str(&secret_unit(Language::CSharp, index, flagged));
     text.push_str(&null_collection_unit(Language::CSharp, index, flagged));
+    text.push_str(&float_unit(Language::CSharp, index, flagged));
     write!(
         text,
         "class Step{index}\n{{\n    string Run(string path)\n    {{\n        var value = Compute({index});\n        Render(value, path);\n        Log(\"step {index}\");\n        try\n        {{\n            File.Delete(path);\n        }}\n        catch (IOException e)\n        {{\n            Handle(e);\n        }}\n        for (var attempt = 0; attempt < 3; attempt++)\n        {{\n            Retry(attempt);\n        }}\n        return value;\n    }}\n}}\n\n"

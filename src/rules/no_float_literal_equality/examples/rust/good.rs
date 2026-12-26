@@ -73,6 +73,10 @@ fn an_integer_with_an_integer_suffix(x: u64) -> bool {
     x == 5u64
 }
 
+fn a_not_sign_is_not_a_minus_sign(x: bool) -> bool {
+    x == !0.5
+}
+
 fn eq_method(x: f64) -> bool {
     x.eq(&0.5)
 }

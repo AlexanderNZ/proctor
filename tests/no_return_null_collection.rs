@@ -702,7 +702,15 @@ fn a_javascript_file_and_a_rust_file_are_not_read() {
 // The levels, the trial and the packs (test 7).
 
 /// The note when `reviewed` is 16 and a file in a language of the rule is checked.
-const TRIAL_NOTE: &str = "proctor: core is at edition 17 and you reviewed edition 16. On trial, running report-only: no-return-null-collection. See its findings with `proctor check --include-report-only`, then set packs.core.reviewed = 17\n";
+const TRIAL_NOTE: &str = "proctor: core is at edition 18 and you reviewed edition 16. On trial, running report-only: no-return-null-collection, no-float-literal-equality. See its findings with `proctor check --include-report-only`, then set packs.core.reviewed = 18\n";
+
+/// The note when `reviewed` is `reviewed`, which is past the edition of C16, and a file is
+/// checked: C17 `no-float-literal-equality` (edition 18) is on trial alone.
+fn later_rule_note(reviewed: u32) -> String {
+    format!(
+        "proctor: core is at edition 18 and you reviewed edition {reviewed}. On trial, running report-only: no-float-literal-equality. See its findings with `proctor check --include-report-only`, then set packs.core.reviewed = 18\n"
+    )
+}
 
 const ONE_RETURN: &str =
     "class Orders {\n    List<String> open() {\n        return null;\n    }\n}\n";
@@ -729,7 +737,8 @@ fn with_core_reviewed_at_16_the_return_is_not_printed_the_note_names_the_rule_an
 }
 
 #[test]
-fn with_core_reviewed_at_17_the_return_is_a_required_finding_and_there_is_no_note() {
+fn with_core_reviewed_at_17_the_return_is_a_required_finding_and_the_note_names_only_the_later_rule()
+ {
     let repo = Repo::with_core_reviewed(17, "");
     repo.track("src/Orders.java", ONE_RETURN);
 
@@ -740,7 +749,7 @@ fn with_core_reviewed_at_17_the_return_is_a_required_finding_and_there_is_no_not
         stdout(&output),
         c16_line("required", "src/Orders.java", 3, 9)
     );
-    assert_eq!(notes(&output), "");
+    assert_eq!(notes(&output), later_rule_note(17));
 }
 
 #[test]
@@ -755,7 +764,7 @@ fn a_rules_line_beats_the_trial_and_the_note_stops_listing_the_rule() {
         stdout(&output),
         c16_line("required", "src/Orders.java", 3, 9)
     );
-    assert_eq!(notes(&output), "");
+    assert_eq!(notes(&output), later_rule_note(16));
 }
 
 #[test]
@@ -781,7 +790,11 @@ fn a_file_of_each_language_of_the_rule_puts_it_on_trial_and_a_rust_file_does_not
         "pub fn open() -> Vec<String> { Vec::new() }\n",
     );
     let output = repo.check(&[]);
-    assert_eq!(notes(&output), "", "Rust has no pattern for the rule");
+    assert_eq!(
+        notes(&output),
+        later_rule_note(16),
+        "Rust has no pattern for the rule"
+    );
     let packs = repo.run("packs", &[]);
     assert!(
         !stdout(&packs).contains("no-return-null-collection"),
@@ -829,7 +842,7 @@ fn explain_prints_the_pack_edition_level_and_languages_and_says_why_rust_has_no_
 fn explain_core_lists_the_rule_at_edition_17_with_its_languages() {
     let text = explain("core");
 
-    assert!(text.starts_with("core (edition 17): "), "{text}");
+    assert!(text.starts_with("core (edition 18): "), "{text}");
     assert!(
         text.contains(
             "  C16 no-return-null-collection: recommended level required, edition 17; languages: Java, TypeScript, TSX, C#\n"

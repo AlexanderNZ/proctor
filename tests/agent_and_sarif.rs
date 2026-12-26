@@ -888,6 +888,16 @@ const ONE_FINDING_SARIF: &str = r#"{
             },
             {
               "help": {
+                "markdown": "@explain:no-float-literal-equality@",
+                "text": "@explain:no-float-literal-equality@"
+              },
+              "id": "no-float-literal-equality",
+              "shortDescription": {
+                "text": "a floating-point value is compared to a literal with `==` or `!=`, and floating-point values that should be equal often aren't"
+              }
+            },
+            {
+              "help": {
                 "markdown": "@explain:no-undeclared-layer-import@",
                 "text": "@explain:no-undeclared-layer-import@"
               },

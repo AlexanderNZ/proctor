@@ -223,7 +223,6 @@ const BAD_TSX_PLACES: [(usize, usize); 7] = [
     (30, 14),
 ];
 
-
 /// A throwaway git repository.
 struct Repo {
     dir: TempDir,
@@ -335,7 +334,6 @@ fn example(file: &str) -> String {
     fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(file)).unwrap()
 }
 
-
 fn c17_line(level: &str, path: &str, line: usize, column: usize) -> String {
     format!(
         "{path}:{line}:{column}: {level} C17[no-float-literal-equality] {MESSAGE}; fix: {FIX}\n"
@@ -391,12 +389,11 @@ fn assert_findings(path: &str, source: &str, places: &[(usize, usize)]) {
 /// The line and the column (both from 1) of the first `needle` in `source`, worked out from the
 /// text of the source and not from the rule.
 fn place_of(source: &str, needle: &str) -> (usize, usize) {
-    for (index, line) in source.lines().enumerate() {
-        if let Some(offset) = line.find(needle) {
-            return (index + 1, offset + 1);
-        }
-    }
-    panic!("{needle:?} is not in {source:?}");
+    source
+        .lines()
+        .enumerate()
+        .find_map(|(index, line)| line.find(needle).map(|offset| (index + 1, offset + 1)))
+        .unwrap()
 }
 
 /// A file with one comparison on each line, `<before> == <literal> <after>`, as `wrap` makes it
@@ -567,7 +564,9 @@ fn a_comparison_in_test_code_is_still_a_finding_because_the_rule_does_not_skip_t
 
         assert_eq!(output.status.code(), Some(1), "{path}: {}", stdout(&output));
         assert!(
-            stdout(&output).contains(&format!(" required C17[no-float-literal-equality] {MESSAGE}")),
+            stdout(&output).contains(&format!(
+                " required C17[no-float-literal-equality] {MESSAGE}"
+            )),
             "{path}: {}",
             stdout(&output)
         );
@@ -585,10 +584,42 @@ const COMMON_FLAGGED: [&str; 9] = [
 /// Literals of zero in every spelling that the language has: never a finding.
 const COMMON_ZERO: [&str; 4] = ["0.0", "0e0", "0.0e5", "0.00e-3"];
 
+/// Literals in a minus sign and brackets, to three levels: flagged on either side.
+const WRAPPED_FLAGGED: [&str; 8] = [
+    "-0.5",
+    "(0.5)",
+    "(-0.5)",
+    "-(0.5)",
+    "((0.5))",
+    "(-(0.5))",
+    "-((0.5))",
+    "(((0.5)))",
+];
+
+/// Zeros in a minus sign and brackets: never a finding, at any level.
+const WRAPPED_ZERO: [&str; 7] = [
+    "-0.0",
+    "(0.0)",
+    "(-0.0)",
+    "-(0.0)",
+    "((0.0))",
+    "(((-0.0)))",
+    "-((0.0))",
+];
+
+/// For each literal two comparisons, the literal on the right of `equal` and on the left of
+/// `unequal`.
+fn wrapped_comparisons(equal: &str, unequal: &str, literals: &[&str]) -> Vec<String> {
+    literals
+        .iter()
+        .flat_map(|l| [format!("x {equal} {l}"), format!("{l} {unequal} x")])
+        .collect()
+}
+
 #[test]
 fn rust_flags_each_spelling_of_a_float_literal_that_is_not_zero_on_either_side_of_either_operator()
 {
-    let mut literals: Vec<String> = COMMON_FLAGGED.iter().map(|l| (*l).to_owned()).collect();
+    let mut literals: Vec<String> = COMMON_FLAGGED.map(str::to_owned).into();
     literals.extend(
         [
             "1.", "1.5_f32", "1.5f64", "1f64", "1_0_f32", "2f32", "1e3f64", "0.5_f64",
@@ -611,22 +642,30 @@ fn rust_flags_each_spelling_of_a_float_literal_that_is_not_zero_on_either_side_o
 
 /// The same places one line down, for a file that opens a function on its first line.
 fn shift(places: &[(usize, usize)]) -> Vec<(usize, usize)> {
-    places.iter().map(|(line, column)| (line + 1, *column)).collect()
+    places
+        .iter()
+        .map(|(line, column)| (line + 1, *column))
+        .collect()
 }
 
 #[test]
 fn rust_does_not_flag_any_zero_a_hex_or_binary_integer_a_whole_number_or_an_integer_suffix() {
-    let mut literals: Vec<String> = COMMON_ZERO.iter().map(|l| (*l).to_owned()).collect();
+    let mut literals: Vec<String> = COMMON_ZERO.map(str::to_owned).into();
     literals.extend(
         [
-            "0_0.0_0", "00.00", "0.", "0.0_f64", "0f32", "0_f64", "0f64", "-0.0", "(0.0)", "(-0.0)", "0x1f32",
-            "0xf64", "0b101", "5u64", "1", "10", "1_000",
+            "0_0.0_0", "00.00", "0.", "0.0_f64", "0f32", "0_f64", "0f64", "-0.0", "(0.0)",
+            "(-0.0)", "0x1f32", "0xf64", "0b101", "5u64", "1", "10", "1_000",
         ]
         .map(str::to_owned),
     );
     let lines: String = literals
         .iter()
-        .flat_map(|l| [format!("    let _ = x == {l};\n"), format!("    let _ = {l} != x;\n")])
+        .flat_map(|l| {
+            [
+                format!("    let _ = x == {l};\n"),
+                format!("    let _ = {l} != x;\n"),
+            ]
+        })
         .collect();
 
     assert_clean("src/lib.rs", &format!("fn f(x: f64) {{\n{lines}}}\n"));
@@ -634,29 +673,30 @@ fn rust_does_not_flag_any_zero_a_hex_or_binary_integer_a_whole_number_or_an_inte
 
 #[test]
 fn rust_flags_a_negated_or_bracketed_literal_to_three_levels_and_not_a_zero_in_them() {
-    let flagged = [
-        "-0.5", "(0.5)", "(-0.5)", "-(0.5)", "((0.5))", "(-(0.5))", "-((0.5))", "(((0.5)))",
-        "-2f64",
-    ];
-    for literal in flagged {
-        let source = format!("fn f(x: f64) -> bool {{\n    x == {literal}\n}}\n");
-        assert_findings("src/lib.rs", &source, &[(2, 5)]);
-        let source = format!("fn f(x: f64) -> bool {{\n    {literal} != x\n}}\n");
-        assert_findings("src/lib.rs", &source, &[(2, 5)]);
-    }
-    for literal in ["-0.0", "(0.0)", "(-0.0)", "-(0.0)", "((0.0))", "(((-0.0)))"] {
-        let source = format!("fn f(x: f64) -> bool {{\n    x == {literal}\n}}\n");
-        assert_clean("src/lib.rs", &source);
-    }
+    let mut flagged = WRAPPED_FLAGGED.to_vec();
+    flagged.push("-2f64");
+    let (body, places) = one_comparison_per_line(
+        |c| format!("    let _ = {c};"),
+        &wrapped_comparisons("==", "!=", &flagged),
+    );
+    assert_findings(
+        "src/lib.rs",
+        &format!("fn f(x: f64) {{\n{body}}}\n"),
+        &shift(&places),
+    );
+
+    let (body, _) = one_comparison_per_line(
+        |c| format!("    let _ = {c};"),
+        &wrapped_comparisons("==", "!=", &WRAPPED_ZERO),
+    );
+    assert_clean("src/lib.rs", &format!("fn f(x: f64) {{\n{body}}}\n"));
 }
 
 #[test]
 fn rust_flags_only_equality_and_not_the_other_comparisons_or_arithmetic_with_the_literal() {
-    for operator in ["<", "<=", ">", ">=", "&&", "||", "+", "-", "*", "/", "%"] {
-        let source = format!("fn f(x: f64, y: f64) {{\n    let _ = x {operator} 0.1;\n}}\n");
-        assert_clean("src/lib.rs", &source);
-    }
-    for body in [
+    let operators = ["<", "<=", ">", ">=", "&&", "||", "+", "-", "*", "/", "%"]
+        .map(|operator| format!("x {operator} 0.1"));
+    let bodies = [
         "x * 0.5 == y",
         "x == y + 0.1",
         "x == round(0.1)",
@@ -667,10 +707,18 @@ fn rust_flags_only_equality_and_not_the_other_comparisons_or_arithmetic_with_the
         "x.ne(&0.5)",
         "x == RATE",
         "a == b",
-    ] {
-        let source = format!("fn f(x: f64) -> bool {{\n    {body}\n}}\n");
-        assert_clean("src/lib.rs", &source);
-    }
+    ]
+    .map(str::to_owned);
+    let lines: String = operators
+        .iter()
+        .chain(&bodies)
+        .map(|body| format!("    let _ = {body};\n"))
+        .collect();
+
+    assert_clean(
+        "src/lib.rs",
+        &format!("fn f(x: f64, y: f64) {{\n{lines}}}\n"),
+    );
 }
 
 #[test]
@@ -701,7 +749,7 @@ fn rust_gives_one_finding_for_a_comparison_with_a_literal_on_both_sides() {
 #[test]
 fn java_flags_each_spelling_of_a_float_literal_that_is_not_zero_on_either_side_of_either_operator()
 {
-    let mut literals: Vec<String> = COMMON_FLAGGED.iter().map(|l| (*l).to_owned()).collect();
+    let mut literals: Vec<String> = COMMON_FLAGGED.map(str::to_owned).into();
     literals.extend(
         [
             "1.", ".5", "1.5f", "1.5F", "2.5d", "2.5D", "1d", "3F", "1e3d", "0x1.8p1", "0x1p3f",
@@ -726,12 +774,35 @@ fn java_flags_each_spelling_of_a_float_literal_that_is_not_zero_on_either_side_o
 
 #[test]
 fn java_does_not_flag_any_zero_an_integer_a_character_a_named_constant_or_a_method() {
-    let mut literals: Vec<String> = COMMON_ZERO.iter().map(|l| (*l).to_owned()).collect();
+    let mut literals: Vec<String> = COMMON_ZERO.map(str::to_owned).into();
     literals.extend(
         [
-            "0_0.0_0", "00.00", "0.", ".0", "0f", "0F", "0d", "0D", "0.0f", "0.0F", "0.0d",
-            "-0.0", "(0.0)", "(-0.0)", "0x0.0p0", "0x0p0", "0X0.0P0f", "0x1F", "0x1f", "10L", "1", "10", "'a'",
-            "HALF", "Double.NaN", "x.value()",
+            "0_0.0_0",
+            "00.00",
+            "0.",
+            ".0",
+            "0f",
+            "0F",
+            "0d",
+            "0D",
+            "0.0f",
+            "0.0F",
+            "0.0d",
+            "-0.0",
+            "(0.0)",
+            "(-0.0)",
+            "0x0.0p0",
+            "0x0p0",
+            "0X0.0P0f",
+            "0x1F",
+            "0x1f",
+            "10L",
+            "1",
+            "10",
+            "'a'",
+            "HALF",
+            "Double.NaN",
+            "x.value()",
         ]
         .map(str::to_owned),
     );
@@ -753,25 +824,23 @@ fn java_does_not_flag_any_zero_an_integer_a_character_a_named_constant_or_a_meth
 
 #[test]
 fn java_flags_a_negated_or_bracketed_literal_to_three_levels_and_not_a_zero_in_them() {
-    for literal in ["-0.5", "(0.5)", "(-0.5)", "-(0.5)", "((0.5))", "-((0.5))", "(((0.5)))"] {
-        let source =
-            format!("class P {{\n    boolean f(double x) {{\n        return x == {literal};\n    }}\n}}\n");
-        assert_findings("src/P.java", &source, &[(3, 16)]);
-        let source =
-            format!("class P {{\n    boolean f(double x) {{\n        return {literal} != x;\n    }}\n}}\n");
-        assert_findings("src/P.java", &source, &[(3, 16)]);
-    }
-    for literal in ["-0.0", "(0.0)", "(-0.0)", "-(0.0)", "((0.0))", "(((-0.0)))"] {
-        let source =
-            format!("class P {{\n    boolean f(double x) {{\n        return x == {literal};\n    }}\n}}\n");
-        assert_clean("src/P.java", &source);
-    }
+    let wrap = |c: &str| format!("        boolean b = {c};");
+    let head = "class P {\n    void f(double x) {\n";
+    let (body, places) =
+        one_comparison_per_line(wrap, &wrapped_comparisons("==", "!=", &WRAPPED_FLAGGED));
+    assert_findings(
+        "src/P.java",
+        &format!("{head}{body}    }}\n}}\n"),
+        &places.iter().map(|(l, c)| (l + 2, *c)).collect::<Vec<_>>(),
+    );
+
+    let (body, _) = one_comparison_per_line(wrap, &wrapped_comparisons("==", "!=", &WRAPPED_ZERO));
+    assert_clean("src/P.java", &format!("{head}{body}    }}\n}}\n"));
 }
 
 #[test]
-fn java_flags_only_equality_and_not_the_other_comparisons_the_library_calls_or_a_nested_literal()
-{
-    for body in [
+fn java_flags_only_equality_and_not_the_other_comparisons_the_library_calls_or_a_nested_literal() {
+    let lines: String = [
         "x < 0.1",
         "x <= 0.1",
         "x > 0.1",
@@ -783,11 +852,15 @@ fn java_flags_only_equality_and_not_the_other_comparisons_the_library_calls_or_a
         "Math.abs(x - 0.1) < 1e-9",
         "x.equals(0.5)",
         "x == y",
-    ] {
-        let source =
-            format!("class P {{\n    boolean f(double x, double y) {{\n        return {body};\n    }}\n}}\n");
-        assert_clean("src/P.java", &source);
-    }
+    ]
+    .iter()
+    .map(|body| format!("        boolean b = {body};\n"))
+    .collect();
+
+    assert_clean(
+        "src/P.java",
+        &format!("class P {{\n    void f(double x, double y) {{\n{lines}    }}\n}}\n"),
+    );
     assert_clean(
         "src/P.java",
         "class P {\n    boolean f(double x) {\n        // x == 0.1\n        String text = \"x == 0.1\";\n        assertEquals(0.1, x);\n        return x < 0.1;\n    }\n}\n",
@@ -796,8 +869,8 @@ fn java_flags_only_equality_and_not_the_other_comparisons_the_library_calls_or_a
 
 #[test]
 fn csharp_flags_each_spelling_of_a_float_literal_that_is_not_zero_on_either_side_of_either_operator()
-{
-    let mut literals: Vec<String> = COMMON_FLAGGED.iter().map(|l| (*l).to_owned()).collect();
+ {
+    let mut literals: Vec<String> = COMMON_FLAGGED.map(str::to_owned).into();
     literals.extend(
         [
             ".5", "1.5f", "1.5F", "2.5d", "2.5D", "1d", "3F", "1e3d", "1e3f", "1.5e-3F",
@@ -821,12 +894,39 @@ fn csharp_flags_each_spelling_of_a_float_literal_that_is_not_zero_on_either_side
 
 #[test]
 fn csharp_does_not_flag_any_zero_a_decimal_an_integer_a_character_or_a_named_constant() {
-    let mut literals: Vec<String> = COMMON_ZERO.iter().map(|l| (*l).to_owned()).collect();
+    let mut literals: Vec<String> = COMMON_ZERO.map(str::to_owned).into();
     literals.extend(
         [
-            "0_0.0_0", "00.00", ".0", "0f", "0F", "0d", "0D", "0.0f", "0.0F", "0.0d", "-0.0",
-            "(0.0)", "(-0.0)", "1.5m", "1.5M", "0.1m", "10m", "10M", "1e3m", "-0.1m", "(0.1m)", "0x1F", "0x1f",
-            "10L", "1", "10", "'a'", "Half", "double.NaN", "x.Value()",
+            "0_0.0_0",
+            "00.00",
+            ".0",
+            "0f",
+            "0F",
+            "0d",
+            "0D",
+            "0.0f",
+            "0.0F",
+            "0.0d",
+            "-0.0",
+            "(0.0)",
+            "(-0.0)",
+            "1.5m",
+            "1.5M",
+            "0.1m",
+            "10m",
+            "10M",
+            "1e3m",
+            "-0.1m",
+            "(0.1m)",
+            "0x1F",
+            "0x1f",
+            "10L",
+            "1",
+            "10",
+            "'a'",
+            "Half",
+            "double.NaN",
+            "x.Value()",
         ]
         .map(str::to_owned),
     );
@@ -848,27 +948,23 @@ fn csharp_does_not_flag_any_zero_a_decimal_an_integer_a_character_or_a_named_con
 
 #[test]
 fn csharp_flags_a_negated_or_bracketed_literal_to_three_levels_and_not_a_zero_in_them() {
-    for literal in ["-0.5", "(0.5)", "(-0.5)", "-(0.5)", "((0.5))", "-((0.5))", "(((0.5)))"] {
-        let source = format!(
-            "class P\n{{\n    bool F(double x)\n    {{\n        return x == {literal};\n    }}\n}}\n"
-        );
-        assert_findings("src/P.cs", &source, &[(5, 16)]);
-        let source = format!(
-            "class P\n{{\n    bool F(double x)\n    {{\n        return {literal} != x;\n    }}\n}}\n"
-        );
-        assert_findings("src/P.cs", &source, &[(5, 16)]);
-    }
-    for literal in ["-0.0", "(0.0)", "(-0.0)", "-(0.0)", "((0.0))", "(((-0.0)))"] {
-        let source = format!(
-            "class P\n{{\n    bool F(double x)\n    {{\n        return x == {literal};\n    }}\n}}\n"
-        );
-        assert_clean("src/P.cs", &source);
-    }
+    let wrap = |c: &str| format!("        var b = {c};");
+    let head = "class P\n{\n    void F(double x)\n    {\n";
+    let (body, places) =
+        one_comparison_per_line(wrap, &wrapped_comparisons("==", "!=", &WRAPPED_FLAGGED));
+    assert_findings(
+        "src/P.cs",
+        &format!("{head}{body}    }}\n}}\n"),
+        &places.iter().map(|(l, c)| (l + 4, *c)).collect::<Vec<_>>(),
+    );
+
+    let (body, _) = one_comparison_per_line(wrap, &wrapped_comparisons("==", "!=", &WRAPPED_ZERO));
+    assert_clean("src/P.cs", &format!("{head}{body}    }}\n}}\n"));
 }
 
 #[test]
 fn csharp_flags_only_equality_and_not_the_other_comparisons_patterns_or_calls() {
-    for body in [
+    let lines: String = [
         "x < 0.1",
         "x <= 0.1",
         "x > 0.1",
@@ -882,12 +978,15 @@ fn csharp_flags_only_equality_and_not_the_other_comparisons_patterns_or_calls() 
         "x is 0.1",
         "x is not 0.1",
         "x == y",
-    ] {
-        let source = format!(
-            "class P\n{{\n    bool F(double x, double y)\n    {{\n        return {body};\n    }}\n}}\n"
-        );
-        assert_clean("src/P.cs", &source);
-    }
+    ]
+    .iter()
+    .map(|body| format!("        var b = {body};\n"))
+    .collect();
+
+    assert_clean(
+        "src/P.cs",
+        &format!("class P\n{{\n    void F(double x, double y)\n    {{\n{lines}    }}\n}}\n"),
+    );
     assert_clean(
         "src/P.cs",
         "class P\n{\n    string F(double x)\n    {\n        // x == 0.1\n        var text = \"x == 0.1\";\n        switch (x)\n        {\n            case 0.1:\n                return text;\n        }\n        return \"\";\n    }\n}\n",
@@ -908,7 +1007,7 @@ fn a_csharp_expression_body_and_a_lambda_are_read_as_any_other_comparison() {
 #[test]
 fn typescript_flags_each_spelling_of_a_float_literal_that_is_not_zero_with_each_of_the_four_operators()
  {
-    let mut literals: Vec<String> = COMMON_FLAGGED.iter().map(|l| (*l).to_owned()).collect();
+    let mut literals: Vec<String> = COMMON_FLAGGED.map(str::to_owned).into();
     literals.extend(["1.", ".5", "1e+3", "2.5E3", "1E3", "1.5e-3"].map(str::to_owned));
     for path in ["src/prices.ts", "src/prices.tsx"] {
         for operator in ["==", "!=", "===", "!=="] {
@@ -929,7 +1028,7 @@ fn typescript_flags_each_spelling_of_a_float_literal_that_is_not_zero_with_each_
 
 #[test]
 fn typescript_does_not_flag_any_zero_an_integer_a_hex_binary_or_octal_literal_or_a_bigint() {
-    let mut literals: Vec<String> = COMMON_ZERO.iter().map(|l| (*l).to_owned()).collect();
+    let mut literals: Vec<String> = COMMON_ZERO.map(str::to_owned).into();
     literals.extend(
         [
             "0.", ".0", "-0.0", "(0.0)", "(-0.0)", "0", "1", "3", "10", "1_000", "0xE", "0xe",
@@ -947,30 +1046,37 @@ fn typescript_does_not_flag_any_zero_an_integer_a_hex_binary_or_octal_literal_or
             })
             .collect();
 
-        assert_clean(path, &format!("export function f(x: number) {{\n{lines}}}\n"));
+        assert_clean(
+            path,
+            &format!("export function f(x: number) {{\n{lines}}}\n"),
+        );
     }
 }
 
 #[test]
 fn typescript_flags_a_negated_or_bracketed_literal_to_three_levels_and_not_a_zero_in_them() {
+    let wrap = |c: &str| format!("  const b = {c};");
+    let (body, places) =
+        one_comparison_per_line(wrap, &wrapped_comparisons("===", "!==", &WRAPPED_FLAGGED));
+    let (zero, _) =
+        one_comparison_per_line(wrap, &wrapped_comparisons("===", "!==", &WRAPPED_ZERO));
     for path in ["src/p.ts", "src/p.tsx"] {
-        for literal in ["-0.5", "(0.5)", "(-0.5)", "-(0.5)", "((0.5))", "-((0.5))", "(((0.5)))"] {
-            let source = format!("export function f(x: number) {{\n  return x === {literal};\n}}\n");
-            assert_findings(path, &source, &[(2, 10)]);
-            let source = format!("export function f(x: number) {{\n  return {literal} !== x;\n}}\n");
-            assert_findings(path, &source, &[(2, 10)]);
-        }
-        for literal in ["-0.0", "(0.0)", "(-0.0)", "-(0.0)", "((0.0))", "(((-0.0)))"] {
-            let source = format!("export function f(x: number) {{\n  return x === {literal};\n}}\n");
-            assert_clean(path, &source);
-        }
+        assert_findings(
+            path,
+            &format!("export function f(x: number) {{\n{body}}}\n"),
+            &shift(&places),
+        );
+        assert_clean(
+            path,
+            &format!("export function f(x: number) {{\n{zero}}}\n"),
+        );
     }
 }
 
 #[test]
 fn typescript_flags_only_equality_and_not_the_other_comparisons_or_a_literal_in_a_nested_expression()
  {
-    for body in [
+    let lines: String = [
         "x < 0.1",
         "x <= 0.1",
         "x > 0.1",
@@ -982,12 +1088,15 @@ fn typescript_flags_only_equality_and_not_the_other_comparisons_or_a_literal_in_
         "Math.abs(x - 0.1) < 1e-9",
         "x === y",
         "x === `${0.1}`",
-    ] {
-        for path in ["src/p.ts", "src/p.tsx"] {
-            let source =
-                format!("export function f(x: number, y: number) {{\n  return {body};\n}}\n");
-            assert_clean(path, &source);
-        }
+    ]
+    .iter()
+    .map(|body| format!("  const b = {body};\n"))
+    .collect();
+    for path in ["src/p.ts", "src/p.tsx"] {
+        assert_clean(
+            path,
+            &format!("export function f(x: number, y: number) {{\n{lines}}}\n"),
+        );
     }
     assert_clean(
         "src/p.ts",
@@ -1036,10 +1145,7 @@ fn with_core_reviewed_at_17_the_comparison_is_not_printed_the_note_names_the_rul
     assert_eq!(stdout(&quiet), "");
     assert_eq!(notes(&quiet), TRIAL_NOTE);
     assert_eq!(loud.status.code(), Some(0));
-    assert_eq!(
-        stdout(&loud),
-        c17_line("report-only", "src/lib.rs", 2, 5)
-    );
+    assert_eq!(stdout(&loud), c17_line("report-only", "src/lib.rs", 2, 5));
     assert_eq!(notes(&loud), TRIAL_NOTE);
     assert_eq!(repo.logged_findings().len(), 2);
 }
@@ -1111,8 +1217,9 @@ fn proctor_packs_lists_the_rule_on_trial_in_the_core_block_for_a_rust_repository
 
     assert_eq!(packs.status.code(), Some(0));
     assert!(
-        stdout(&packs)
-            .contains("  here: on, level required, reviewed 17; on trial: no-float-literal-equality\n"),
+        stdout(&packs).contains(
+            "  here: on, level required, reviewed 17; on trial: no-float-literal-equality\n"
+        ),
         "{}",
         stdout(&packs)
     );

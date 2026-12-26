@@ -175,7 +175,7 @@ fn notes(output: &Output) -> String {
 /// (edition 15) and C15 `no-hardcoded-secret` (edition 16) on trial: it names those two rules.
 fn rust_trial_note(reviewed: u32) -> String {
     format!(
-        "proctor: core is at edition 17 and you reviewed edition {reviewed}. On trial, running report-only: no-unsafe-without-safety-comment, no-hardcoded-secret. See its findings with `proctor check --include-report-only`, then set packs.core.reviewed = 17\n"
+        "proctor: core is at edition 18 and you reviewed edition {reviewed}. On trial, running report-only: no-unsafe-without-safety-comment, no-hardcoded-secret, no-float-literal-equality. See its findings with `proctor check --include-report-only`, then set packs.core.reviewed = 18\n"
     )
 }
 
@@ -183,7 +183,7 @@ fn rust_trial_note(reviewed: u32) -> String {
 /// (edition 16) puts it on trial: it names that rule alone.
 fn secret_trial_note(reviewed: u32) -> String {
     format!(
-        "proctor: core is at edition 17 and you reviewed edition {reviewed}. On trial, running report-only: no-hardcoded-secret, no-return-null-collection. See its findings with `proctor check --include-report-only`, then set packs.core.reviewed = 17\n"
+        "proctor: core is at edition 18 and you reviewed edition {reviewed}. On trial, running report-only: no-hardcoded-secret, no-return-null-collection, no-float-literal-equality. See its findings with `proctor check --include-report-only`, then set packs.core.reviewed = 18\n"
     )
 }
 
@@ -462,7 +462,7 @@ fn an_equals_without_gethashcode_in_a_csharp_file_is_no_finding_because_the_rule
 // The trial of a rule that joined `core` at edition 7.
 
 /// The note when `reviewed` is 6: C6 is on trial alone, and `reviewed` moves to 7.
-const TRIAL_NOTE: &str = "proctor: core is at edition 17 and you reviewed edition 6. On trial, running report-only: no-equals-without-hashcode, no-hardcoded-secret, no-return-null-collection. See its findings with `proctor check --include-report-only`, then set packs.core.reviewed = 17\n";
+const TRIAL_NOTE: &str = "proctor: core is at edition 18 and you reviewed edition 6. On trial, running report-only: no-equals-without-hashcode, no-hardcoded-secret, no-return-null-collection, no-float-literal-equality. See its findings with `proctor check --include-report-only`, then set packs.core.reviewed = 18\n";
 
 #[test]
 fn with_core_reviewed_at_6_the_equals_is_not_printed_the_note_names_the_rule_and_include_report_only_prints_it()
@@ -527,7 +527,7 @@ fn in_a_repository_with_only_rust_files_the_rule_is_not_on_trial_and_no_note_nam
     assert_eq!(notes(&check), rust_trial_note(6));
     assert!(
         stdout(&packs).contains(
-            "  here: on, level required, reviewed 6; on trial: no-unsafe-without-safety-comment, no-hardcoded-secret\n"
+            "  here: on, level required, reviewed 6; on trial: no-unsafe-without-safety-comment, no-hardcoded-secret, no-float-literal-equality\n"
         ),
         "{}",
         stdout(&packs)
@@ -551,8 +551,8 @@ fn the_first_committable_java_file_puts_the_rule_on_trial_on_the_next_run() {
     assert_eq!(
         notes(&check),
         TRIAL_NOTE.replace(
-            ", no-hardcoded-secret, no-return-null-collection. See its",
-            ", no-unsafe-without-safety-comment, no-hardcoded-secret, no-return-null-collection. See its"
+            ", no-hardcoded-secret, no-return-null-collection, no-float-literal-equality. See its",
+            ", no-unsafe-without-safety-comment, no-hardcoded-secret, no-return-null-collection, no-float-literal-equality. See its"
         )
     );
     assert_eq!(
@@ -561,7 +561,7 @@ fn the_first_committable_java_file_puts_the_rule_on_trial_on_the_next_run() {
     );
     assert!(
         stdout(&packs).contains(
-            "  here: on, level required, reviewed 6; on trial: no-equals-without-hashcode, no-unsafe-without-safety-comment, no-hardcoded-secret, no-return-null-collection\n"
+            "  here: on, level required, reviewed 6; on trial: no-equals-without-hashcode, no-unsafe-without-safety-comment, no-hardcoded-secret, no-return-null-collection, no-float-literal-equality\n"
         ),
         "{}",
         stdout(&packs)
@@ -607,7 +607,7 @@ fn explain_prints_the_pack_edition_level_and_language_and_names_each_language_it
 fn explain_core_lists_the_rule_at_edition_7_with_its_language() {
     let text = explain("core");
 
-    assert!(text.starts_with("core (edition 17): "), "{text}");
+    assert!(text.starts_with("core (edition 18): "), "{text}");
     assert!(
         text.contains(
             "  C6 no-equals-without-hashcode: recommended level required, edition 7; languages: Java\n"

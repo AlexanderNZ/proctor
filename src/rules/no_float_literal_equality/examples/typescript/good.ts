@@ -85,6 +85,14 @@ export function aString(x: string): boolean {
   return x === 'a';
 }
 
+export function aPlusSignIsNotAMinusSign(x: number): boolean {
+  return x === +0.5;
+}
+
+export function typeofIsNotAMinusSign(x: string): boolean {
+  return x === typeof 0.5;
+}
+
 export function aNamedConstant(x: number): boolean {
   return x === HALF;
 }
