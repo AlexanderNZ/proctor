@@ -294,13 +294,13 @@ fn a_wait_in_a_rust_or_csharp_or_typescript_file_is_no_finding_because_the_rule_
 // `no-equals-without-hashcode` (edition 7) are on
 // trial, so the note names all five. With `reviewed` at 7 none is.
 
-const TRIAL_NOTE: &str = "proctor: core is at edition 12 and you reviewed edition 2. On trial, running report-only: no-wait-outside-loop, no-unsafe-double-checked-locking, no-interrupt-swallow, no-lock-without-finally-unlock, no-equals-without-hashcode. See its findings with `proctor check --include-report-only`, then set packs.core.reviewed = 12\n";
+const TRIAL_NOTE: &str = "proctor: core is at edition 13 and you reviewed edition 2. On trial, running report-only: no-wait-outside-loop, no-unsafe-double-checked-locking, no-interrupt-swallow, no-lock-without-finally-unlock, no-equals-without-hashcode. See its findings with `proctor check --include-report-only`, then set packs.core.reviewed = 13\n";
 
 /// The note when a `[rules]` line has taken C2 out of the trial: C3 to C6 are on trial.
-const TRIAL_NOTE_C3_TO_C6: &str = "proctor: core is at edition 12 and you reviewed edition 2. On trial, running report-only: no-unsafe-double-checked-locking, no-interrupt-swallow, no-lock-without-finally-unlock, no-equals-without-hashcode. See its findings with `proctor check --include-report-only`, then set packs.core.reviewed = 12\n";
+const TRIAL_NOTE_C3_TO_C6: &str = "proctor: core is at edition 13 and you reviewed edition 2. On trial, running report-only: no-unsafe-double-checked-locking, no-interrupt-swallow, no-lock-without-finally-unlock, no-equals-without-hashcode. See its findings with `proctor check --include-report-only`, then set packs.core.reviewed = 13\n";
 
-/// The note of a repository with a C# file, a TypeScript file and no Java file: C7 to C11 are on trial.
-const TRIAL_NOTE_C7_TO_C11: &str = "proctor: core is at edition 12 and you reviewed edition 2. On trial, running report-only: no-async-void, no-lock-on-public-object, no-throw-ex, no-throw-in-dispose-or-finalizer, no-object-wrapper-types. See its findings with `proctor check --include-report-only`, then set packs.core.reviewed = 12\n";
+/// The note of a repository with a C# file, a TypeScript file and no Java file: C7 to C12 are on trial.
+const TRIAL_NOTE_C7_TO_C12: &str = "proctor: core is at edition 13 and you reviewed edition 2. On trial, running report-only: no-async-void, no-lock-on-public-object, no-throw-ex, no-throw-in-dispose-or-finalizer, no-object-wrapper-types, no-any-return-type. See its findings with `proctor check --include-report-only`, then set packs.core.reviewed = 13\n";
 
 #[test]
 fn with_core_reviewed_at_2_a_wait_is_not_printed_is_in_the_log_and_exits_0() {
@@ -419,12 +419,13 @@ fn a_typescript_or_csharp_file_does_not_put_the_rule_on_trial() {
     assert_eq!(check.status.code(), Some(0), "{}", stderr(&check));
     // The C# file puts C7 `no-async-void` (edition 8), C8 `no-lock-on-public-object` (edition 9),
     // C9 `no-throw-ex` (edition 10) and C10 `no-throw-in-dispose-or-finalizer` (edition 11) on
-    // trial, and the TypeScript file puts C11 `no-object-wrapper-types` (edition 12) on trial. No
-    // other rule is on trial: the note does not name this rule.
-    assert_eq!(notes(&check), TRIAL_NOTE_C7_TO_C11);
+    // trial, and the TypeScript file puts C11 `no-object-wrapper-types` (edition 12) and C12
+    // `no-any-return-type` (edition 13) on trial. No other rule is on trial: the note does not
+    // name this rule.
+    assert_eq!(notes(&check), TRIAL_NOTE_C7_TO_C12);
     assert!(
         stdout(&packs)
-            .contains("  here: on, level required, reviewed 2; on trial: no-async-void, no-lock-on-public-object, no-throw-ex, no-throw-in-dispose-or-finalizer, no-object-wrapper-types\n"),
+            .contains("  here: on, level required, reviewed 2; on trial: no-async-void, no-lock-on-public-object, no-throw-ex, no-throw-in-dispose-or-finalizer, no-object-wrapper-types, no-any-return-type\n"),
         "{}",
         stdout(&packs)
     );
@@ -567,7 +568,7 @@ fn explain_prints_the_pack_edition_level_and_language_and_names_each_language_it
 fn explain_core_lists_the_rule_at_edition_3_with_its_language() {
     let text = explain("core");
 
-    assert!(text.starts_with("core (edition 12): "), "{text}");
+    assert!(text.starts_with("core (edition 13): "), "{text}");
     assert!(
         text.contains(
             "  C2 no-wait-outside-loop: recommended level required, edition 3; languages: Java\n"

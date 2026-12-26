@@ -838,6 +838,16 @@ const ONE_FINDING_SARIF: &str = r#"{
             },
             {
               "help": {
+                "markdown": "@explain:no-any-return-type@",
+                "text": "@explain:no-any-return-type@"
+              },
+              "id": "no-any-return-type",
+              "shortDescription": {
+                "text": "a function that returns `any` turns off type checking in every caller"
+              }
+            },
+            {
+              "help": {
                 "markdown": "@explain:no-undeclared-layer-import@",
                 "text": "@explain:no-undeclared-layer-import@"
               },

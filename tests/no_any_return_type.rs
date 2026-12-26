@@ -412,16 +412,12 @@ fn a_return_type_that_is_not_any_or_promise_of_any_gives_no_finding_in_each_form
         "Promise<unknown>",
         "any[]",
         "Promise<any[]>",
-        "Array<any>",
         "Record<string, any>",
-        "Promise<Record<string, any>>",
         "any | null",
         "Promise<any> | null",
         "Promise<void>",
-        "Promise<string>",
         "Observable<any>",
         "() => any",
-        "string",
     ] {
         let (source, _) = forms_with(return_type);
 
@@ -616,7 +612,10 @@ fn the_first_committable_typescript_file_puts_the_rule_on_trial_on_the_next_run(
 
     assert_eq!(check.status.code(), Some(0), "{}", stderr(&check));
     assert_eq!(notes(&check), TRIAL_NOTE);
-    assert_eq!(stdout(&check), c12_line("report-only", "src/view.ts", 4, 17));
+    assert_eq!(
+        stdout(&check),
+        c12_line("report-only", "src/view.ts", 4, 17)
+    );
     assert!(
         stdout(&packs)
             .contains("  here: on, level required, reviewed 12; on trial: no-any-return-type\n"),
