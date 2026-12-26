@@ -21,7 +21,7 @@ use crate::language::Language;
 use crate::layers::LayerMap;
 use crate::log;
 use crate::output::{self, Format};
-use crate::paths::ExcludedPaths;
+use crate::paths::{ExcludedPaths, TestPaths};
 use crate::pattern::{LanguagePattern, Pattern, PatternError};
 use crate::rules::RuleKind;
 use crate::words::{FilledWords, GapError};
@@ -145,7 +145,14 @@ pub fn run(cwd: &Path, options: Options, environment: &Environment) -> Report {
     let checked = languages_of(sources.iter().map(|source| source.language));
     let rules = settings.rules(&checked);
     let aliases = read_aliases(&top_level, &settings, &rules, &sources, &files);
-    let found = match find(&rules, &sources, settings.layers.as_ref(), &files, &aliases) {
+    let found = match find(
+        &rules,
+        &sources,
+        &settings.test_paths,
+        settings.layers.as_ref(),
+        &files,
+        &aliases,
+    ) {
         Ok(found) => found,
         Err(FindError::Broken(error)) => return Report::failed(&error),
         Err(FindError::Tsconfig(message)) => return Report::failed(&message),
@@ -355,7 +362,8 @@ pub fn sources(
 
 /// The findings of the enabled rules in the sources, with the `allow` comments
 /// applied (`allow::apply`), sorted by file, line and rule (then by column).
-/// Each pattern is parsed once. The boundary rules judge the imports of the sources
+/// Each pattern is parsed once. A rule that skips test code does not run on a source that
+/// `test_paths` matches. The boundary rules judge the imports of the sources
 /// against `layers`, the layer map, with `files` (from [`committable_files`]) as the files
 /// that an import can name, and `aliases` as what the `tsconfig` files say about the imports of
 /// TypeScript files (`boundary::find`).
@@ -368,6 +376,7 @@ pub fn sources(
 pub fn find<'a>(
     enabled: &[EnabledRule],
     sources: &'a [Source],
+    test_paths: &TestPaths,
     layers: Option<&'a LayerMap>,
     files: &[String],
     aliases: &Aliases,
@@ -387,7 +396,11 @@ pub fn find<'a>(
 
     let mut findings = Vec::new();
     for source in sources {
+        let test_code = test_paths.matches(&source.path);
         for (entry, patterns) in &compiled {
+            if test_code && entry.rule.skips_test_code {
+                continue;
+            }
             for (_, pattern) in patterns
                 .iter()
                 .filter(|(language, _)| *language == source.language)
@@ -494,6 +507,11 @@ mod tests {
         ..crate::rules::no_swallowed_error::rule::RULE
     };
 
+    /// The default test paths.
+    fn test_paths() -> TestPaths {
+        TestPaths::new(&[], &[]).expect("the default list compiles")
+    }
+
     fn source(path: &str, text: &str) -> Source {
         Source {
             path: path.to_owned(),
@@ -541,9 +559,16 @@ mod tests {
             },
         ];
 
-        let found = find(&enabled, &sources, None, &[], &Aliases::default())
-            .expect("the patterns parse")
-            .findings;
+        let found = find(
+            &enabled,
+            &sources,
+            &test_paths(),
+            None,
+            &[],
+            &Aliases::default(),
+        )
+        .expect("the patterns parse")
+        .findings;
 
         let allowed: Vec<(&str, bool)> = found
             .iter()
@@ -555,6 +580,94 @@ mod tests {
                 ("a-rule-that-sorts-first", false),
                 ("no-swallowed-error", true)
             ]
+        );
+    }
+
+    /// R1 as if it skipped test code: no rule of the registry skips it yet, so the skip is
+    /// proved with this rule (docs/design/values-and-secrets.md, § The work, ticket 1). It keeps
+    /// the slug of R1, so an `allow` comment can name it.
+    const R1_THAT_SKIPS_TEST_CODE: RuleSpec = RuleSpec {
+        skips_test_code: true,
+        ..crate::rules::no_swallowed_error::rule::RULE
+    };
+
+    /// `rule` at `required`, named in `[rules]`.
+    fn required(rule: &'static RuleSpec) -> EnabledRule {
+        EnabledRule {
+            rule,
+            level: Level::Required,
+            on_trial: false,
+            reviewed: None,
+        }
+    }
+
+    /// The (path, rule) of each finding of `enabled` over `sources`, with `test_paths`.
+    fn found_in<'a>(
+        enabled: &[EnabledRule],
+        sources: &'a [Source],
+        test_paths: &TestPaths,
+    ) -> Vec<(&'a str, &'static str)> {
+        find(enabled, sources, test_paths, None, &[], &Aliases::default())
+            .expect("the patterns parse")
+            .findings
+            .iter()
+            .map(|finding| (finding.path, finding.rule.id))
+            .collect()
+    }
+
+    const SWALLOWS: &str = "fn f(r: Result<(), E>) {\n    r.ok();\n}\n";
+
+    #[test]
+    fn a_rule_that_skips_test_code_gives_no_finding_under_a_test_path_and_other_rules_still_run_there()
+     {
+        let sources = [
+            source("src/keys.rs", SWALLOWS),
+            source("src/tests.rs", SWALLOWS),
+            source("tests/keys.rs", SWALLOWS),
+        ];
+        let enabled = [required(&R1_THAT_SKIPS_TEST_CODE), required(&EARLIER_RULE)];
+
+        assert_eq!(
+            found_in(&enabled, &sources, &test_paths()),
+            [
+                ("src/keys.rs", "a-rule-that-sorts-first"),
+                ("src/keys.rs", "no-swallowed-error"),
+                ("src/tests.rs", "a-rule-that-sorts-first"),
+                ("tests/keys.rs", "a-rule-that-sorts-first"),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_rule_that_skips_test_code_follows_the_globs_that_the_repository_adds_and_drops() {
+        let sources = [
+            source("fixtures/keys.rs", SWALLOWS),
+            source("spec/keys.rs", SWALLOWS),
+            source("src/test/keys.rs", SWALLOWS),
+        ];
+        let paths = TestPaths::new(&["spec/**".to_owned()], &["**/fixtures/**".to_owned()])
+            .expect("the globs compile");
+
+        assert_eq!(
+            found_in(&[required(&R1_THAT_SKIPS_TEST_CODE)], &sources, &paths),
+            [("fixtures/keys.rs", "no-swallowed-error")]
+        );
+    }
+
+    #[test]
+    fn an_allow_for_a_rule_that_skips_test_code_in_a_file_under_a_test_path_suppresses_nothing() {
+        let sources = [source(
+            "src/test/keys.rs",
+            "fn f(r: Result<(), E>) {\n    // proctor: allow no-swallowed-error: the cache may miss\n    r.ok();\n}\n",
+        )];
+
+        assert_eq!(
+            found_in(
+                &[required(&R1_THAT_SKIPS_TEST_CODE)],
+                &sources,
+                &test_paths()
+            ),
+            [("src/test/keys.rs", "allow-suppresses-nothing")]
         );
     }
 
@@ -579,9 +692,16 @@ mod tests {
             },
         ];
 
-        let found = find(&enabled, &sources, None, &[], &Aliases::default())
-            .expect("the patterns parse")
-            .findings;
+        let found = find(
+            &enabled,
+            &sources,
+            &test_paths(),
+            None,
+            &[],
+            &Aliases::default(),
+        )
+        .expect("the patterns parse")
+        .findings;
 
         let order: Vec<(&str, usize, &str)> = found
             .iter()
@@ -647,12 +767,19 @@ mod tests {
         sources: &'a [Source],
         map: Option<&'a LayerMap>,
     ) -> Vec<(&'a str, Level)> {
-        find(enabled, sources, map, &[], &Aliases::default())
-            .expect("the rules run")
-            .findings
-            .iter()
-            .map(|finding| (finding.path, finding.level))
-            .collect()
+        find(
+            enabled,
+            sources,
+            &test_paths(),
+            map,
+            &[],
+            &Aliases::default(),
+        )
+        .expect("the rules run")
+        .findings
+        .iter()
+        .map(|finding| (finding.path, finding.level))
+        .collect()
     }
 
     #[test]

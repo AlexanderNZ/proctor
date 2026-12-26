@@ -25,6 +25,7 @@ pub const RULE: RuleSpec = RuleSpec {
         recommended: Level::Required,
         later_languages: &[],
     }),
+    skips_test_code: false,
     kind: RuleKind::Pattern(&[
         LanguagePattern {
             language: Language::Rust,

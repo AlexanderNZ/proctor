@@ -37,6 +37,7 @@ pub const RULE: RuleSpec = RuleSpec {
             edition: 4,
         }],
     }),
+    skips_test_code: false,
     kind: RuleKind::Boundary(Boundary {
         reads: Reads::Imports,
         judge,

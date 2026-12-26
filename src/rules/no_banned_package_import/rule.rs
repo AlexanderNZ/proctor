@@ -29,6 +29,7 @@ pub const RULE: RuleSpec = RuleSpec {
         recommended: Level::Required,
         later_languages: &[],
     }),
+    skips_test_code: false,
     kind: RuleKind::Boundary(Boundary {
         reads: Reads::PackageNames,
         judge,

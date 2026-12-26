@@ -27,6 +27,7 @@ pub const RULE: RuleSpec = RuleSpec {
         recommended: Level::ReportOnly,
         later_languages: &[],
     }),
+    skips_test_code: false,
     kind: RuleKind::Pattern(&[
         LanguagePattern {
             language: Language::Java,

@@ -145,6 +145,11 @@ pub struct RuleSpec {
     /// for a rule that is in no pack and is always on: the rules about `allow`
     /// comments (docs/design/packs.md, "What a pack is").
     pub membership: Option<Membership>,
+    /// True for a rule that does not run on a file under the test paths of the repository
+    /// (`crate::paths::TestPaths`). Other rules still run there. A boundary rule reads imports
+    /// across files and does not use it, so it never sets it: a test of the registry checks this
+    /// (docs/design/values-and-secrets.md, "Test code").
+    pub skips_test_code: bool,
     /// How the rule finds its findings.
     pub kind: RuleKind,
 }
@@ -475,6 +480,74 @@ mod tests {
             }
         }
         Ok(())
+    }
+
+    /// Why a registry and a default list of test paths break the rules of test code, or `Ok`
+    /// when they keep them: each glob of `defaults` compiles as a glob of `check.exclude` does,
+    /// so a bad default is a defect in proctor, and no boundary rule sets `skips_test_code`, as a
+    /// boundary rule reads imports across files and does not use it
+    /// (docs/design/values-and-secrets.md, § The work, ticket 1).
+    fn test_code_broken_by(registry: &[RuleSpec], defaults: &[&str]) -> Result<(), String> {
+        let defaults: Vec<String> = defaults.iter().map(|glob| (*glob).to_owned()).collect();
+        let _ = crate::paths::compile_globs("the default test paths", &defaults)?;
+        match registry
+            .iter()
+            .find(|rule| rule.skips_test_code && matches!(rule.kind, RuleKind::Boundary(_)))
+        {
+            Some(rule) => Err(format!(
+                "{} is a boundary rule and sets skips_test_code, which a boundary rule does not use",
+                rule.id
+            )),
+            None => Ok(()),
+        }
+    }
+
+    #[test]
+    fn the_registry_and_the_default_test_paths_keep_the_rules_of_test_code() {
+        assert_eq!(
+            test_code_broken_by(REGISTRY, crate::paths::DEFAULT_TEST_PATHS),
+            Ok(())
+        );
+    }
+
+    #[test]
+    fn a_boundary_rule_that_skips_test_code_breaks_the_check() {
+        let rules = [
+            no_swallowed_error::rule::RULE,
+            RuleSpec {
+                skips_test_code: true,
+                ..no_layer_cycle::rule::RULE
+            },
+        ];
+
+        assert_eq!(
+            test_code_broken_by(&rules, &["**/test/**"]),
+            Err(
+                "no-layer-cycle is a boundary rule and sets skips_test_code, which a boundary rule does not use"
+                    .to_owned()
+            )
+        );
+    }
+
+    #[test]
+    fn a_pattern_rule_that_skips_test_code_keeps_the_check() {
+        let rules = [RuleSpec {
+            skips_test_code: true,
+            ..no_swallowed_error::rule::RULE
+        }];
+
+        assert_eq!(test_code_broken_by(&rules, &["**/test/**"]), Ok(()));
+    }
+
+    #[test]
+    fn a_default_test_path_that_does_not_compile_breaks_the_check() {
+        for bad in ["**/[/**", "/tests/**", "../tests/**", ""] {
+            assert!(
+                test_code_broken_by(REGISTRY, &["**/test/**", bad])
+                    .is_err_and(|error| error.contains("the default test paths")),
+                "{bad:?}"
+            );
+        }
     }
 
     /// Why a registry breaks the rule of explanations, or `Ok` when it keeps it: for each
