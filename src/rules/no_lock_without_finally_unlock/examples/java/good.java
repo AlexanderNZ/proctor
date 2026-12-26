@@ -120,6 +120,16 @@ class Good {
         }
     }
 
+    // The `lock()` inside the body of a `try` with resources and a `finally`.
+    void lockInsideResources() throws Exception {
+        try (AutoCloseable scope = open()) {
+            lock.lock();
+            count++;
+        } finally {
+            lock.unlock();
+        }
+    }
+
     // Two locks, each with its own idiom.
     void twoLocks() {
         lock.lock();
