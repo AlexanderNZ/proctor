@@ -38,7 +38,7 @@ const GOOD_JAVA: &str = "src/rules/no_interrupt_swallow/examples/java/good.java"
 // The line and column of each finding that a copy of the `bad` example gives. Each pair was
 // worked out by hand from the marked lines of the example: the line of the marker, and the
 // column of the word `catch`, which the finding starts at.
-const BAD_JAVA_PLACES: [(usize, usize); 18] = [
+const BAD_JAVA_PLACES: [(usize, usize); 19] = [
     (14, 11),
     (22, 11),
     (32, 11),
@@ -57,6 +57,7 @@ const BAD_JAVA_PLACES: [(usize, usize); 18] = [
     (172, 19),
     (186, 11),
     (199, 19),
+    (216, 19),
 ];
 
 /// The concise line of C4 at `level`, at `line` and `column` in `path`.

@@ -209,3 +209,19 @@ class Plain {
         }
     }
 }
+
+// An initializer block of an anonymous class, in a method that does not restore the interrupt,
+// but whose block throws.
+class Gate {
+    void anonymousInitializer() {
+        Object holder = new Object() {
+            {
+                try {
+                    queue.take();
+                } catch (InterruptedException e) {
+                    throw new IllegalStateException(e);
+                }
+            }
+        };
+    }
+}

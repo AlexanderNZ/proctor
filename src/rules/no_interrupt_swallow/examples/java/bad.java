@@ -203,3 +203,20 @@ class Starter {
         }).start();
     }
 }
+
+// An initializer block of an anonymous class is not part of the method around it: the restore
+// in `anonymousInitializer` does not cover it.
+class Holder {
+    void anonymousInitializer() {
+        Thread.currentThread().interrupt();
+        Object holder = new Object() {
+            {
+                try {
+                    queue.take();
+                } catch (InterruptedException e) { // proctor: expect
+                    cleanup();
+                }
+            }
+        };
+    }
+}
