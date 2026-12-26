@@ -1,0 +1,66 @@
+# C7 no-async-void, in C#: a method or a local function that has the `async` modifier and
+# the return type `void`, and is not an event handler or an override. The words of a finding
+# are in rule.rs. The examples are the tests.
+#
+# The finding starts at the name of the method or the local function. A lambda has no written
+# return type, so it is not read. The two kinds of node name their return type with different
+# fields: `returns` for a method, `type` for a local function.
+rule:
+  kind: identifier
+  inside:
+    field: name
+    any:
+      - kind: method_declaration
+        all:
+          - has:
+              field: returns
+              kind: predefined_type
+              regex: '^void$'
+          - matches: async-and-not-exempt
+      - kind: local_function_statement
+        all:
+          - has:
+              field: type
+              kind: predefined_type
+              regex: '^void$'
+          - matches: async-and-not-exempt
+
+utils:
+  # The `async` modifier, and none of the two exemptions.
+  async-and-not-exempt:
+    all:
+      - has:
+          kind: modifier
+          regex: '^async$'
+      # An override: the base class fixes the signature.
+      - not:
+          has:
+            kind: modifier
+            regex: '^override$'
+      # An event handler.
+      - not:
+          has:
+            field: parameters
+            kind: parameter_list
+            matches: event-handler-parameters
+
+  # Exactly two parameters, and the type of the second ends in `EventArgs`, also with a `?`.
+  # `nthChild` counts the parameters only, so an attribute on a parameter does not move them.
+  event-handler-parameters:
+    all:
+      - has:
+          kind: parameter
+          nthChild:
+            position: 2
+            ofRule:
+              kind: parameter
+          has:
+            field: type
+            regex: 'EventArgs\??$'
+      - not:
+          has:
+            kind: parameter
+            nthChild:
+              position: 3
+              ofRule:
+                kind: parameter
