@@ -158,9 +158,19 @@ impl Language {
     }
 
     /// The call that `node` is the method word of, as the word `catch` of
-    /// `job.catch(..)`: a TypeScript node that sits directly in a member
-    /// expression that is the callee of a call. `None` for any other node, and
-    /// for a language whose call shape this does not know.
+    /// `job.catch(..)`:
+    ///
+    /// - TypeScript and TSX: a node that sits directly in a member expression
+    ///   that is the callee of a call;
+    /// - Java: the `name` of a `method_invocation`;
+    /// - C#: the `name` of a `member_access_expression` that is the `function`
+    ///   of an `invocation_expression`;
+    /// - Rust: the `field` of a `field_expression` that is the `function` of a
+    ///   `call_expression`.
+    ///
+    /// `None` for any other node, such as the receiver of a call or a member
+    /// that is read and not called (docs/design/data-access.md, "One read, one
+    /// finding").
     pub(crate) fn call_of_method_word<'r, D: Doc>(self, node: &Node<'r, D>) -> Option<Node<'r, D>> {
         match self {
             Self::TypeScript | Self::Tsx => node
@@ -168,7 +178,11 @@ impl Language {
                 .filter(|member| member.kind() == "member_expression")
                 .and_then(|member| member.parent())
                 .filter(|call| call.kind() == "call_expression"),
-            _ => None,
+            Self::Java => parent_through(node, "method_invocation", "name"),
+            Self::CSharp => parent_through(node, "member_access_expression", "name")
+                .and_then(|member| parent_through(&member, "invocation_expression", "function")),
+            Self::Rust => parent_through(node, "field_expression", "field")
+                .and_then(|field| parent_through(&field, "call_expression", "function")),
         }
     }
 
@@ -207,6 +221,16 @@ impl Language {
             Self::CSharp => SupportLang::CSharp,
         }
     }
+}
+
+/// The parent of `node` when the parent is of `kind` and holds `node` as its child `field`.
+fn parent_through<'r, D: Doc>(node: &Node<'r, D>, kind: &str, field: &str) -> Option<Node<'r, D>> {
+    node.parent().filter(|parent| {
+        parent.kind() == kind
+            && parent
+                .field(field)
+                .is_some_and(|child| child.node_id() == node.node_id())
+    })
 }
 
 #[cfg(test)]

@@ -328,6 +328,93 @@ mod tests {
         }
     }
 
+    /// The codes of the matches of `yaml` in `source`, with the fingerprint of the whole call.
+    fn call_codes(language: Language, yaml: &'static str, source: &str) -> Vec<String> {
+        LanguagePattern {
+            language,
+            yaml,
+            offending_code: OffendingCode::EnclosingCall,
+        }
+        .compile()
+        .unwrap()
+        .find(source)
+        .into_iter()
+        .map(|m| m.code)
+        .collect()
+    }
+
+    #[test]
+    fn a_java_method_name_fingerprints_the_whole_method_invocation_and_a_declared_name_or_receiver_does_not() {
+        // The method is named as the call is, so a name that is not the name of a method
+        // invocation is in the source too.
+        let source =
+            "class A { void findById() { orders.findById(id); int n = orders.size; } }\n";
+
+        let name = call_codes(
+            Language::Java,
+            "rule:\n  kind: identifier\n  regex: '^findById$'\n",
+            source,
+        );
+        let receiver = call_codes(
+            Language::Java,
+            "rule:\n  kind: identifier\n  regex: '^orders$'\n",
+            source,
+        );
+        let field = call_codes(
+            Language::Java,
+            "rule:\n  kind: identifier\n  regex: '^size$'\n",
+            source,
+        );
+
+        assert_eq!(name, ["findById", "orders.findById(id)"]);
+        assert_eq!(receiver, ["orders", "orders"]);
+        assert_eq!(field, ["size"]);
+    }
+
+    #[test]
+    fn a_csharp_member_name_fingerprints_the_whole_invocation_only_when_the_member_is_called() {
+        let source = "class A { void F() { orders.FindById(id); var n = orders.Count; Run(orders.Count); } }\n";
+
+        let called = call_codes(
+            Language::CSharp,
+            "rule:\n  kind: identifier\n  regex: '^FindById$'\n",
+            source,
+        );
+        let read = call_codes(
+            Language::CSharp,
+            "rule:\n  kind: identifier\n  regex: '^Count$'\n",
+            source,
+        );
+        let receiver = call_codes(
+            Language::CSharp,
+            "rule:\n  kind: identifier\n  regex: '^orders$'\n",
+            source,
+        );
+
+        assert_eq!(called, ["orders.FindById(id)"]);
+        assert_eq!(read, ["Count", "Count"]);
+        assert_eq!(receiver, ["orders", "orders", "orders"]);
+    }
+
+    #[test]
+    fn a_rust_method_name_fingerprints_the_whole_call_and_a_field_read_does_not() {
+        let source = "fn f() { pool.fetch_one(x); let n = pool.size; run(pool.size); }\n";
+
+        let called = call_codes(
+            Language::Rust,
+            "rule:\n  kind: field_identifier\n  regex: '^fetch_one$'\n",
+            source,
+        );
+        let read = call_codes(
+            Language::Rust,
+            "rule:\n  kind: field_identifier\n  regex: '^size$'\n",
+            source,
+        );
+
+        assert_eq!(called, ["pool.fetch_one(x)"]);
+        assert_eq!(read, ["size", "size"]);
+    }
+
     #[test]
     fn a_match_that_is_not_a_method_word_keeps_its_own_text_even_when_the_call_is_asked_for() {
         let source = "try { run(); } catch (e) {}\n";
