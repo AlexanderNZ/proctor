@@ -348,6 +348,13 @@ fn a_configuration_with_other_tables_and_no_packs_table_leaves_core_off() {
 }
 
 #[test]
+fn a_check_table_with_test_paths_and_drop_test_paths_does_not_stop_it() {
+    let config = "[check]\ntest-paths = [\"spec/**\"]\ndrop-test-paths = [\"**/fixtures/**\"]\n";
+
+    assert_eq!(packs_with(config), core_output("off"));
+}
+
+#[test]
 fn a_rule_named_in_rules_follows_the_level_of_a_pack_that_is_on() {
     let config = "[packs]\ncore = { level = \"required\", reviewed = 2 }\n\n[rules]\nno-endless-loop = \"required\"\n";
 
@@ -572,6 +579,8 @@ fn a_bad_check_table_stops_it_with_the_error_of_check_because_the_found_line_cou
         format!("{rules}\n[check]\nexlude = [\"x\"]\n"),
         format!("{rules}\n[check]\nexclude = \"not a list\"\n"),
         format!("{rules}\n[check]\nexclude = [\"[\"]\n"),
+        format!("{rules}\n[check]\ntest-paths = [\"[\"]\n"),
+        format!("{rules}\n[check]\ndrop-test-paths = [\"**/fixture/**\"]\n"),
         format!("check = 3\n\n{rules}"),
     ] {
         assert_stops_with_the_error_of_check(&config);

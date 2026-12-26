@@ -13,7 +13,7 @@ use crate::finding::Level;
 use crate::gate::{ActionClass, BrokenGate, Condition, Gate, GateId, Gates, Opener};
 use crate::language::Language;
 use crate::layers::{LAYERS_KEY, LayerMap};
-use crate::paths::ExcludedPaths;
+use crate::paths::{DROP_TEST_PATHS_KEY, ExcludedPaths, TEST_PATHS_KEY, TestPaths};
 use crate::rules::{PACKS, PackSpec, REGISTRY, RuleSpec};
 
 /// The environment variables that name a directory. Each is `None` when it is
@@ -134,6 +134,10 @@ const CHECK_KEY: &str = "check";
 
 /// The key of the `[check]` table that lists the files that `check` skips.
 const EXCLUDE_KEY: &str = "exclude";
+
+/// The keys of the `[check]` table. This is the one list of them: the check and the message of
+/// an unknown key both read it.
+const CHECK_KEYS: &[&str] = &[EXCLUDE_KEY, TEST_PATHS_KEY, DROP_TEST_PATHS_KEY];
 
 /// The top-level key of the table that switches packs on.
 const PACKS_KEY: &str = "packs";
@@ -345,6 +349,8 @@ pub struct CheckConfig {
     pub packs: Vec<PackSwitch>,
     /// The files that `check` skips.
     pub exclude: ExcludedPaths,
+    /// Where the test code is: a rule that skips test code does not run on these files.
+    pub test_paths: TestPaths,
     /// The layer map, or `None` when the file has no `[layers]` table. The boundary rules
     /// judge imports against it.
     pub layers: Option<LayerMap>,
@@ -382,10 +388,15 @@ impl std::error::Error for CheckConfigError {}
 pub fn check_config(repository_file: &Path) -> Result<CheckConfig, CheckConfigError> {
     let error = |message: String| config_error(repository_file, &message);
     let Some(table) = read_table(repository_file)? else {
+        let CheckTable {
+            exclude,
+            test_paths,
+        } = check_table(None).map_err(error)?;
         return Ok(CheckConfig {
             named: Vec::new(),
             packs: Vec::new(),
-            exclude: ExcludedPaths::none(),
+            exclude,
+            test_paths,
             layers: None,
         });
     };
@@ -393,7 +404,10 @@ pub fn check_config(repository_file: &Path) -> Result<CheckConfig, CheckConfigEr
         return Err(error(unknown_key_message(key, REPOSITORY_KEYS)));
     }
 
-    let exclude = excluded_paths(table.get(CHECK_KEY)).map_err(error)?;
+    let CheckTable {
+        exclude,
+        test_paths,
+    } = check_table(table.get(CHECK_KEY)).map_err(error)?;
     let named = named_rules(table.get(RULES_KEY)).map_err(error)?;
     let packs = pack_switches(table.get(PACKS_KEY)).map_err(error)?;
     let layers = table
@@ -405,6 +419,7 @@ pub fn check_config(repository_file: &Path) -> Result<CheckConfig, CheckConfigEr
         named,
         packs,
         exclude,
+        test_paths,
         layers,
     })
 }
@@ -493,7 +508,9 @@ pub fn pack_lines(repository_file: &Path) -> Result<PackLines, CheckConfigError>
 /// read or is not TOML, or when its `check` table is one that `check_config` refuses.
 pub fn check_exclude(repository_file: &Path) -> Result<ExcludedPaths, CheckConfigError> {
     let table = read_table(repository_file)?.unwrap_or_default();
-    excluded_paths(table.get(CHECK_KEY)).map_err(|message| config_error(repository_file, &message))
+    check_table(table.get(CHECK_KEY))
+        .map(|check| check.exclude)
+        .map_err(|message| config_error(repository_file, &message))
 }
 
 /// One [`PackStanding`] for each of `all_packs`, from the lines of the two tables and the
@@ -559,34 +576,56 @@ fn read_table(repository_file: &Path) -> Result<Option<toml::Table>, CheckConfig
         .map_err(|failure: toml::de::Error| config_error(repository_file, &failure.to_string()))
 }
 
-/// The files that the `[check]` table says to skip.
-fn excluded_paths(table: Option<&toml::Value>) -> Result<ExcludedPaths, String> {
-    let Some(table) = table else {
-        return Ok(ExcludedPaths::none());
+/// What the `[check]` table says.
+struct CheckTable {
+    /// The files that `check` skips.
+    exclude: ExcludedPaths,
+    /// Where the test code is.
+    test_paths: TestPaths,
+}
+
+/// Read the `[check]` table, or the defaults when there is none: no file is skipped, and the
+/// test paths are the default list.
+fn check_table(table: Option<&toml::Value>) -> Result<CheckTable, String> {
+    let empty = toml::Table::new();
+    let table = match table {
+        None => &empty,
+        Some(value) => value
+            .as_table()
+            .ok_or_else(|| "`check` must be a table: write `[check]`".to_owned())?,
     };
-    let Some(table) = table.as_table() else {
-        return Err("`check` must be a table: write `[check]`".to_owned());
-    };
-    if let Some(key) = table.keys().find(|key| key.as_str() != EXCLUDE_KEY) {
+    if let Some(key) = table.keys().find(|key| !CHECK_KEYS.contains(&key.as_str())) {
+        let keys: Vec<String> = CHECK_KEYS.iter().map(|key| format!("`{key}`")).collect();
         return Err(format!(
-            "check.{key}: unknown key; the table holds `{EXCLUDE_KEY}`"
+            "check.{key}: unknown key; the table holds {}",
+            word_list(&keys)
         ));
     }
-    let Some(exclude) = table.get(EXCLUDE_KEY) else {
-        return Ok(ExcludedPaths::none());
+    let exclude = ExcludedPaths::try_from(globs(table, EXCLUDE_KEY)?)?;
+    let test_paths = TestPaths::new(
+        &globs(table, TEST_PATHS_KEY)?,
+        &globs(table, DROP_TEST_PATHS_KEY)?,
+    )?;
+    Ok(CheckTable {
+        exclude,
+        test_paths,
+    })
+}
+
+/// The globs of `key` in the `[check]` table: none when the key is missing.
+fn globs(table: &toml::Table, key: &str) -> Result<Vec<String>, String> {
+    let Some(value) = table.get(key) else {
+        return Ok(Vec::new());
     };
-    let globs: Option<Vec<String>> = exclude.as_array().and_then(|globs| {
-        globs
-            .iter()
-            .map(|glob| glob.as_str().map(str::to_owned))
-            .collect()
-    });
-    let Some(globs) = globs else {
-        return Err(format!(
-            "check.{EXCLUDE_KEY}: must be a list of globs, each one text"
-        ));
-    };
-    ExcludedPaths::try_from(globs)
+    value
+        .as_array()
+        .and_then(|globs| {
+            globs
+                .iter()
+                .map(|glob| glob.as_str().map(str::to_owned))
+                .collect()
+        })
+        .ok_or_else(|| format!("check.{key}: must be a list of globs, each one text"))
 }
 
 /// The level word that turns a rule off. `off` is not a [`Level`]: a rule that

@@ -410,6 +410,133 @@ fn an_unknown_key_in_the_check_table_exits_2_and_names_it() {
 }
 
 #[test]
+fn the_unknown_key_error_of_the_check_table_lists_the_keys_of_the_test_paths() {
+    let repo = Repo::with_config("[check]\ntest-path = [\"spec/**\"]\n");
+
+    let output = repo.check(&[]);
+
+    assert_eq!(output.status.code(), Some(2));
+    let message = stderr(&output);
+    assert!(
+        message.contains(
+            "check.test-path: unknown key; the table holds `exclude`, `test-paths` and `drop-test-paths`"
+        ),
+        "{message}"
+    );
+}
+
+#[test]
+fn a_drop_test_paths_glob_that_is_not_in_the_default_list_exits_2_and_names_the_key_and_the_glob() {
+    // `**/fixture/**` is a typo of the default glob `**/fixtures/**`: it must not leave the
+    // default glob in place with no word.
+    let repo = Repo::with_config(&format!(
+        "[rules]\n{R1_REQUIRED}\n\n[check]\ndrop-test-paths = [\"**/fixture/**\"]\n"
+    ));
+    repo.track("src/lib.rs", SWALLOWS);
+
+    let output = repo.check(&[]);
+
+    assert_eq!(output.status.code(), Some(2));
+    assert_eq!(stdout(&output), "");
+    let message = stderr(&output);
+    assert!(
+        message.contains("config.toml")
+            && message.contains("check.drop-test-paths")
+            && message.contains("\"**/fixture/**\"")
+            && message.contains("is not in the default test paths"),
+        "{message}"
+    );
+}
+
+#[test]
+fn a_test_paths_or_drop_test_paths_glob_that_does_not_parse_exits_2_and_names_the_key() {
+    for key in ["test-paths", "drop-test-paths"] {
+        let repo = Repo::with_config(&format!("[check]\n{key} = [\"src/[\"]\n"));
+
+        let output = repo.check(&[]);
+
+        assert_eq!(output.status.code(), Some(2), "{key}");
+        let message = stderr(&output);
+        assert!(
+            message.contains("config.toml") && message.contains(&format!("`check.{key}`")),
+            "{key}: {message}"
+        );
+    }
+}
+
+#[test]
+fn a_test_paths_glob_that_leaves_the_repository_exits_2_and_names_the_key() {
+    let repo = Repo::with_config("[check]\ntest-paths = [\"../spec/**\"]\n");
+
+    let output = repo.check(&[]);
+
+    assert_eq!(output.status.code(), Some(2));
+    assert!(
+        stderr(&output).contains("`check.test-paths` holds the glob \"../spec/**\""),
+        "{}",
+        stderr(&output)
+    );
+}
+
+#[test]
+fn a_test_paths_or_drop_test_paths_that_is_not_a_list_of_text_exits_2_and_names_the_key() {
+    for (key, value) in [
+        ("test-paths", "\"spec/**\""),
+        ("drop-test-paths", "[\"**/fixtures/**\", 3]"),
+    ] {
+        let repo = Repo::with_config(&format!("[check]\n{key} = {value}\n"));
+
+        let output = repo.check(&[]);
+
+        assert_eq!(output.status.code(), Some(2), "{key}");
+        let message = stderr(&output);
+        assert!(
+            message.contains(&format!(
+                "check.{key}: must be a list of globs, each one text"
+            )),
+            "{key}: {message}"
+        );
+    }
+}
+
+#[test]
+fn test_paths_and_drop_test_paths_that_proctor_accepts_change_no_finding_of_a_rule_that_reads_test_code()
+ {
+    // R1 does not skip test code, so a file under a default test path, under an added one and
+    // under a dropped one each gives its finding, with each valid form of the two keys.
+    for check in [
+        "[check]\ntest-paths = []\ndrop-test-paths = []\n",
+        "[check]\ntest-paths = [\"spec/**\"]\ndrop-test-paths = [\"**/fixtures/**\"]\n",
+        "[check]\ntest-paths = [\"./spec/**\"]\ndrop-test-paths = [\"./**/fixtures/**\", \"**/e2e/**\"]\n",
+    ] {
+        let repo = Repo::with_config(&format!("[rules]\n{R1_REQUIRED}\n\n{check}"));
+        repo.track("fixtures/a.rs", SWALLOWS);
+        repo.track("spec/a.rs", SWALLOWS);
+        repo.track("src/main.rs", SWALLOWS);
+        repo.track("src/test/a.rs", SWALLOWS);
+
+        let output = repo.check(&["--format", "concise"]);
+
+        assert_eq!(
+            output.status.code(),
+            Some(1),
+            "{check}: {}",
+            stderr(&output)
+        );
+        let findings = stdout(&output);
+        let paths: Vec<&str> = findings
+            .lines()
+            .map(|line| line.split(':').next().unwrap_or_default())
+            .collect();
+        assert_eq!(
+            paths,
+            ["fixtures/a.rs", "spec/a.rs", "src/main.rs", "src/test/a.rs"],
+            "{check}"
+        );
+    }
+}
+
+#[test]
 fn a_configuration_with_an_unknown_top_level_key_exits_2() {
     let repo = Repo::with_config("[surprise]\nkey = 1\n");
 
