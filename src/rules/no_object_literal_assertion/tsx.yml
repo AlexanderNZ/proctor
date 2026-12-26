@@ -1,0 +1,26 @@
+# C13 no-object-literal-assertion, in TSX: an object literal, or an array literal with an element,
+# that `as` asserts to a type. The words of a finding are in rule.rs. The examples are the tests.
+# This is typescript.yml without `type_assertion`: the TSX grammar has no such kind, because
+# `<T>x` is a JSX tag there.
+rule:
+  any:
+    - kind: object
+    - kind: array
+      has:
+        nthChild:
+          position: 1
+          ofRule:
+            not:
+              kind: comment
+  inside:
+    stopBy:
+      not:
+        kind: parenthesized_expression
+    kind: as_expression
+    not:
+      any:
+        - has:
+            kind: predefined_type
+            regex: ^unknown$
+        - has:
+            regex: ^const$

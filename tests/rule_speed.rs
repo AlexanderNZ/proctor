@@ -265,6 +265,57 @@ fn typescript_unit(index: usize, flagged: bool, jsx: bool) -> String {
     }
     text.push_str(&typescript_wrapper_unit(index, flagged));
     text.push_str(&typescript_return_type_unit(index, flagged));
+    text.push_str(&typescript_literal_unit(index, flagged, jsx));
+    text
+}
+
+/// Object and array literals, for C13 `no-object-literal-assertion`. The near misses are literals
+/// that nothing asserts (a call argument, a nested literal, a property value, a variable with a
+/// type annotation, `satisfies`), literals that `as const` or `as unknown` covers, and an empty
+/// array, each many times, and a long array literal of many elements that is a near miss or is
+/// asserted, so the check of the first element runs on long lists. The literals sit in deep
+/// parentheses too, so the search up from a literal runs through many levels. When `flagged`, the
+/// unit also holds literals that `as` asserts: objects, arrays, parenthesized literals and, in a
+/// TypeScript file, the angle-bracket form.
+fn typescript_literal_unit(index: usize, flagged: bool, jsx: bool) -> String {
+    let long_list = (0..300)
+        .map(|element| format!("{{ id: {element}, tag: \"t{element}\" }}"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let mut text = format!("export const rows{index}: Row[] = [{long_list}];\n\n");
+    write!(
+        text,
+        "export const frozen{index} = [{long_list}] as const;\n\nexport const hidden{index} = [{long_list}] as unknown;\n\nexport const sealed{index} = ((((({{ id: 1 }})))) as const;\n\n"
+    )
+    .unwrap();
+    for member in 0..60 {
+        write!(
+            text,
+            "export const order{index}x{member} = {{ id: {member}, lines: [{{ sku: \"a\" }}, {{ sku: \"b\" }}], meta: {{ deep: {{ deeper: [1, 2, 3] }} }} }};\n\nexport const typed{index}x{member}: Order = {{ id: {member}, lines: [] }};\n\nexport const checked{index}x{member} = {{ id: {member} }} satisfies Order;\n\nexport const modes{index}x{member} = {{ fast: {member}, slow: [1, 2] }} as const;\n\nexport const none{index}x{member} = [] as string[];\n\nexport const sent{index}x{member} = send({{ id: {member} }}, [1, 2, {member}]) as Order;\n\n"
+        )
+        .unwrap();
+    }
+    if flagged {
+        write!(
+            text,
+            "export const bigList{index} = [{long_list}] as Row[];\n\nexport const wrapped{index} = ((((({{ id: 1 }})))) as Order;\n\n"
+        )
+        .unwrap();
+        for member in 0..20 {
+            write!(
+                text,
+                "export const flagged{index}x{member} = {{ id: {member}, lines: [{{ sku: \"a\" }}] }} as Order;\n\nexport const list{index}x{member} = [1, 2, {member}] as Item[];\n\nexport const empty{index}x{member} = {{}} as Order;\n\nexport const twice{index}x{member} = ({{ id: {member} }}) as Order;\n\n"
+            )
+            .unwrap();
+            if !jsx {
+                write!(
+                    text,
+                    "export const angle{index}x{member} = <Order>{{ id: {member} }};\n\n"
+                )
+                .unwrap();
+            }
+        }
+    }
     text
 }
 
