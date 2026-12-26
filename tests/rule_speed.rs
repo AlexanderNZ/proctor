@@ -3,7 +3,7 @@
 //! user's repository. F7 once took 66 of 69 seconds on a large monorepo, and no test noticed.
 //!
 //! For each language, the test writes one large generated file. The file holds the shapes that the
-//! rules read: imports, calls, `try` and `catch`, loops, `wait` calls, lazy fields behind `synchronized` blocks, `catch` of an interrupt in long methods, `lock()` statements in a file that imports a lock, functions with a flag argument and calls
+//! rules read: imports, calls, `try` and `catch`, loops, `wait` calls, lazy fields behind `synchronized` blocks, `catch` of an interrupt in long methods, `lock()` statements in a file that imports a lock, classes with many members and an `equals` method, functions with a flag argument and calls
 //! that pause. Then it runs `proctor check` with one rule on, for each rule that has a pattern in
 //! that language, and compares the time of each rule with the median time of the rules on the same
 //! file. The rules come from the registry and the languages from the rule's own list, so a rule or
@@ -199,10 +199,43 @@ fn java_lock_unit(index: usize, flagged: bool) -> String {
     text
 }
 
+/// A Java class with many members and many `equals` methods, for C6 `no-equals-without-hashcode`.
+/// The `equals` that has a parameter of type `Object` and a body makes the rule search the whole
+/// class body for `hashCode()`, and `hashCode()` is the last member, so the search reads every
+/// member before it finds the method. The near misses are the overloads of `equals` and an
+/// abstract `equals` in a nested class, which the rule ends at an earlier test. When `flagged`,
+/// the class also holds a nested class with `equals` and a `hashCode` that takes a parameter,
+/// which is not the `hashCode` of `Object`.
+fn java_equals_unit(index: usize, flagged: bool) -> String {
+    let mut text = format!("class Value{index} {{\n    private final int number = {index};\n\n");
+    for member in 0..40 {
+        write!(
+            text,
+            "    int member{member}(int step) {{\n        return step + number + {member};\n    }}\n\n    boolean equals(Value{index} other{member}) {{\n        return other{member} != null;\n    }}\n\n"
+        )
+        .unwrap();
+    }
+    write!(
+        text,
+        "    abstract static class Base{index} {{\n        public abstract boolean equals(Object other);\n    }}\n\n    @Override\n    public boolean equals(Object other) {{\n        return other instanceof Value{index} v && v.number == number;\n    }}\n\n    @Override\n    public int hashCode() {{\n        return number;\n    }}\n"
+    )
+    .unwrap();
+    if flagged {
+        write!(
+            text,
+            "\n    static class Seeded{index} {{\n        @Override\n        public boolean equals(Object other) {{\n            return other instanceof Seeded{index};\n        }}\n\n        public int hashCode(int seed) {{\n            return seed;\n        }}\n    }}\n"
+        )
+        .unwrap();
+    }
+    text.push_str("}\n\n");
+    text
+}
+
 fn java_unit(index: usize, flagged: bool) -> String {
     let mut text = java_lazy_unit(index, flagged);
     text.push_str(&java_interrupt_unit(index, flagged));
     text.push_str(&java_lock_unit(index, flagged));
+    text.push_str(&java_equals_unit(index, flagged));
     write!(
         text,
         "class Step{index} {{\n    String run(Path path) {{\n        String value = compute({index});\n        render(value, path);\n        log(\"step {index}\");\n        try {{\n            Files.delete(path);\n        }} catch (IOException e) {{\n            handle(e);\n        }}\n        for (int attempt = 0; attempt < 3; attempt++) {{\n            retry(attempt);\n        }}\n        synchronized (this) {{\n            while (!ready({index})) {{\n                wait();\n            }}\n        }}\n        return value;\n    }}\n}}\n\n"

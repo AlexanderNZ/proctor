@@ -305,14 +305,14 @@ fn double_checked_locking_in_a_csharp_or_typescript_file_is_no_finding_because_t
 }
 
 // The trial of a rule that joined `core` at edition 4. C4 `no-interrupt-swallow` (edition 5) and
-// C5 `no-lock-without-finally-unlock` (edition 6) joined later, so they are on trial beside C3
-// until `reviewed` is 6.
+// C5 `no-lock-without-finally-unlock` (edition 6) and C6 `no-equals-without-hashcode` (edition 7)
+// joined later, so they are on trial beside C3 until `reviewed` is 7.
 
-/// The note when a `[rules]` line has taken C3 out of the trial: C4 and C5 are on trial.
-const TRIAL_NOTE_C4_AND_C5: &str = "proctor: core is at edition 6 and you reviewed edition 3. On trial, running report-only: no-interrupt-swallow, no-lock-without-finally-unlock. See its findings with `proctor check --include-report-only`, then set packs.core.reviewed = 6\n";
+/// The note when a `[rules]` line has taken C3 out of the trial: C4, C5 and C6 are on trial.
+const TRIAL_NOTE_C4_TO_C6: &str = "proctor: core is at edition 7 and you reviewed edition 3. On trial, running report-only: no-interrupt-swallow, no-lock-without-finally-unlock, no-equals-without-hashcode. See its findings with `proctor check --include-report-only`, then set packs.core.reviewed = 7\n";
 
-/// The note when `reviewed` is 3: C3, C4 and C5 are on trial, and `reviewed` moves to 6.
-const TRIAL_NOTE: &str = "proctor: core is at edition 6 and you reviewed edition 3. On trial, running report-only: no-unsafe-double-checked-locking, no-interrupt-swallow, no-lock-without-finally-unlock. See its findings with `proctor check --include-report-only`, then set packs.core.reviewed = 6\n";
+/// The note when `reviewed` is 3: C3 to C6 are on trial, and `reviewed` moves to 7.
+const TRIAL_NOTE: &str = "proctor: core is at edition 7 and you reviewed edition 3. On trial, running report-only: no-unsafe-double-checked-locking, no-interrupt-swallow, no-lock-without-finally-unlock, no-equals-without-hashcode. See its findings with `proctor check --include-report-only`, then set packs.core.reviewed = 7\n";
 
 #[test]
 fn with_core_reviewed_at_3_the_lock_is_not_printed_the_note_names_the_rule_and_include_report_only_prints_it()
@@ -336,8 +336,8 @@ fn with_core_reviewed_at_3_the_lock_is_not_printed_the_note_names_the_rule_and_i
 }
 
 #[test]
-fn with_core_reviewed_at_6_the_lock_is_a_finding_at_the_level_of_the_pack_and_there_is_no_note() {
-    let repo = Repo::with_core_reviewed(6, "");
+fn with_core_reviewed_at_7_the_lock_is_a_finding_at_the_level_of_the_pack_and_there_is_no_note() {
+    let repo = Repo::with_core_reviewed(7, "");
     repo.track("src/Registry.java", LAZY_IN_JAVA);
 
     let output = repo.check(&[]);
@@ -362,7 +362,7 @@ fn a_rules_line_beats_the_trial_and_the_note_stops_listing_the_rule() {
         stdout(&output),
         concise_at("required", "src/Registry.java", &LAZY_PLACE)
     );
-    assert_eq!(notes(&output), TRIAL_NOTE_C4_AND_C5);
+    assert_eq!(notes(&output), TRIAL_NOTE_C4_TO_C6);
 }
 
 #[test]
@@ -403,7 +403,7 @@ fn the_first_committable_java_file_puts_the_rule_on_trial_on_the_next_run() {
     );
     assert!(
         stdout(&packs).contains(
-            "  here: on, level required, reviewed 3; on trial: no-unsafe-double-checked-locking, no-interrupt-swallow, no-lock-without-finally-unlock\n"
+            "  here: on, level required, reviewed 3; on trial: no-unsafe-double-checked-locking, no-interrupt-swallow, no-lock-without-finally-unlock, no-equals-without-hashcode\n"
         ),
         "{}",
         stdout(&packs)
@@ -449,7 +449,7 @@ fn explain_prints_the_pack_edition_level_and_language_and_names_each_language_it
 fn explain_core_lists_the_rule_at_edition_4_with_its_language() {
     let text = explain("core");
 
-    assert!(text.starts_with("core (edition 6): "), "{text}");
+    assert!(text.starts_with("core (edition 7): "), "{text}");
     assert!(
         text.contains(
             "  C3 no-unsafe-double-checked-locking: recommended level required, edition 4; languages: Java\n"

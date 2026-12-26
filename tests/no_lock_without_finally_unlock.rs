@@ -421,8 +421,11 @@ fn a_monitor_enter_in_a_csharp_file_is_no_finding_because_the_rule_has_no_patter
 
 // The trial of a rule that joined `core` at edition 6.
 
-/// The note when `reviewed` is 5: C5 is on trial alone, and `reviewed` moves to 6.
-const TRIAL_NOTE: &str = "proctor: core is at edition 6 and you reviewed edition 5. On trial, running report-only: no-lock-without-finally-unlock. See its findings with `proctor check --include-report-only`, then set packs.core.reviewed = 6\n";
+/// The note when `reviewed` is 5: C5 and C6 are on trial, and `reviewed` moves to 7.
+const TRIAL_NOTE: &str = "proctor: core is at edition 7 and you reviewed edition 5. On trial, running report-only: no-lock-without-finally-unlock, no-equals-without-hashcode. See its findings with `proctor check --include-report-only`, then set packs.core.reviewed = 7\n";
+
+/// The note when a `[rules]` line has taken C5 out of the trial: C6 is on trial alone.
+const TRIAL_NOTE_C6_ONLY: &str = "proctor: core is at edition 7 and you reviewed edition 5. On trial, running report-only: no-equals-without-hashcode. See its findings with `proctor check --include-report-only`, then set packs.core.reviewed = 7\n";
 
 #[test]
 fn with_core_reviewed_at_5_the_lock_is_not_printed_the_note_names_the_rule_and_include_report_only_prints_it()
@@ -446,8 +449,8 @@ fn with_core_reviewed_at_5_the_lock_is_not_printed_the_note_names_the_rule_and_i
 }
 
 #[test]
-fn with_core_reviewed_at_6_the_lock_is_a_finding_at_the_level_of_the_pack_and_there_is_no_note() {
-    let repo = Repo::with_core_reviewed(6, "");
+fn with_core_reviewed_at_7_the_lock_is_a_finding_at_the_level_of_the_pack_and_there_is_no_note() {
+    let repo = Repo::with_core_reviewed(7, "");
     repo.track("src/Counter.java", UNGUARDED);
 
     let output = repo.check(&[]);
@@ -472,7 +475,7 @@ fn a_rules_line_beats_the_trial_and_the_note_stops_listing_the_rule() {
         stdout(&output),
         c5_line("required", "src/Counter.java", 8, 14)
     );
-    assert_eq!(notes(&output), "");
+    assert_eq!(notes(&output), TRIAL_NOTE_C6_ONLY);
 }
 
 #[test]
@@ -513,7 +516,7 @@ fn the_first_committable_java_file_puts_the_rule_on_trial_on_the_next_run() {
     );
     assert!(
         stdout(&packs).contains(
-            "  here: on, level required, reviewed 5; on trial: no-lock-without-finally-unlock\n"
+            "  here: on, level required, reviewed 5; on trial: no-lock-without-finally-unlock, no-equals-without-hashcode\n"
         ),
         "{}",
         stdout(&packs)
@@ -559,9 +562,9 @@ fn explain_prints_the_pack_edition_level_and_language_and_names_each_language_it
 fn explain_core_lists_the_rule_at_edition_6_with_its_language() {
     let text = explain("core");
 
-    assert!(text.starts_with("core (edition 6): "), "{text}");
+    assert!(text.starts_with("core (edition 7): "), "{text}");
     assert!(
-        text.ends_with(
+        text.contains(
             "  C5 no-lock-without-finally-unlock: recommended level required, edition 6; languages: Java\n"
         ),
         "{text}"

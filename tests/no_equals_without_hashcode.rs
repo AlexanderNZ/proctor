@@ -23,8 +23,7 @@ use assert_fs::prelude::*;
 
 const C6_REQUIRED: &str = "no-equals-without-hashcode = \"required\"";
 
-const MESSAGE: &str =
-    "this type overrides `equals` but not `hashCode`, so equal objects can have different hash codes";
+const MESSAGE: &str = "this type overrides `equals` but not `hashCode`, so equal objects can have different hash codes";
 const FIX: &str = "override `hashCode` from the same fields that `equals` compares";
 
 const BAD_JAVA: &str = "src/rules/no_equals_without_hashcode/examples/java/bad.java";
@@ -192,14 +191,24 @@ fn check_java(source: &str) -> Output {
 /// Assert that `source` gives no finding.
 fn assert_clean(source: &str) {
     let output = check_java(source);
-    assert_eq!(output.status.code(), Some(0), "{source}\n{}", stdout(&output));
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "{source}\n{}",
+        stdout(&output)
+    );
     assert_eq!(stdout(&output), "", "{source}");
 }
 
 /// Assert that `source` gives one finding, at `line` and `column`.
 fn assert_one_finding(source: &str, line: usize, column: usize) {
     let output = check_java(source);
-    assert_eq!(output.status.code(), Some(1), "{source}\n{}", stderr(&output));
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "{source}\n{}",
+        stderr(&output)
+    );
     assert_eq!(
         stdout(&output),
         c6_line("required", "src/Order.java", line, column),
@@ -309,7 +318,11 @@ fn a_record_with_both_methods_gives_no_finding() {
 
 #[test]
 fn a_final_parameter_and_a_full_name_of_object_are_the_same_parameter() {
-    for parameter in ["final Object other", "java.lang.Object other", "@Nullable Object other"] {
+    for parameter in [
+        "final Object other",
+        "java.lang.Object other",
+        "@Nullable Object other",
+    ] {
         assert_one_finding(
             &format!(
                 "class Order {{\n    public boolean equals({parameter}) {{\n        return true;\n    }}\n}}\n"
@@ -331,7 +344,12 @@ fn an_overload_with_another_parameter_type_gives_no_finding() {
 
 #[test]
 fn a_method_named_equals_with_no_parameter_or_two_or_a_varargs_gives_no_finding() {
-    for parameters in ["", "Object a, Object b", "Object... others", "Object a, Object... rest"] {
+    for parameters in [
+        "",
+        "Object a, Object b",
+        "Object... others",
+        "Object a, Object... rest",
+    ] {
         assert_clean(&format!(
             "class Order {{\n    public boolean equals({parameters}) {{\n        return true;\n    }}\n}}\n"
         ));

@@ -778,6 +778,16 @@ const ONE_FINDING_SARIF: &str = r#"{
             },
             {
               "help": {
+                "markdown": "@explain:no-equals-without-hashcode@",
+                "text": "@explain:no-equals-without-hashcode@"
+              },
+              "id": "no-equals-without-hashcode",
+              "shortDescription": {
+                "text": "a class that overrides `equals` without `hashCode` breaks every hash-based collection"
+              }
+            },
+            {
+              "help": {
                 "markdown": "@explain:no-undeclared-layer-import@",
                 "text": "@explain:no-undeclared-layer-import@"
               },
