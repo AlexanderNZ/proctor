@@ -24,11 +24,13 @@ use assert_fs::prelude::*;
 const C4_REQUIRED: &str = "no-interrupt-swallow = \"required\"";
 const R1_REQUIRED: &str = "no-swallowed-error = \"required\"";
 
-const MESSAGE: &str = "this `catch` swallows the interrupt, so the code that asked this thread to stop can't see it";
+const MESSAGE: &str =
+    "this `catch` swallows the interrupt, so the code that asked this thread to stop can't see it";
 const FIX: &str = "call `Thread.currentThread().interrupt()` in the `catch`, or rethrow";
 
 const R1_MESSAGE: &str = "the error is dropped, not handled";
-const R1_FIX: &str = "handle the error, pass it to the caller, or say in code why it's safe to ignore";
+const R1_FIX: &str =
+    "handle the error, pass it to the caller, or say in code why it's safe to ignore";
 
 const BAD_JAVA: &str = "src/rules/no_interrupt_swallow/examples/java/bad.java";
 const GOOD_JAVA: &str = "src/rules/no_interrupt_swallow/examples/java/good.java";
@@ -240,9 +242,7 @@ fn the_agent_format_gives_the_agent_words_of_the_rule() {
         "{text}"
     );
     assert!(
-        text.contains(
-            "call `Thread.currentThread().interrupt()` in the `catch`, or rethrow it"
-        ),
+        text.contains("call `Thread.currentThread().interrupt()` in the `catch`, or rethrow it"),
         "{text}"
     );
     assert!(text.contains("src/Job.java:6"), "{text}");
@@ -283,10 +283,7 @@ fn an_allow_that_names_r1_covers_r1_only_and_the_c4_finding_stays() {
     let output = repo.check(&[]);
 
     assert_eq!(output.status.code(), Some(1));
-    assert_eq!(
-        stdout(&output),
-        c4_line("required", "src/Job.java", 6, 11)
-    );
+    assert_eq!(stdout(&output), c4_line("required", "src/Job.java", 6, 11));
 }
 
 #[test]
@@ -393,10 +390,7 @@ fn with_core_reviewed_at_4_the_catch_is_not_printed_the_note_names_the_rule_and_
     assert_eq!(stdout(&quiet), "");
     assert_eq!(notes(&quiet), TRIAL_NOTE);
     assert_eq!(loud.status.code(), Some(0));
-    assert_eq!(
-        stdout(&loud),
-        c4_line("report-only", "src/Job.java", 6, 11)
-    );
+    assert_eq!(stdout(&loud), c4_line("report-only", "src/Job.java", 6, 11));
     assert_eq!(notes(&loud), TRIAL_NOTE);
     assert_eq!(repo.logged_findings().len(), 2);
 }
@@ -462,7 +456,8 @@ fn the_first_committable_java_file_puts_the_rule_on_trial_on_the_next_run() {
         c4_line("report-only", "src/Job.java", 6, 11)
     );
     assert!(
-        stdout(&packs).contains("  here: on, level required, reviewed 4; on trial: no-interrupt-swallow\n"),
+        stdout(&packs)
+            .contains("  here: on, level required, reviewed 4; on trial: no-interrupt-swallow\n"),
         "{}",
         stdout(&packs)
     );

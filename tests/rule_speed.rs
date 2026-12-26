@@ -140,7 +140,11 @@ fn java_lazy_unit(index: usize, flagged: bool) -> String {
 fn java_interrupt_unit(index: usize, flagged: bool) -> String {
     let mut text = format!("class Waiter{index} {{\n");
     for method in 0..3 {
-        write!(text, "    void run{method}() {{\n        boolean interrupted = false;\n").unwrap();
+        write!(
+            text,
+            "    void run{method}() {{\n        boolean interrupted = false;\n"
+        )
+        .unwrap();
         for step in 0..10 {
             write!(
                 text,
