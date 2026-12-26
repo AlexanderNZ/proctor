@@ -1,0 +1,178 @@
+# D1 no-query-in-loop, in Java: a database read inside the body of a loop, or inside a lambda or a
+# method reference passed to a method that iterates. The words of a finding are in rule.rs. The
+# examples are the tests (docs/design/data-access.md, "D1 `no-query-in-loop`").
+#
+# This edition reads mark 3, a repository read: a read method called on a field whose declared
+# type is named like a repository. The field names come from `imported.names`, once for each
+# file, and `imported.uses` matches a read on one of them. Mark 2, the read calls of the database
+# libraries, comes in a later ticket of the design, in `rule`. Until then `rule` matches no node:
+# no identifier has text that the regex `[^\s\S]` matches.
+#
+# A finding starts at the name of the read method, and its fingerprint holds the whole call
+# (`OffendingCode::EnclosingCall`). A method reference has no call, so its finding starts at the
+# reference and its fingerprint is the reference.
+rule:
+  kind: identifier
+  regex: '[^\s\S]'
+
+imported:
+  # The name of a field whose type is named like a repository: `private final OrderRepository
+  # orders;`. A parameter and a local of that type are not fields, so they are not read.
+  names:
+    kind: identifier
+    inside:
+      field: name
+      kind: variable_declarator
+      inside:
+        field: declarator
+        kind: field_declaration
+        has:
+          field: type
+          matches: repository-type
+  uses:
+    any:
+      # `orders.findById(id)` and `this.orders.findById(id)`, at the name of the method.
+      - all:
+          - kind: identifier
+          - matches: read-method
+          - inside:
+              field: name
+              kind: method_invocation
+              all:
+                - has:
+                    field: object
+                    matches: field-reference
+                - not:
+                    matches: page-read
+                - not:
+                    matches: stub
+          - matches: in-a-loop
+      # `orders::findById`, passed to a method that iterates.
+      - all:
+          - kind: method_reference
+          - has:
+              nthChild: 1
+              matches: field-reference
+          - has:
+              nthChild:
+                position: 1
+                reverse: true
+              matches: read-method
+          - matches: iterating-argument
+
+utils:
+  # A type named like a repository: `<Prefix>Repository`, `<Prefix>Repo` or `<Prefix>Dao`, with a
+  # prefix that starts with a letter, with or without type arguments and a package; or
+  # `Repository<..>` and `IRepository<..>` with type arguments. A bare `Repository` is not one.
+  repository-type:
+    regex: '^(?:[\w.]+\.)?(?:[A-Za-z]\w*(?:Repository|Repo|Dao)(?:<[\s\S]*>)?|I?Repository<[\s\S]+>)$'
+
+  # A method name that reads: it starts with one of the read words, in any letter case, or with
+  # `get` and then `All` or a `By` later. `getReference..` returns a proxy with no query.
+  read-method:
+    all:
+      - any:
+          - regex: '^(?i:find|fetch|load|read|query|search|list|stream|count|exists)'
+          - regex: '^(?i:get)(?:(?i:all)|\w*By)'
+      - not:
+          regex: '^(?i:getreference)'
+
+  # The receiver of a repository read: the field's name, alone or after `this.`. It captures the
+  # name as `$NAME`, which must be one of `imported.names`.
+  field-reference:
+    any:
+      - kind: identifier
+        pattern: $NAME
+      - kind: field_access
+        all:
+          - has:
+              field: object
+              kind: this
+          - has:
+              field: field
+              pattern: $NAME
+
+  # A read that asks for one page: an argument is `PageRequest.of(..)` (Spring Data).
+  page-read:
+    has:
+      field: arguments
+      has:
+        kind: method_invocation
+        all:
+          - has:
+              field: object
+              regex: '^PageRequest$'
+          - has:
+              field: name
+              regex: '^of$'
+
+  # A Mockito stub: the read is the argument of `when(..)` or `given(..)`.
+  stub:
+    inside:
+      kind: argument_list
+      inside:
+        kind: method_invocation
+        has:
+          field: name
+          regex: '^(when|given)$'
+
+  # Inside the body of a loop, at any depth, or inside a lambda passed to a method that iterates.
+  # The header of a loop is not its body: the iterable of an enhanced `for`, and the condition and
+  # update of a `for` or a `while`.
+  in-a-loop:
+    any:
+      - inside:
+          stopBy: end
+          field: body
+          any:
+            - kind: for_statement
+            - kind: enhanced_for_statement
+            - kind: while_statement
+            - kind: do_statement
+      - inside:
+          stopBy: end
+          kind: lambda_expression
+          matches: iterating-argument
+
+  # An argument of a method that iterates: `forEach`, on any receiver, or a stream method in a
+  # chain that starts a stream. `Optional.map(..)` has no stream start, so it does not iterate.
+  iterating-argument:
+    inside:
+      kind: argument_list
+      inside:
+        kind: method_invocation
+        any:
+          - has:
+              field: name
+              regex: '^forEach$'
+          - all:
+              - has:
+                  field: name
+                  regex: '^(map|flatMap|filter|anyMatch|allMatch|noneMatch)$'
+              - has:
+                  field: object
+                  stopBy: end
+                  matches: stream-start
+
+  # The start of a stream: `.stream()`, `.parallelStream()`, `Arrays.stream(..)`, `Stream.of(..)`
+  # and `IntStream.range(..)`.
+  stream-start:
+    kind: method_invocation
+    any:
+      - has:
+          field: name
+          regex: '^(stream|parallelStream)$'
+      - all:
+          - has:
+              field: object
+              regex: '^Stream$'
+          - has:
+              field: name
+              regex: '^of$'
+      - all:
+          - has:
+              field: object
+              regex: '^IntStream$'
+          - has:
+              field: name
+              regex: '^range$'

@@ -1,0 +1,163 @@
+# D1 no-query-in-loop, in TypeScript and TSX: a database read inside the body of a loop, or inside
+# a function passed to a method that iterates. TypeScript and TSX read this one file: the grammars
+# give the same node kinds for everything that it matches. The words of a finding are in rule.rs.
+# The examples are the tests (docs/design/data-access.md, "D1 `no-query-in-loop`").
+#
+# This edition reads mark 3, a repository read: a read method called on a class property or a
+# constructor parameter property whose declared type is named like a repository. The names come
+# from `imported.names`, once for each file, and `imported.uses` matches a read on one of them.
+# Mark 2, the read calls of the database libraries, comes in a later ticket of the design, in
+# `rule`. Until then `rule` matches no node: no identifier has text that the regex `[^\s\S]`
+# matches.
+#
+# A finding starts at the name of the read method, and its fingerprint holds the whole call
+# (`OffendingCode::EnclosingCall`).
+rule:
+  kind: identifier
+  regex: '[^\s\S]'
+
+imported:
+  names:
+    any:
+      # A class property: `private orders: OrderRepository;`, `#orders: OrderRepository;`.
+      - any:
+          - kind: property_identifier
+          - kind: private_property_identifier
+        inside:
+          field: name
+          kind: public_field_definition
+          has:
+            field: type
+            has:
+              matches: repository-type
+      # A constructor parameter property: `private readonly orders: Repository<Order>`. A
+      # parameter with no `private`, `protected`, `public` or `readonly` is not a property.
+      - kind: identifier
+        inside:
+          field: pattern
+          any:
+            - kind: required_parameter
+            - kind: optional_parameter
+          all:
+            - any:
+                - has:
+                    kind: accessibility_modifier
+                - has:
+                    regex: '^readonly$'
+            - has:
+                field: type
+                has:
+                  matches: repository-type
+  uses:
+    all:
+      - any:
+          - kind: property_identifier
+          - kind: private_property_identifier
+      - matches: read-method
+      - inside:
+          field: property
+          kind: member_expression
+          all:
+            - has:
+                field: object
+                matches: field-reference
+            - inside:
+                field: function
+                kind: call_expression
+                all:
+                  - not:
+                      matches: page-read
+                  - not:
+                      matches: stub
+      - matches: in-a-loop
+
+utils:
+  # A type named like a repository: `<Prefix>Repository`, `<Prefix>Repo` or `<Prefix>Dao`, with a
+  # prefix that starts with a letter, with or without type arguments and a namespace; or
+  # `Repository<..>` and `IRepository<..>` with type arguments. A bare `Repository` is not one.
+  repository-type:
+    regex: '^(?:[\w.]+\.)?(?:[A-Za-z]\w*(?:Repository|Repo|Dao)(?:<[\s\S]*>)?|I?Repository<[\s\S]+>)$'
+
+  # A method name that reads: it starts with one of the read words, in any letter case, or with
+  # `get` and then `All` or a `By` later. `getReference..` returns a proxy with no query.
+  read-method:
+    all:
+      - any:
+          - regex: '^(?i:find|fetch|load|read|query|search|list|stream|count|exists)'
+          - regex: '^(?i:get)(?:(?i:all)|\w*By)'
+      - not:
+          regex: '^(?i:getreference)'
+
+  # The receiver of a repository read: the name alone or after `this.`. It captures the name as
+  # `$NAME`, which must be one of `imported.names`.
+  field-reference:
+    any:
+      - kind: identifier
+        pattern: $NAME
+      - kind: member_expression
+        all:
+          - has:
+              field: object
+              kind: this
+          - has:
+              field: property
+              pattern: $NAME
+
+  # A read that asks for one page: an argument is an object written in place with a `skip` or an
+  # `offset` key (Prisma, TypeORM, Sequelize).
+  page-read:
+    has:
+      field: arguments
+      has:
+        kind: object
+        has:
+          any:
+            - kind: pair
+              has:
+                field: key
+                regex: '^["'']?(skip|offset)["'']?$'
+            - kind: shorthand_property_identifier
+              regex: '^(skip|offset)$'
+
+  # A Mockito stub (ts-mockito): the read is the argument of `when(..)` or `given(..)`.
+  stub:
+    inside:
+      kind: arguments
+      inside:
+        kind: call_expression
+        has:
+          field: function
+          regex: '^(\w+\.)?(when|given)$'
+
+  # Inside the body of a loop, at any depth, or inside a function passed to a method that
+  # iterates. The header of a loop is not its body: the iterable of a `for…of` or a `for…in`, and
+  # the condition and the update of a `for` or a `while`.
+  in-a-loop:
+    any:
+      - inside:
+          stopBy: end
+          field: body
+          any:
+            - kind: for_statement
+            - kind: for_in_statement
+            - kind: while_statement
+            - kind: do_statement
+      - inside:
+          stopBy: end
+          any:
+            - kind: arrow_function
+            - kind: function_expression
+          matches: iterating-argument
+
+  # An argument of `forEach`, `map` or `flatMap`, on any receiver.
+  iterating-argument:
+    inside:
+      kind: arguments
+      inside:
+        kind: call_expression
+        has:
+          field: function
+          kind: member_expression
+          has:
+            field: property
+            regex: '^(forEach|map|flatMap)$'

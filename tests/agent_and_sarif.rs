@@ -938,6 +938,16 @@ const ONE_FINDING_SARIF: &str = r#"{
             },
             {
               "help": {
+                "markdown": "@explain:no-query-in-loop@",
+                "text": "@explain:no-query-in-loop@"
+              },
+              "id": "no-query-in-loop",
+              "shortDescription": {
+                "text": "a database read inside a loop costs one round trip for each pass, where one query could load every row"
+              }
+            },
+            {
+              "help": {
                 "markdown": "@explain:allow-needs-reason@",
                 "text": "@explain:allow-needs-reason@"
               },

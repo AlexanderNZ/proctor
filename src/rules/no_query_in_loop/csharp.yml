@@ -1,0 +1,147 @@
+# D1 no-query-in-loop, in C#: a database read inside the body of a loop, or inside a lambda or a
+# method group passed to a method that iterates. The words of a finding are in rule.rs. The
+# examples are the tests (docs/design/data-access.md, "D1 `no-query-in-loop`").
+#
+# This edition reads mark 3, a repository read: a read method called on a field, a property or a
+# parameter of a primary constructor whose declared type is named like a repository. The names
+# come from `imported.names`, once for each file, and `imported.uses` matches a read on one of
+# them. Mark 2, the read calls of the database libraries, comes in a later ticket of the design,
+# in `rule`. Until then `rule` matches no node: no identifier has text that the regex `[^\s\S]`
+# matches.
+#
+# A finding starts at the name of the read method, and its fingerprint holds the whole call
+# (`OffendingCode::EnclosingCall`). A method group has no call, so its finding starts at the
+# group and its fingerprint is the group.
+rule:
+  kind: identifier
+  regex: '[^\s\S]'
+
+imported:
+  names:
+    any:
+      # A field: `private readonly IOrderRepository _orders;`.
+      - kind: identifier
+        inside:
+          field: name
+          kind: variable_declarator
+          inside:
+            kind: variable_declaration
+            has:
+              field: type
+              matches: repository-type
+            inside:
+              kind: field_declaration
+      # A property: `public IOrderRepository Orders { get; }`.
+      - kind: identifier
+        inside:
+          field: name
+          kind: property_declaration
+          has:
+            field: type
+            matches: repository-type
+      # A parameter of a primary constructor: `class OrderService(IOrderRepository orders)`.
+      - kind: identifier
+        inside:
+          field: name
+          kind: parameter
+          has:
+            field: type
+            matches: repository-type
+          inside:
+            kind: parameter_list
+            inside:
+              kind: class_declaration
+  uses:
+    any:
+      # `_orders.FindById(id)` and `this._orders.FindById(id)`, at the name of the method.
+      - all:
+          - kind: identifier
+          - matches: read-method
+          - inside:
+              field: name
+              kind: member_access_expression
+              all:
+                - has:
+                    field: expression
+                    matches: field-reference
+                - inside:
+                    field: function
+                    kind: invocation_expression
+          - matches: in-a-loop
+      # `_orders.FindById`, a method group passed to a method that iterates.
+      - all:
+          - kind: member_access_expression
+          - has:
+              field: expression
+              matches: field-reference
+          - has:
+              field: name
+              matches: read-method
+          - inside:
+              kind: argument
+              matches: iterating-argument
+
+utils:
+  # A type named like a repository: `<Prefix>Repository`, `<Prefix>Repo` or `<Prefix>Dao`, with a
+  # prefix that starts with a letter, with or without type arguments and a namespace; or
+  # `Repository<..>` and `IRepository<..>` with type arguments. A bare `Repository` is not one.
+  repository-type:
+    regex: '^(?:[\w.]+\.)?(?:[A-Za-z]\w*(?:Repository|Repo|Dao)(?:<[\s\S]*>)?|I?Repository<[\s\S]+>)$'
+
+  # A method name that reads: it starts with one of the read words, in any letter case, or with
+  # `get` and then `All` or a `By` later. `GetReference..` is not a read.
+  read-method:
+    all:
+      - any:
+          - regex: '^(?i:find|fetch|load|read|query|search|list|stream|count|exists)'
+          - regex: '^(?i:get)(?:(?i:all)|\w*By)'
+      - not:
+          regex: '^(?i:getreference)'
+
+  # The receiver of a repository read: the name alone or after `this.`. It captures the name as
+  # `$NAME`, which must be one of `imported.names`.
+  field-reference:
+    any:
+      - kind: identifier
+        pattern: $NAME
+      - kind: member_access_expression
+        all:
+          - has:
+              field: expression
+              regex: '^this$'
+          - has:
+              field: name
+              pattern: $NAME
+
+  # Inside the body of a loop, at any depth, or inside a lambda passed to a method that iterates.
+  # The header of a loop is not its body: the collection of a `foreach`, and the condition and the
+  # update of a `for` or a `while`.
+  in-a-loop:
+    any:
+      - inside:
+          stopBy: end
+          field: body
+          any:
+            - kind: for_statement
+            - kind: foreach_statement
+            - kind: while_statement
+            - kind: do_statement
+      - inside:
+          stopBy: end
+          kind: lambda_expression
+          inside:
+            kind: argument
+            matches: iterating-argument
+
+  # An argument of `ForEach`, `Select` or `SelectMany`, on any receiver.
+  iterating-argument:
+    inside:
+      kind: argument_list
+      inside:
+        kind: invocation_expression
+        has:
+          field: function
+          kind: member_access_expression
+          has:
+            field: name
+            regex: '^(ForEach|Select|SelectMany)$'

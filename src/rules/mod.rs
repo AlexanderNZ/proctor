@@ -143,6 +143,11 @@ pub mod no_banned_package_import {
     pub mod rule;
 }
 
+pub mod no_query_in_loop {
+    //! D1 `no-query-in-loop`.
+    pub mod rule;
+}
+
 /// One rule: its permanent slug, its display code, its words and its check.
 #[derive(Debug)]
 pub struct RuleSpec {
@@ -301,6 +306,10 @@ impl PackSpec {
 /// pack").
 pub const LAYERS: &str = "layers";
 
+/// The database pack: code that reads or writes a SQL or graph database, and it needs nothing
+/// from the repository (docs/design/data-access.md, "The `database` pack").
+pub const DATABASE: &str = "database";
+
 /// Every pack, in the order that the packs were added to proctor.
 pub static PACKS: &[PackSpec] = &[
     PackSpec {
@@ -314,6 +323,12 @@ pub static PACKS: &[PackSpec] = &[
         purpose: "a repository that names its layers",
         needs: "[layers]",
         found: Found::LayersDraft,
+    },
+    PackSpec {
+        name: DATABASE,
+        purpose: "code that reads or writes a SQL or graph database",
+        needs: "nothing",
+        found: Found::Fixed("nothing to set up"),
     },
 ];
 
@@ -403,6 +418,7 @@ pub static REGISTRY: &[RuleSpec] = &[
     no_undeclared_layer_import::rule::RULE,
     no_layer_cycle::rule::RULE,
     no_banned_package_import::rule::RULE,
+    no_query_in_loop::rule::RULE,
 ];
 
 /// Every rule that a finding can name: the rules a repository can turn on, then
