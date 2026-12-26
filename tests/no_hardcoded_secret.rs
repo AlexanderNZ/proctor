@@ -1240,12 +1240,12 @@ fn with_core_reviewed_at_15_a_rust_file_puts_the_rule_on_trial_and_the_note_name
 /// checked: C17 `no-float-literal-equality` (edition 18) is on trial alone.
 fn later_rule_note(reviewed: u32) -> String {
     format!(
-        "proctor: core is at edition 18 and you reviewed edition {reviewed}. On trial, running report-only: no-float-literal-equality. See its findings with `proctor check --include-report-only`, then set packs.core.reviewed = 18\n"
+        "proctor: core is at edition 19 and you reviewed edition {reviewed}. On trial, running report-only: no-float-literal-equality. See its findings with `proctor check --include-report-only`, then set packs.core.reviewed = 19\n"
     )
 }
 
 /// The note when `reviewed` is 15 and a file in any language of the rule is checked.
-const TRIAL_NOTE: &str = "proctor: core is at edition 18 and you reviewed edition 15. On trial, running report-only: no-hardcoded-secret, no-float-literal-equality. See its findings with `proctor check --include-report-only`, then set packs.core.reviewed = 18\n";
+const TRIAL_NOTE: &str = "proctor: core is at edition 19 and you reviewed edition 15. On trial, running report-only: no-hardcoded-secret, no-float-literal-equality. See its findings with `proctor check --include-report-only`, then set packs.core.reviewed = 19\n";
 
 #[test]
 fn a_file_of_each_language_of_the_rule_puts_it_on_trial() {
@@ -1266,10 +1266,16 @@ fn a_file_of_each_language_of_the_rule_puts_it_on_trial() {
         let expected = if path.ends_with(".rs") {
             TRIAL_NOTE.to_owned()
         } else {
-            TRIAL_NOTE.replace(
+            let with_c16 = TRIAL_NOTE.replace(
                 ", no-float-literal-equality. See its",
                 ", no-return-null-collection, no-float-literal-equality. See its",
-            )
+            );
+            // C18 `no-assertion-side-effects` (edition 19) is on trial in Java and C# only.
+            if path.ends_with(".java") || path.ends_with(".cs") {
+                with_c16.replace(". See its", ", no-assertion-side-effects. See its")
+            } else {
+                with_c16
+            }
         };
         assert_eq!(notes(&output), expected, "{path}");
     }
@@ -1370,7 +1376,7 @@ fn explain_prints_the_pack_line_the_skips_test_code_line_and_the_explanation() {
 fn explain_core_lists_the_rule_at_edition_16_with_all_its_languages() {
     let text = explain("core");
 
-    assert!(text.starts_with("core (edition 18): "), "{text}");
+    assert!(text.starts_with("core (edition 19): "), "{text}");
     assert!(
         text.contains(
             "  C15 no-hardcoded-secret: recommended level required, edition 16; languages: Rust, Java, TypeScript, TSX, C#\n"

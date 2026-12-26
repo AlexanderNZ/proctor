@@ -898,6 +898,16 @@ const ONE_FINDING_SARIF: &str = r#"{
             },
             {
               "help": {
+                "markdown": "@explain:no-assertion-side-effects@",
+                "text": "@explain:no-assertion-side-effects@"
+              },
+              "id": "no-assertion-side-effects",
+              "shortDescription": {
+                "text": "an assertion changes state, so the program does something different when assertions are off"
+              }
+            },
+            {
+              "help": {
                 "markdown": "@explain:no-undeclared-layer-import@",
                 "text": "@explain:no-undeclared-layer-import@"
               },

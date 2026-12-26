@@ -701,15 +701,22 @@ fn a_javascript_file_and_a_rust_file_are_not_read() {
 
 // The levels, the trial and the packs (test 7).
 
-/// The note when `reviewed` is 16 and a file in a language of the rule is checked.
-const TRIAL_NOTE: &str = "proctor: core is at edition 18 and you reviewed edition 16. On trial, running report-only: no-return-null-collection, no-float-literal-equality. See its findings with `proctor check --include-report-only`, then set packs.core.reviewed = 18\n";
+/// The note when `reviewed` is 16 and a Java or C# file is checked: C17 `no-float-literal-equality`
+/// (edition 18) and C18 `no-assertion-side-effects` (edition 19) are on trial too.
+const TRIAL_NOTE: &str = "proctor: core is at edition 19 and you reviewed edition 16. On trial, running report-only: no-return-null-collection, no-float-literal-equality, no-assertion-side-effects. See its findings with `proctor check --include-report-only`, then set packs.core.reviewed = 19\n";
 
-/// The note when `reviewed` is `reviewed`, which is past the edition of C16, and a file is
-/// checked: C17 `no-float-literal-equality` (edition 18) is on trial alone.
+/// The note when `reviewed` is `reviewed`, which is past the edition of C16, and a TypeScript or
+/// TSX file is checked: C17 `no-float-literal-equality` (edition 18) is on trial alone.
 fn later_rule_note(reviewed: u32) -> String {
     format!(
-        "proctor: core is at edition 18 and you reviewed edition {reviewed}. On trial, running report-only: no-float-literal-equality. See its findings with `proctor check --include-report-only`, then set packs.core.reviewed = 18\n"
+        "proctor: core is at edition 19 and you reviewed edition {reviewed}. On trial, running report-only: no-float-literal-equality. See its findings with `proctor check --include-report-only`, then set packs.core.reviewed = 19\n"
     )
+}
+
+/// The note when `reviewed` is `reviewed`, which is past the edition of C16, and a Java or C# file
+/// is checked: C17 and C18 `no-assertion-side-effects` (edition 19) are on trial.
+fn later_rules_note(reviewed: u32) -> String {
+    later_rule_note(reviewed).replace(". See its", ", no-assertion-side-effects. See its")
 }
 
 const ONE_RETURN: &str =
@@ -737,8 +744,7 @@ fn with_core_reviewed_at_16_the_return_is_not_printed_the_note_names_the_rule_an
 }
 
 #[test]
-fn with_core_reviewed_at_17_the_return_is_a_required_finding_and_the_note_names_only_the_later_rule()
- {
+fn with_core_reviewed_at_17_the_return_is_a_required_finding_and_the_note_names_the_later_rules() {
     let repo = Repo::with_core_reviewed(17, "");
     repo.track("src/Orders.java", ONE_RETURN);
 
@@ -749,7 +755,7 @@ fn with_core_reviewed_at_17_the_return_is_a_required_finding_and_the_note_names_
         stdout(&output),
         c16_line("required", "src/Orders.java", 3, 9)
     );
-    assert_eq!(notes(&output), later_rule_note(17));
+    assert_eq!(notes(&output), later_rules_note(17));
 }
 
 #[test]
@@ -764,7 +770,7 @@ fn a_rules_line_beats_the_trial_and_the_note_stops_listing_the_rule() {
         stdout(&output),
         c16_line("required", "src/Orders.java", 3, 9)
     );
-    assert_eq!(notes(&output), later_rule_note(16));
+    assert_eq!(notes(&output), later_rules_note(16));
 }
 
 #[test]
@@ -781,7 +787,13 @@ fn a_file_of_each_language_of_the_rule_puts_it_on_trial_and_a_rust_file_does_not
         let output = repo.check(&[]);
 
         assert_eq!(output.status.code(), Some(0), "{path}: {}", stderr(&output));
-        assert_eq!(notes(&output), TRIAL_NOTE, "{path}");
+        // C18 is on trial in Java and C# only.
+        let expected = if path.ends_with(".java") || path.ends_with(".cs") {
+            TRIAL_NOTE.to_owned()
+        } else {
+            TRIAL_NOTE.replace(", no-assertion-side-effects", "")
+        };
+        assert_eq!(notes(&output), expected, "{path}");
     }
 
     let repo = Repo::with_core_reviewed(16, "");
@@ -842,7 +854,7 @@ fn explain_prints_the_pack_edition_level_and_languages_and_says_why_rust_has_no_
 fn explain_core_lists_the_rule_at_edition_17_with_its_languages() {
     let text = explain("core");
 
-    assert!(text.starts_with("core (edition 18): "), "{text}");
+    assert!(text.starts_with("core (edition 19): "), "{text}");
     assert!(
         text.contains(
             "  C16 no-return-null-collection: recommended level required, edition 17; languages: Java, TypeScript, TSX, C#\n"

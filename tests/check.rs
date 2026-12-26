@@ -2699,31 +2699,31 @@ fn a_pack_that_is_on_with_no_rules_table_runs_its_rules() {
 
 #[test]
 fn a_reviewed_edition_later_than_the_pack_is_accepted() {
-    let (levels, code) = levels_under("[packs]\ncore = { level = \"required\", reviewed = 19 }\n");
+    let (levels, code) = levels_under("[packs]\ncore = { level = \"required\", reviewed = 20 }\n");
 
     assert_eq!(levels, ["required R1", "flagged R7a", "required R7b"]);
     assert_eq!(code, Some(1));
 }
 
 const AHEAD_NOTE: &str =
-    "proctor: packs.core.reviewed is 19, and this proctor's core is at edition 18\n";
+    "proctor: packs.core.reviewed is 20, and this proctor's core is at edition 19\n";
 
 #[test]
 fn a_reviewed_ahead_of_this_proctor_prints_its_note_once_on_stderr_before_the_summary() {
-    let repo = Repo::with_config("[packs]\ncore = { level = \"required\", reviewed = 19 }\n");
+    let repo = Repo::with_config("[packs]\ncore = { level = \"required\", reviewed = 20 }\n");
     repo.track("src/lib.rs", THREE_RULES);
 
     let output = repo.check(&["--format", "concise"]);
 
     let text = stderr(&output);
     assert!(text.starts_with(AHEAD_NOTE), "{text}");
-    assert_eq!(text.matches("reviewed is 19").count(), 1, "{text}");
+    assert_eq!(text.matches("reviewed is 20").count(), 1, "{text}");
     assert!(!stdout(&output).contains("reviewed"), "{}", stdout(&output));
 }
 
 #[test]
 fn a_reviewed_ahead_of_this_proctor_prints_no_note_with_the_agent_format() {
-    let repo = Repo::with_config("[packs]\ncore = { level = \"required\", reviewed = 19 }\n");
+    let repo = Repo::with_config("[packs]\ncore = { level = \"required\", reviewed = 20 }\n");
     repo.track("src/lib.rs", THREE_RULES);
 
     let output = repo.check(&["--format", "agent"]);
@@ -2734,7 +2734,7 @@ fn a_reviewed_ahead_of_this_proctor_prints_no_note_with_the_agent_format() {
 
 #[test]
 fn a_reviewed_equal_to_the_edition_prints_no_note() {
-    let repo = Repo::with_config("[packs]\ncore = { level = \"required\", reviewed = 18 }\n");
+    let repo = Repo::with_config("[packs]\ncore = { level = \"required\", reviewed = 19 }\n");
     repo.track("src/lib.rs", THREE_RULES);
 
     let output = repo.check(&["--format", "concise"]);
@@ -2765,7 +2765,7 @@ fn a_pack_at_report_only_still_gives_a_required_finding_for_an_allow_comment_wit
 #[test]
 fn allow_comments_are_read_when_a_pack_makes_a_rule_run_and_not_when_no_rule_runs() {
     let source = "fn drop_it(r: Result<(), E>) {\n    // proctor: allow no-swallowed-error\n    if let Err(_) = r {}\n}\n";
-    let every_rule_off = "no-swallowed-error = \"off\"\nno-sleep-to-wait = \"off\"\nno-endless-loop = \"off\"\nno-flag-argument = \"off\"\nno-call-without-timeout = \"off\"\nno-catch-all = \"off\"\nno-wait-outside-loop = \"off\"\nno-unsafe-double-checked-locking = \"off\"\nno-interrupt-swallow = \"off\"\nno-lock-without-finally-unlock = \"off\"\nno-equals-without-hashcode = \"off\"\nno-async-void = \"off\"\nno-lock-on-public-object = \"off\"\nno-throw-ex = \"off\"\nno-throw-in-dispose-or-finalizer = \"off\"\nno-object-wrapper-types = \"off\"\nno-any-return-type = \"off\"\nno-object-literal-assertion = \"off\"\nno-unsafe-without-safety-comment = \"off\"\nno-hardcoded-secret = \"off\"\nno-return-null-collection = \"off\"\nno-float-literal-equality = \"off\"";
+    let every_rule_off = "no-swallowed-error = \"off\"\nno-sleep-to-wait = \"off\"\nno-endless-loop = \"off\"\nno-flag-argument = \"off\"\nno-call-without-timeout = \"off\"\nno-catch-all = \"off\"\nno-wait-outside-loop = \"off\"\nno-unsafe-double-checked-locking = \"off\"\nno-interrupt-swallow = \"off\"\nno-lock-without-finally-unlock = \"off\"\nno-equals-without-hashcode = \"off\"\nno-async-void = \"off\"\nno-lock-on-public-object = \"off\"\nno-throw-ex = \"off\"\nno-throw-in-dispose-or-finalizer = \"off\"\nno-object-wrapper-types = \"off\"\nno-any-return-type = \"off\"\nno-object-literal-assertion = \"off\"\nno-unsafe-without-safety-comment = \"off\"\nno-hardcoded-secret = \"off\"\nno-return-null-collection = \"off\"\nno-float-literal-equality = \"off\"\nno-assertion-side-effects = \"off\"";
 
     // The pack is on, and every rule of it is off: no rule runs, so no comment is read.
     let none = Repo::with_config(&core_at("required", every_rule_off));

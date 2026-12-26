@@ -1130,7 +1130,7 @@ fn a_javascript_file_and_a_python_file_are_not_read() {
 // The levels, the trial and the packs (test 7).
 
 /// The note when `reviewed` is 17 and a file in a language of the rule is checked.
-const TRIAL_NOTE: &str = "proctor: core is at edition 18 and you reviewed edition 17. On trial, running report-only: no-float-literal-equality. See its findings with `proctor check --include-report-only`, then set packs.core.reviewed = 18\n";
+const TRIAL_NOTE: &str = "proctor: core is at edition 19 and you reviewed edition 17. On trial, running report-only: no-float-literal-equality. See its findings with `proctor check --include-report-only`, then set packs.core.reviewed = 19\n";
 
 #[test]
 fn with_core_reviewed_at_17_the_comparison_is_not_printed_the_note_names_the_rule_and_include_report_only_prints_it()
@@ -1189,7 +1189,13 @@ fn a_file_of_each_language_of_the_rule_puts_it_on_trial() {
         let output = repo.check(&[]);
 
         assert_eq!(output.status.code(), Some(0), "{path}: {}", stderr(&output));
-        assert_eq!(notes(&output), TRIAL_NOTE, "{path}");
+        // C18 `no-assertion-side-effects` (edition 19) is on trial too, in Java and C# only.
+        let expected = if path.ends_with(".java") || path.ends_with(".cs") {
+            TRIAL_NOTE.replace(". See its", ", no-assertion-side-effects. See its")
+        } else {
+            TRIAL_NOTE.to_owned()
+        };
+        assert_eq!(notes(&output), expected, "{path}");
     }
 }
 
@@ -1261,7 +1267,7 @@ fn explain_prints_the_pack_edition_level_and_languages_and_the_zero_rule() {
 fn explain_core_lists_the_rule_at_edition_18_with_its_languages() {
     let text = explain("core");
 
-    assert!(text.starts_with("core (edition 18): "), "{text}");
+    assert!(text.starts_with("core (edition 19): "), "{text}");
     assert!(
         text.contains(
             "  C17 no-float-literal-equality: recommended level flagged, edition 18; languages: Rust, Java, TypeScript, TSX, C#\n"

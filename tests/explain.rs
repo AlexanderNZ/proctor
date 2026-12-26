@@ -181,7 +181,7 @@ fn explain_prints_the_pack_core_with_its_purpose_its_needs_its_edition_and_each_
     assert_eq!(
         String::from_utf8(output.stdout).unwrap(),
         "\
-core (edition 18): any code in a supported language
+core (edition 19): any code in a supported language
   needs: nothing
 
 rules:
@@ -207,6 +207,7 @@ rules:
   C15 no-hardcoded-secret: recommended level required, edition 16; languages: Rust, Java, TypeScript, TSX, C#
   C16 no-return-null-collection: recommended level required, edition 17; languages: Java, TypeScript, TSX, C#
   C17 no-float-literal-equality: recommended level flagged, edition 18; languages: Rust, Java, TypeScript, TSX, C#
+  C18 no-assertion-side-effects: recommended level required, edition 19; languages: Java, C#
 "
     );
 }
