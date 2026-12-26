@@ -201,14 +201,6 @@ fn rust_trial_note(reviewed: u32) -> String {
     )
 }
 
-/// The note when `reviewed` is `reviewed` and a file in a language of C15 `no-hardcoded-secret`
-/// (edition 16) puts it on trial: it names that rule alone.
-fn secret_trial_note(reviewed: u32) -> String {
-    format!(
-        "proctor: core is at edition 16 and you reviewed edition {reviewed}. On trial, running report-only: no-hardcoded-secret. See its findings with `proctor check --include-report-only`, then set packs.core.reviewed = 16\n"
-    )
-}
-
 fn example(file: &str) -> String {
     fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(file)).unwrap()
 }

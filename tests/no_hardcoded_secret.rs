@@ -549,7 +549,7 @@ fn the_log_jsonl_and_sarif_hold_a_hash_of_the_value_and_never_the_value() {
         stdout(&sarif)
     );
     let logged = repo.logged_findings();
-    assert!(!logged.is_empty());
+    assert_ne!(logged.len(), 0);
     for finding in &logged {
         assert!(!finding.to_string().contains("kx4m9vpw2ztq"), "{finding}");
     }
@@ -680,7 +680,7 @@ fn source_of(path: &str) -> &'static str {
         "java" => JAVA_SOURCE,
         "ts" | "tsx" => TS_SOURCE,
         "cs" => CS_SOURCE,
-        other => panic!("no source for {other}"),
+        other => unreachable!("no source for {other}"),
     }
 }
 
@@ -792,7 +792,7 @@ fn source_of_secret_only(path: &str) -> &'static str {
         "java" => "class Keys {\n    String apiKey = \"aaaa1111bbbb2222\";\n}\n",
         "ts" | "tsx" => "export const apiKey = \"aaaa1111bbbb2222\";\n",
         "cs" => "class Keys\n{\n    string apiKey = \"aaaa1111bbbb2222\";\n}\n",
-        other => panic!("no source for {other}"),
+        other => unreachable!("no source for {other}"),
     }
 }
 

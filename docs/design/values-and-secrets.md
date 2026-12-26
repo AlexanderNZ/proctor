@@ -172,6 +172,15 @@ A recommended level never changes, so `required` is chosen once. S1 can ship at 
 1. **A repository can correct the test paths.** `check.test-paths` and `check.drop-test-paths` (ticket 1). Without it, a repository with a test layout the list doesn't know gets a blocked commit for every fake key, and the only answers are an `allow` per value or `check.exclude`, which turns every rule off there.
 2. **The count holds up on more than one repository.** The S1 ticket runs the rule at `report-only` on at least two more repositories, one with C# or Rust among them, and on proctor itself, and records the counts in this document before it merges. If any repository gives more findings than a maintainer would answer in one sitting, the ticket stops and the maintainer rules on the level again.
 
+**The counts of ticket 2a (2026-12-27).** The named form, at `report-only`, with every file in the five languages read and the test paths skipped as the rule skips them:
+
+| Repository | Files read | Findings | Answers |
+|---|---|---|---|
+| proctor itself | 95 | 0 | none to give |
+| The sources of 132 published Rust crates, the copy that a build cache holds (each crate is a repository of its own, run as one tree) | 4,491 Rust files | 2 | Both are false alarms of the kind "a word that means something else here": `serde_json`'s `const TOKEN: &str = "$serde_json::private::Number"` and the same name in its raw-value module, a marker string for a serialiser. The answer is an `allow` or a name that says what it is (`MARKER`). Two answers is far under one sitting |
+
+No Java, TypeScript, TSX or C# repository was at hand when the ticket ran, and none is in the table. Item 2 is met for Rust, and **is not yet met for the other four languages**: the maintainer runs `proctor check --include-report-only` with `no-hardcoded-secret` at `report-only` on a repository in each of them, and records the counts here, before 2b merges and the release is cut.
+
 ### Where the finding is, and what it shows
 
 A finding starts at the string literal, so an `allow` goes on the line before it. Its fingerprint holds the literal, hashed with SHA-256 like every fingerprint, so the log, `jsonl` and SARIF never hold the value in clear text. A short password can still be guessed from the hash offline, by someone who already holds the output, which usually means someone who can read the file. `full` and `agent` quote the line, as for every rule, so they show the value (§ Questions for the maintainer, 9).
