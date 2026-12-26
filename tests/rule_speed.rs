@@ -675,7 +675,10 @@ fn secret_unit(language: Language, index: usize, flagged: bool) -> String {
         &name("PUBLIC_KEY", "PublicKey"),
         "-----BEGIN PUBLIC KEY-----\\naaaa1111bbbb2222\\n-----END PUBLIC KEY-----\\n",
     ));
-    body.push_str(&declare(&name("SHORT_AUTH", "ShortAuth"), "Bearer aaaa1111"));
+    body.push_str(&declare(
+        &name("SHORT_AUTH", "ShortAuth"),
+        "Bearer aaaa1111",
+    ));
     body.push_str(&declare(
         &name("SAMPLE_AUTH", "SampleAuth"),
         "Bearer sample-aaaa1111bbbb2222",

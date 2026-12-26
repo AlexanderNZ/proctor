@@ -1,7 +1,9 @@
 //! The name, words and patterns of C15 `no-hardcoded-secret`
 //! (docs/design/values-and-secrets.md, "S1 `no-hardcoded-secret`": S1 was its working name).
-//! This is the named form of the rule: a name that says secret is given a string literal. The
-//! private key form and the header form come in the same release, and add to these patterns.
+//! The rule has three forms, all in each language's pattern file: the named form (a name that says
+//! secret is given a string literal), the private key form (a string literal that holds a whole
+//! PEM private key, under any name) and the header form (a string literal that is a `Bearer` or
+//! `Basic` value with its credential, under any name).
 
 use crate::finding::Level;
 use crate::language::Language;

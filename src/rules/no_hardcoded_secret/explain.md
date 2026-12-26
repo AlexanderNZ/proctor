@@ -4,7 +4,15 @@ A secret is written in the code, so everyone who can read the code can read the 
 
 ## What it catches
 
-A name that says secret is given a string literal as its value. The finding starts at the string literal, so an `allow` goes on the line above it. The finding shows the line, so it shows the value; the log, `jsonl` and SARIF hold a hash of the value, never the value.
+A secret written as a string literal, in one of three forms:
+
+1. **The named form:** a name that says secret is given a string that looks like a value.
+2. **The private key form:** a string literal that holds a whole PEM private key, under any name.
+3. **The header form:** a string literal that is an `Authorization` value with its credential, under any name.
+
+The finding starts at the string literal, so an `allow` goes on the line above it. The finding shows the line, so it shows the value; the log, `jsonl` and SARIF hold a hash of the value, never the value.
+
+### The named form
 
 **When a name says secret.** The name is split into words at `_`, `-` and `.`, and where a capital follows a small letter or a digit. Case does not count. The name says secret when its last word is `password`, `passwd`, `pwd`, `passphrase`, `secret`, `token` or `apikey`, or its last two words are `api key`, `access key`, `private key`, `secret key`, `signing key` or `encryption key`. The last word does the work: `dbPassword` is a password and `passwordLabel` is a label. For a member such as `this.password` or `config.db.password`, the name is the last part.
 
@@ -44,6 +52,20 @@ An interpolated string, a concatenation, a `+` of two literals and any other cal
 
 A value that passes all eight is flagged: `"hunter2"`, a lower-case hex value, a mixed-case random string.
 
+These eight filters are for the named form only. The two forms below read the literal as it is, under any name.
+
+### The private key form
+
+A string literal, under any name or none, that holds a `-----BEGIN … PRIVATE KEY-----` line, then at least one line of key, then an `-----END … PRIVATE KEY-----` line, on any lines of the literal. A line break is a real one or an escaped one: `\n` and `\r\n` written inside the literal count, so the one-line key of a service-account file, `"-----BEGIN PRIVATE KEY-----\n…\n-----END PRIVATE KEY-----\n"`, is a finding in every language, and so is a Java text block, a C# raw string, a TypeScript template with no `${}` and a Rust string over several lines. `RSA`, `EC`, `OPENSSH`, `ENCRYPTED` and a bare `PRIVATE KEY` all count.
+
+A header alone is not a finding: `const PEM_HEADER = "-----BEGIN RSA PRIVATE KEY-----"` and `pem.replace("-----BEGIN PRIVATE KEY-----", "")` are how code that reads a key from the environment strips it. A header and a footer with no line of key between them are not a finding. A public key or a certificate (`BEGIN PUBLIC KEY`, `BEGIN CERTIFICATE`) is not a private key. A key that is split over several concatenated literals is not found.
+
+### The header form
+
+A string literal, under any name or none, that is `Bearer ` or `Basic ` (in any case) followed by a credential: at least 16 characters from `A-Z a-z 0-9 . _ ~ + / - =`, with at least one letter and one digit. Filters 6 and 7 apply to the credential, so `"Bearer your-aaaa1111bbbb2222"` and `"Bearer sample-aaaa1111bbbb2222"` are not a finding. `"Bearer "` alone, `` `Bearer ${token}` `` and `"Bearer <token>"` are not a finding either.
+
+A literal that is the value of a key, an annotation element or a named argument called `example` or `examples` is not a finding: it documents a sample header, as in Springdoc's `@Parameter(name = "Authorization", example = "Bearer …")` or NestJS's `@ApiHeader({ example: 'Bearer …' })`. The same holds for a C# attribute argument or object initialiser element, for a Rust field called `example` and for `example = ".."` in the tokens of a Rust attribute. The name is read in any case in C# and in lower case elsewhere.
+
 ## Test code is skipped
 
 Test code is where fake secrets live, and no filter can tell a fake key in a test from a real one. So this rule does not run on a file under a test path. Other rules still run there. The list of test paths is on the `skips test code` line above. A repository adds its own conventions with `check.test-paths` and takes a wrong glob away with `check.drop-test-paths`.
@@ -52,7 +74,7 @@ In Rust, the rule also skips a match inside an item that has a test attribute am
 
 An `allow` for this rule in a skipped file suppresses nothing, so it is an A3 finding, as any stale `allow` is.
 
-The rule is for Rust, Java, TypeScript (and TSX) and C#. It leaves out no language.
+The skip holds for all three forms. The rule is for Rust, Java, TypeScript (and TSX) and C#. It leaves out no language.
 
 ## Why it matters
 
@@ -65,6 +87,7 @@ Secret scanners such as gitleaks and detect-secrets find keys in the formats the
 - **A key that is public by design.** A browser analytics project key, a payment provider's client token, a web app's map or Firebase `apiKey`. They ship to every browser, under names that say key or token. Answer: an `allow` that says it is public, or read it from the build's environment like any other setting.
 - **A word that means something else here.** A share code or an invitation code called a token, a lexer's token. Answer: a name that says what it is (`shareCode`), or an `allow`.
 - **Fake values outside the test paths:** a seed script, a demo, a local development default, a Spring placeholder's default. Answer: an `allow` that says so, a placeholder from the list above, or a glob in `check.test-paths` for a folder of them.
+- **A header or a key of a test account or a sample, outside the test paths:** a demo, a documentation snippet, a seed script. Answer: an `allow` that says so, or a glob in `check.test-paths` for the folder.
 - **A local development default that is meant to be in the code,** such as the password of a database in a throwaway container. Answer: an `allow` with that reason. It reads as a secret to anyone who copies the code to production, so it should say why it is not one.
 
 ## What it misses, by design
@@ -78,6 +101,8 @@ Secret scanners such as gitleaks and detect-secrets find keys in the formats the
 - Test code, by the skip, including a real key pasted into a test. A production folder named `fixtures` or `e2e` is skipped too, until the repository names that glob in `check.drop-test-paths`.
 - A key in a file that proctor does not read: `.env`, `application.yml`, a `.pem` file.
 - A byte string in Rust (`b"…"`), and a C# interpolated string.
+- A PEM key split over several concatenated literals, and a PGP key block (`BEGIN PGP PRIVATE KEY BLOCK`).
+- A credential in a header that is not `Bearer` or `Basic` (`Token …`, `ApiKey …`, `Digest …`), and an `Authorization` value built from parts.
 
 ## What a trial means for this rule
 

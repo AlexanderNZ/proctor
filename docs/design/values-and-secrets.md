@@ -179,6 +179,8 @@ A recommended level never changes, so `required` is chosen once. S1 can ship at 
 | proctor itself | 95 | 0 | none to give |
 | The sources of 132 published Rust crates, the copy that a build cache holds (each crate is a repository of its own, run as one tree) | 4,491 Rust files | 2 | Both are false alarms of the kind "a word that means something else here": `serde_json`'s `const TOKEN: &str = "$serde_json::private::Number"` and the same name in its raw-value module, a marker string for a serialiser. The answer is an `allow` or a name that says what it is (`MARKER`). Two answers is far under one sitting |
 
+**The counts of ticket 2b (2026-12-27).** With the private key form and the header form added, the same two runs give the same counts: 0 findings in proctor itself, and the same 2 in the 4,491 Rust files of the crates. The two new forms found nothing in either.
+
 No Java, TypeScript, TSX or C# repository was at hand when the ticket ran, and none is in the table. Item 2 is met for Rust, and **is not yet met for the other four languages**: the maintainer runs `proctor check --include-report-only` with `no-hardcoded-secret` at `report-only` on a repository in each of them, and records the counts here, before 2b merges and the release is cut.
 
 ### Where the finding is, and what it shows
