@@ -3,7 +3,7 @@
 //! user's repository. F7 once took 66 of 69 seconds on a large monorepo, and no test noticed.
 //!
 //! For each language, the test writes one large generated file. The file holds the shapes that the
-//! rules read: imports, calls, `try` and `catch`, loops, `wait` calls, lazy fields behind `synchronized` blocks, `catch` of an interrupt in long methods, `lock()` statements in a file that imports a lock, classes with many members and an `equals` method, `async` methods with long parameter lists, `lock` statements around long bodies, `throw` statements in nested `catch` clauses, `throw` statements in `Dispose` methods and finalizers, `unsafe` blocks under long runs of comments, names that say secret with a placeholder or a secret as the value, functions with a flag argument and calls
+//! rules read: imports, calls, `try` and `catch`, loops, `wait` calls, lazy fields behind `synchronized` blocks, `catch` of an interrupt in long methods, `lock()` statements in a file that imports a lock, classes with many members and an `equals` method, `async` methods with long parameter lists, `lock` statements around long bodies, `throw` statements in nested `catch` clauses, `throw` statements in `Dispose` methods and finalizers, `unsafe` blocks under long runs of comments, names that say secret with a placeholder or a secret as the value, PEM keys and `Bearer` values under any name, functions with a flag argument and calls
 //! that pause. Then it runs `proctor check` with one rule on, for each rule that has a pattern in
 //! that language, and compares the time of each rule with the median time of the rules on the same
 //! file. The rules come from the registry and the languages from the rule's own list, so a rule or
@@ -661,19 +661,38 @@ fn secret_unit(language: Language, index: usize, flagged: bool) -> String {
             SECRET_PLACEHOLDERS[(member + 5) % SECRET_PLACEHOLDERS.len()],
         ));
     }
+    // The private key form and the header form read each literal under any name: a header with no
+    // key, a public key, a short credential and a credential with a word that says it is not real.
+    let name = |rust: &str, other: &str| match language {
+        Language::Rust => format!("U{index}_{rust}"),
+        _ => format!("u{index}{other}"),
+    };
+    body.push_str(&declare(
+        &name("PEM_HEADER", "PemHeader"),
+        "-----BEGIN RSA PRIVATE KEY-----",
+    ));
+    body.push_str(&declare(
+        &name("PUBLIC_KEY", "PublicKey"),
+        "-----BEGIN PUBLIC KEY-----\\naaaa1111bbbb2222\\n-----END PUBLIC KEY-----\\n",
+    ));
+    body.push_str(&declare(&name("SHORT_AUTH", "ShortAuth"), "Bearer aaaa1111"));
+    body.push_str(&declare(
+        &name("SAMPLE_AUTH", "SampleAuth"),
+        "Bearer sample-aaaa1111bbbb2222",
+    ));
     if flagged {
         let secrets = match language {
             Language::Rust => {
-                "const U{i}_TOKEN: &str = \"aaaa1111bbbb2222\";\nstatic U{i}_API_KEY: &str = \"0a0a0a0a1b1b1b1b\";\nfn fallback_{i}() -> String {\n    std::env::var(\"TOKEN\").unwrap_or_else(|_| \"aaaa1111bbbb2222\".into())\n}\n"
+                "const U{i}_TOKEN: &str = \"aaaa1111bbbb2222\";\nstatic U{i}_API_KEY: &str = \"0a0a0a0a1b1b1b1b\";\nfn fallback_{i}() -> String {\n    std::env::var(\"TOKEN\").unwrap_or_else(|_| \"aaaa1111bbbb2222\".into())\n}\nconst U{i}_PEM: &str = \"-----BEGIN PRIVATE KEY-----\\naaaa1111bbbb2222\\n-----END PRIVATE KEY-----\\n\";\nconst U{i}_AUTH: &str = \"Bearer aaaa1111bbbb2222\";\n"
             }
             Language::Java => {
-                "    String u{i}Secret = \"aaaa1111bbbb2222\";\n    String u{i}Key = settings.getOrDefault(\"db.key\", \"aaaa1111bbbb2222\");\n    void configure{i}(Config config) {\n        config.db.password = \"aaaa1111bbbb2222\";\n        config.setApiKey(\"aaaa1111bbbb2222\");\n    }\n"
+                "    String u{i}Secret = \"aaaa1111bbbb2222\";\n    String u{i}Key = settings.getOrDefault(\"db.key\", \"aaaa1111bbbb2222\");\n    void configure{i}(Config config) {\n        config.db.password = \"aaaa1111bbbb2222\";\n        config.setApiKey(\"aaaa1111bbbb2222\");\n    }\n    String u{i}Pem = \"-----BEGIN PRIVATE KEY-----\\naaaa1111bbbb2222\\n-----END PRIVATE KEY-----\\n\";\n    String u{i}Auth = \"Bearer aaaa1111bbbb2222\";\n"
             }
             Language::TypeScript | Language::Tsx => {
-                "export const u{i}Token = \"aaaa1111bbbb2222\";\nexport const u{i}ApiKey = first || second || third || fourth || process.env.API_KEY || \"aaaa1111bbbb2222\";\nexport const u{i}Options = { password: \"aaaa1111bbbb2222\", nested: { secret: \"aaaa1111bbbb2222\" } };\n"
+                "export const u{i}Token = \"aaaa1111bbbb2222\";\nexport const u{i}ApiKey = first || second || third || fourth || process.env.API_KEY || \"aaaa1111bbbb2222\";\nexport const u{i}Options = { password: \"aaaa1111bbbb2222\", nested: { secret: \"aaaa1111bbbb2222\" } };\nexport const u{i}Pem = \"-----BEGIN PRIVATE KEY-----\\naaaa1111bbbb2222\\n-----END PRIVATE KEY-----\\n\";\nexport const u{i}Auth = \"Bearer aaaa1111bbbb2222\";\n"
             }
             Language::CSharp => {
-                "    string u{i}Secret = \"aaaa1111bbbb2222\";\n    string u{i}ApiKey = config[\"ApiKey\"] ?? other ?? \"aaaa1111bbbb2222\";\n    void Configure{i}(Client client) {\n        client.SetToken(\"aaaa1111bbbb2222\");\n        var options = new Options { Password = \"aaaa1111bbbb2222\" };\n    }\n"
+                "    string u{i}Secret = \"aaaa1111bbbb2222\";\n    string u{i}ApiKey = config[\"ApiKey\"] ?? other ?? \"aaaa1111bbbb2222\";\n    void Configure{i}(Client client) {\n        client.SetToken(\"aaaa1111bbbb2222\");\n        var options = new Options { Password = \"aaaa1111bbbb2222\" };\n    }\n    string u{i}Pem = \"-----BEGIN PRIVATE KEY-----\\naaaa1111bbbb2222\\n-----END PRIVATE KEY-----\\n\";\n    string u{i}Auth = \"Bearer aaaa1111bbbb2222\";\n"
             }
         };
         body.push_str(&secrets.replace("{i}", &index.to_string()));

@@ -50,7 +50,7 @@ const GOOD_CS: &str = "src/rules/no_hardcoded_secret/examples/csharp/good.cs";
 // out from the marked lines of the example, and not from the rule: the line of the marker, and the
 // column of the last string literal that opens on it, which is the literal that the finding is
 // about.
-const BAD_RS_PLACES: [(usize, usize); 44] = [
+const BAD_RS_PLACES: [(usize, usize); 61] = [
     (7, 27),
     (8, 24),
     (9, 28),
@@ -95,8 +95,25 @@ const BAD_RS_PLACES: [(usize, usize); 44] = [
     (85, 28),
     (86, 28),
     (93, 18),
+    (98, 19),
+    (99, 19),
+    (100, 18),
+    (101, 19),
+    (102, 21),
+    (103, 31),
+    (106, 19),
+    (107, 28),
+    (112, 29),
+    (113, 26),
+    (114, 26),
+    (115, 21),
+    (116, 22),
+    (117, 26),
+    (120, 37),
+    (125, 50),
+    (130, 33),
 ];
-const BAD_JAVA_PLACES: [(usize, usize); 35] = [
+const BAD_JAVA_PLACES: [(usize, usize); 50] = [
     (6, 51),
     (9, 47),
     (10, 29),
@@ -132,8 +149,23 @@ const BAD_JAVA_PLACES: [(usize, usize); 35] = [
     (63, 26),
     (64, 26),
     (65, 25),
+    (69, 18),
+    (70, 18),
+    (71, 17),
+    (72, 18),
+    (73, 20),
+    (74, 25),
+    (77, 23),
+    (82, 28),
+    (83, 24),
+    (84, 24),
+    (85, 20),
+    (86, 21),
+    (87, 24),
+    (90, 41),
+    (94, 54),
 ];
-const BAD_TS_PLACES: [(usize, usize); 41] = [
+const BAD_TS_PLACES: [(usize, usize); 58] = [
     (7, 20),
     (8, 16),
     (9, 20),
@@ -175,8 +207,25 @@ const BAD_TS_PLACES: [(usize, usize); 41] = [
     (68, 21),
     (69, 21),
     (70, 20),
+    (74, 13),
+    (75, 13),
+    (76, 12),
+    (77, 13),
+    (78, 15),
+    (79, 23),
+    (80, 8),
+    (81, 36),
+    (85, 23),
+    (86, 19),
+    (87, 19),
+    (88, 15),
+    (89, 16),
+    (90, 19),
+    (91, 40),
+    (92, 36),
+    (95, 57),
 ];
-const BAD_TSX_PLACES: [(usize, usize); 47] = [
+const BAD_TSX_PLACES: [(usize, usize); 55] = [
     (7, 20),
     (8, 16),
     (9, 20),
@@ -224,8 +273,16 @@ const BAD_TSX_PLACES: [(usize, usize); 47] = [
     (79, 23),
     (80, 24),
     (81, 27),
+    (87, 13),
+    (88, 12),
+    (89, 23),
+    (90, 15),
+    (93, 13),
+    (94, 16),
+    (95, 35),
+    (96, 22),
 ];
-const BAD_CS_PLACES: [(usize, usize); 39] = [
+const BAD_CS_PLACES: [(usize, usize); 58] = [
     (6, 39),
     (10, 39),
     (11, 29),
@@ -265,6 +322,25 @@ const BAD_CS_PLACES: [(usize, usize); 39] = [
     (82, 26),
     (83, 26),
     (84, 25),
+    (88, 18),
+    (89, 18),
+    (90, 17),
+    (91, 18),
+    (92, 20),
+    (93, 23),
+    (94, 18),
+    (95, 28),
+    (99, 23),
+    (104, 28),
+    (105, 24),
+    (106, 24),
+    (107, 20),
+    (108, 21),
+    (109, 24),
+    (110, 29),
+    (114, 44),
+    (118, 54),
+    (121, 24),
 ];
 
 /// The concise line of C15 at `level`, at `line` and `column` in `path`.
@@ -664,6 +740,216 @@ fn a_string_with_an_escape_in_it_is_read_as_text() {
         &format!("class Keys {{\n    String password = \"{VALUE}\\\"x\";\n}}\n"),
         &[(2, 23)],
     );
+}
+
+// The private key form and the header form: the literals that the example files cannot hold
+// because their line breaks are real ones, and the edges of both forms.
+
+#[test]
+fn a_pem_private_key_over_several_lines_is_a_finding_at_its_opening_quotes() {
+    // Java text block, under no name that says secret.
+    assert_findings(
+        "src/Keys.java",
+        "class Keys {\n    String pem = \"\"\"\n        -----BEGIN PRIVATE KEY-----\n        aaaa1111bbbb2222\n        -----END PRIVATE KEY-----\n        \"\"\";\n}\n",
+        &[(2, 18)],
+    );
+    // C# raw string and verbatim string.
+    assert_findings(
+        "src/Keys.cs",
+        "class Keys\n{\n    string raw = \"\"\"\n        -----BEGIN PRIVATE KEY-----\n        aaaa1111bbbb2222\n        -----END PRIVATE KEY-----\n        \"\"\";\n    string verbatim = @\"-----BEGIN RSA PRIVATE KEY-----\naaaa1111bbbb2222\n-----END RSA PRIVATE KEY-----\";\n}\n",
+        &[(3, 18), (8, 23)],
+    );
+    // TypeScript template with no substitution, and a string with a continued line.
+    assert_findings(
+        "src/keys.ts",
+        "const pem = `\n-----BEGIN EC PRIVATE KEY-----\naaaa1111bbbb2222\n-----END EC PRIVATE KEY-----\n`;\n",
+        &[(1, 13)],
+    );
+    // Rust string and raw string over several lines.
+    assert_findings(
+        "src/lib.rs",
+        "const PEM: &str = \"-----BEGIN PRIVATE KEY-----\naaaa1111bbbb2222\n-----END PRIVATE KEY-----\n\";\nconst RAW: &str = r#\"-----BEGIN OPENSSH PRIVATE KEY-----\naaaa1111bbbb2222\n-----END OPENSSH PRIVATE KEY-----\"#;\n",
+        &[(1, 19), (5, 19)],
+    );
+}
+
+#[test]
+fn a_pem_private_key_with_windows_line_breaks_or_an_encrypted_key_with_headers_is_a_finding() {
+    assert_findings(
+        "src/keys.ts",
+        "const pem = `-----BEGIN PRIVATE KEY-----\r\naaaa1111bbbb2222\r\n-----END PRIVATE KEY-----\r\n`;\n",
+        &[(1, 13)],
+    );
+    assert_findings(
+        "src/Keys.java",
+        "class Keys {\n    String pem = \"-----BEGIN ENCRYPTED PRIVATE KEY-----\\nProc-Type: 4,ENCRYPTED\\n\\naaaa1111bbbb2222\\n-----END ENCRYPTED PRIVATE KEY-----\";\n}\n",
+        &[(2, 18)],
+    );
+}
+
+#[test]
+fn a_pem_header_with_no_line_of_key_or_no_footer_or_a_footer_of_another_kind_is_not_a_finding() {
+    for (path, source) in [
+        // The header and the footer, and nothing between: a real break, an escaped one, two of them.
+        (
+            "src/Keys.java",
+            "class Keys {\n    String a = \"\"\"\n        -----BEGIN PRIVATE KEY-----\n        -----END PRIVATE KEY-----\n        \"\"\";\n}\n",
+        ),
+        (
+            "src/Keys.java",
+            "class Keys {\n    String a = \"-----BEGIN PRIVATE KEY-----\\n-----END PRIVATE KEY-----\\n\";\n    String b = \"-----BEGIN PRIVATE KEY-----\\n\\n-----END PRIVATE KEY-----\\n\";\n}\n",
+        ),
+        // The header and a line of key, and no footer.
+        (
+            "src/keys.ts",
+            "const a = \"-----BEGIN PRIVATE KEY-----\\naaaa1111bbbb2222\\n\";\n",
+        ),
+        // A key of another kind, and a footer of another kind.
+        (
+            "src/Keys.cs",
+            "class Keys\n{\n    string a = \"-----BEGIN PUBLIC KEY-----\\naaaa1111bbbb2222\\n-----END PUBLIC KEY-----\\n\";\n    string b = \"-----BEGIN PRIVATE KEY-----\\naaaa1111bbbb2222\\n-----END PUBLIC KEY-----\\n\";\n    string c = \"-----BEGIN CERTIFICATE-----\\naaaa1111bbbb2222\\n-----END CERTIFICATE-----\\n\";\n}\n",
+        ),
+        // The header, then a line of key on the same line: it is not a line.
+        (
+            "src/lib.rs",
+            "const A: &str = \"-----BEGIN PRIVATE KEY----- aaaa1111bbbb2222 -----END PRIVATE KEY-----\";\n",
+        ),
+        // A template with a substitution is not a literal.
+        (
+            "src/keys.ts",
+            "const a = `-----BEGIN PRIVATE KEY-----\\n${body}\\n-----END PRIVATE KEY-----\\n`;\n",
+        ),
+    ] {
+        assert_clean(path, source);
+    }
+}
+
+#[test]
+fn a_header_value_is_a_finding_at_the_edge_of_sixteen_characters_and_a_letter_and_a_digit() {
+    // 16 characters of credential, with a letter and a digit: a finding. In each language.
+    assert_findings(
+        "src/Keys.java",
+        "class Keys {\n    String a = \"Bearer aaaaaaaaaaaaaaa1\";\n    String b = \"Basic 1aaaaaaaaaaaaaaa\";\n}\n",
+        &[(2, 16), (3, 16)],
+    );
+    assert_findings(
+        "src/lib.rs",
+        "const A: &str = r#\"bearer aaaaaaaaaaaaaaa1\"#;\n",
+        &[(1, 17)],
+    );
+    // 15 characters, or no digit, or no letter, or one more word: not a finding.
+    for source in [
+        "const a = \"Bearer aaaaaaaaaaaaaa1\";\n",
+        "const a = \"Bearer aaaaaaaaaaaaaaaa\";\n",
+        "const a = \"Bearer 1111111111111111\";\n",
+        "const a = \"Bearer aaaaaaaaaaaaaaa1 more\";\n",
+        "const a = \"Bearer  aaaaaaaaaaaaaaa1\";\n",
+        "const a = \"Bearer aaaaaaaaaaaaaaa1:\";\n",
+        "const a = \"A Bearer aaaaaaaaaaaaaaa1\";\n",
+        "const a = \"Bearer \";\n",
+    ] {
+        assert_clean("src/keys.ts", source);
+    }
+}
+
+#[test]
+fn a_header_credential_with_a_word_that_says_it_is_not_real_is_not_a_finding_in_each_language() {
+    assert_clean(
+        "src/Keys.java",
+        "class Keys {\n    String a = \"Bearer test-aaaa1111bbbb2222\";\n    String b = \"Bearer aaaa1111-example-bbbb2222\";\n}\n",
+    );
+    assert_clean(
+        "src/lib.rs",
+        "const A: &str = \"Bearer your-aaaa1111bbbb2222\";\nconst B: &str = \"Bearer aaaa1111_changeme_2222\";\n",
+    );
+}
+
+#[test]
+fn a_header_value_that_documents_an_example_is_not_a_finding_and_another_key_is() {
+    let value = "Bearer aaaa1111bbbb2222";
+    assert_clean(
+        "src/Keys.java",
+        &format!(
+            "class Keys {{\n    @Parameter(name = \"Authorization\", example = \"{value}\")\n    void a() {{}}\n    @Parameter(examples = {{\"{value}\"}})\n    void b() {{}}\n}}\n"
+        ),
+    );
+    assert_findings(
+        "src/Keys.java",
+        &format!(
+            "class Keys {{\n    @Parameter(name = \"Authorization\", description = \"{value}\")\n    void a() {{}}\n}}\n"
+        ),
+        &[(2, 54)],
+    );
+    assert_clean(
+        "src/keys.ts",
+        &format!(
+            "const a = {{ example: \"{value}\" }};\nconst b = {{ 'examples': ['{value}'] }};\n@ApiHeader({{ example: '{value}' }})\nclass C {{}}\n"
+        ),
+    );
+    assert_clean(
+        "src/Keys.cs",
+        &format!(
+            "class Keys\n{{\n    [Parameter(Example = \"{value}\")]\n    void A()\n    {{\n        Describe(example: \"{value}\");\n        var o = new Options {{ Examples = \"{value}\" }};\n    }}\n}}\n"
+        ),
+    );
+    assert_clean(
+        "src/lib.rs",
+        &format!(
+            "fn a() -> Header {{\n    Header {{ example: \"{value}\" }}\n}}\n#[param(example = \"{value}\")]\nfn b() {{}}\n"
+        ),
+    );
+    assert_findings(
+        "src/lib.rs",
+        &format!("fn a() -> Header {{\n    Header {{ sample_text: \"{value}\" }}\n}}\n"),
+        &[(2, 27)],
+    );
+}
+
+#[test]
+fn a_pem_or_a_header_in_a_rust_test_item_is_skipped_and_one_behind_not_test_is_not() {
+    let pem = "\"-----BEGIN PRIVATE KEY-----\\naaaa1111bbbb2222\\n-----END PRIVATE KEY-----\\n\"";
+    assert_clean(
+        "src/lib.rs",
+        &format!(
+            "#[cfg(test)]\nmod tests {{\n    const A: &str = {pem};\n    const B: &str = \"Bearer aaaa1111bbbb2222\";\n}}\n"
+        ),
+    );
+    assert_findings(
+        "src/lib.rs",
+        &format!("#[cfg(not(test))]\nconst A: &str = {pem};\n"),
+        &[(2, 17)],
+    );
+}
+
+#[test]
+fn an_allow_on_the_line_above_a_pem_or_a_header_covers_the_finding() {
+    assert_clean(
+        "src/keys.ts",
+        "// proctor: allow no-hardcoded-secret: a key of a test account that expires\nconst pem = \"-----BEGIN PRIVATE KEY-----\\naaaa1111bbbb2222\\n-----END PRIVATE KEY-----\\n\";\n// proctor: allow no-hardcoded-secret: a documented sample\nconst header = \"Bearer aaaa1111bbbb2222\";\n",
+    );
+}
+
+#[test]
+fn the_log_jsonl_and_sarif_hold_a_hash_of_a_pem_or_a_header_and_never_the_value() {
+    let repo = Repo::with_core_reviewed(15, "");
+    repo.track(
+        "src/lib.rs",
+        "const PEM: &str = \"-----BEGIN PRIVATE KEY-----\\nkx4m9vpw2ztq\\n-----END PRIVATE KEY-----\\n\";\nconst HEADER: &str = \"Bearer kx4m9vpw2ztq8dj3\";\n",
+    );
+
+    let jsonl = repo.check(&["--include-report-only", "--format", "jsonl"]);
+    let sarif = repo.check(&["--include-report-only", "--format", "sarif"]);
+
+    assert_eq!(stdout(&jsonl).lines().count(), 2, "{}", stdout(&jsonl));
+    for output in [stdout(&jsonl), stdout(&sarif)] {
+        assert!(!output.contains("kx4m9vpw2ztq"), "{output}");
+    }
+    let logged = repo.logged_findings();
+    // Two findings in each of the two runs.
+    assert_eq!(logged.len(), 4);
+    for finding in &logged {
+        assert!(!finding.to_string().contains("kx4m9vpw2ztq"), "{finding}");
+    }
 }
 
 // The test paths (test 4).
