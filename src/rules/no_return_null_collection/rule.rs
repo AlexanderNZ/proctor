@@ -27,9 +27,16 @@ pub const RULE: RuleSpec = RuleSpec {
         later_languages: &[],
     }),
     skips_test_code: false,
-    kind: RuleKind::Pattern(&[LanguagePattern {
-        language: Language::Java,
-        yaml: include_str!("java.yml"),
-        offending_code: OffendingCode::Matched,
-    }]),
+    kind: RuleKind::Pattern(&[
+        LanguagePattern {
+            language: Language::Java,
+            yaml: include_str!("java.yml"),
+            offending_code: OffendingCode::Matched,
+        },
+        LanguagePattern {
+            language: Language::CSharp,
+            yaml: include_str!("csharp.yml"),
+            offending_code: OffendingCode::Matched,
+        },
+    ]),
 };

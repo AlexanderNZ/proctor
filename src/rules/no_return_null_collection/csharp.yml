@@ -1,0 +1,126 @@
+# C16 no-return-null-collection, in C#: a `return` of `null`, or of a conditional with `null` as one
+# branch, and an expression body that is one of these, in a method, a local function or a property
+# getter whose declared type is an array, one of the collection types of the table, or a `Task` or
+# `ValueTask` of one. The words of a finding are in rule.rs. The examples are the tests.
+#
+# The finding starts at `return`, or at the `=>` of an expression body: the
+# `arrow_expression_clause` starts there. A lambda has no `arrow_expression_clause`: the grammar
+# gives its expression body as the body itself, and a lambda has no declared type, so it is never
+# judged.
+#
+# A `return` belongs to the innermost function around it. The `stopBy` key of `inside` stops the
+# search at a lambda, an anonymous method, a local function, and each member that has a body: the
+# node where the search stops is judged too, so a function that is not in the table stops it with
+# no match.
+#
+# A nullable type (`List<T>?`, `int[]?`, `Task<List<T>?>`, `Task<List<T>>?`) is a `nullable_type`,
+# which no rule below names as a collection type, so it is exempt. A member with an attribute
+# named `CanBeNull` or `MaybeNull` (any namespace, with or without `Attribute`, with or without a
+# target such as `return:`) is exempt too.
+#
+# A type is a collection type by the last part of its name, with or without type arguments, a
+# namespace or `global::`: `List<T>`, `System.Collections.Generic.List<T>`. The regular expression
+# anchors the name at both ends, so `ListNode` is not a collection type.
+utils:
+  collection-type:
+    any:
+      - kind: array_type
+      - any:
+          - kind: identifier
+          - kind: generic_name
+          - kind: qualified_name
+          - kind: alias_qualified_name
+        regex: ^(?:global\s*::\s*)?(?:[A-Za-z0-9_]+\s*\.\s*)*(?:IEnumerable|ICollection|IList|IReadOnlyCollection|IReadOnlyList|IDictionary|IReadOnlyDictionary|ISet|IReadOnlySet|List|Dictionary|HashSet|Queue|Stack)\s*(?:<|$)
+  returned-collection:
+    any:
+      - matches: collection-type
+      - kind: generic_name
+        regex: ^(?:Task|ValueTask)\s*<
+        has:
+          kind: type_argument_list
+          has:
+            matches: collection-type
+      - kind: qualified_name
+        regex: ^(?:global\s*::\s*)?(?:[A-Za-z0-9_]+\s*\.\s*)*(?:Task|ValueTask)\s*<
+        has:
+          field: name
+          kind: generic_name
+          has:
+            kind: type_argument_list
+            has:
+              matches: collection-type
+  nullable-attribute:
+    kind: attribute
+    has:
+      field: name
+      regex: ^(?:[A-Za-z0-9_]+\s*\.\s*)*(?:CanBeNull|MaybeNull)(?:Attribute)?$
+  without-a-none-attribute:
+    not:
+      has:
+        kind: attribute_list
+        has:
+          matches: nullable-attribute
+  collection-function:
+    any:
+      - kind: method_declaration
+        all:
+          - has:
+              field: returns
+              matches: returned-collection
+          - matches: without-a-none-attribute
+      - kind: local_function_statement
+        all:
+          - has:
+              field: type
+              matches: returned-collection
+          - matches: without-a-none-attribute
+      - kind: property_declaration
+        all:
+          - has:
+              field: type
+              matches: returned-collection
+          - matches: without-a-none-attribute
+      - kind: accessor_declaration
+        inside:
+          kind: accessor_list
+          inside:
+            kind: property_declaration
+            all:
+              - has:
+                  field: type
+                  matches: returned-collection
+              - matches: without-a-none-attribute
+  null-or-conditional:
+    any:
+      - kind: null_literal
+      - kind: conditional_expression
+        any:
+          - has:
+              field: consequence
+              kind: null_literal
+          - has:
+              field: alternative
+              kind: null_literal
+rule:
+  any:
+    - kind: return_statement
+      has:
+        matches: null-or-conditional
+      inside:
+        matches: collection-function
+        stopBy:
+          any:
+            - kind: lambda_expression
+            - kind: anonymous_method_expression
+            - kind: local_function_statement
+            - kind: method_declaration
+            - kind: accessor_declaration
+            - kind: constructor_declaration
+            - kind: destructor_declaration
+            - kind: operator_declaration
+            - kind: conversion_operator_declaration
+    - kind: arrow_expression_clause
+      has:
+        matches: null-or-conditional
+      inside:
+        matches: collection-function
