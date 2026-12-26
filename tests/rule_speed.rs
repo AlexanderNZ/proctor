@@ -3,7 +3,7 @@
 //! user's repository. F7 once took 66 of 69 seconds on a large monorepo, and no test noticed.
 //!
 //! For each language, the test writes one large generated file. The file holds the shapes that the
-//! rules read: imports, calls, `try` and `catch`, loops, `wait` calls, lazy fields behind `synchronized` blocks, `catch` of an interrupt in long methods, `lock()` statements in a file that imports a lock, classes with many members and an `equals` method, `async` methods with long parameter lists, `lock` statements around long bodies, `throw` statements in nested `catch` clauses, `throw` statements in `Dispose` methods and finalizers, `unsafe` blocks under long runs of comments, names that say secret with a placeholder or a secret as the value, PEM keys and `Bearer` values under any name, methods whose `return null` sits under deep blocks and lambdas, long runs of comparisons with `==` and `!=` beside literals and brackets, functions with a flag argument and calls
+//! rules read: imports, calls, `try` and `catch`, loops, `wait` calls, lazy fields behind `synchronized` blocks, `catch` of an interrupt in long methods, `lock()` statements in a file that imports a lock, classes with many members and an `equals` method, `async` methods with long parameter lists, `lock` statements around long bodies, `throw` statements in nested `catch` clauses, `throw` statements in `Dispose` methods and finalizers, `unsafe` blocks under long runs of comments, names that say secret with a placeholder or a secret as the value, PEM keys and `Bearer` values under any name, methods whose `return null` sits under deep blocks and lambdas, long runs of comparisons with `==` and `!=` beside literals and brackets, assertions with long chains, deep brackets and nested lambdas, functions with a flag argument and calls
 //! that pause. Then it runs `proctor check` with one rule on, for each rule that has a pattern in
 //! that language, and compares the time of each rule with the median time of the rules on the same
 //! file. The rules come from the registry and the languages from the rule's own list, so a rule or
@@ -284,6 +284,7 @@ fn java_unit(index: usize, flagged: bool) -> String {
     text.push_str(&secret_unit(Language::Java, index, flagged));
     text.push_str(&null_collection_unit(Language::Java, index, flagged));
     text.push_str(&float_unit(Language::Java, index, flagged));
+    text.push_str(&assertion_unit(Language::Java, index, flagged));
     write!(
         text,
         "class Step{index} {{\n    String run(Path path) {{\n        String value = compute({index});\n        render(value, path);\n        log(\"step {index}\");\n        try {{\n            Files.delete(path);\n        }} catch (IOException e) {{\n            handle(e);\n        }}\n        for (int attempt = 0; attempt < 3; attempt++) {{\n            retry(attempt);\n        }}\n        synchronized (this) {{\n            while (!ready({index})) {{\n                wait();\n            }}\n        }}\n        return value;\n    }}\n}}\n\n"
@@ -464,6 +465,72 @@ fn float_unit(language: Language, index: usize, flagged: bool) -> String {
         Language::TypeScript | Language::Tsx => format!(
             "export function floats{index}(x: number, y: number) {{\n  let r = false;\n{lines}  return r;\n}}\n\n"
         ),
+    }
+}
+
+/// Many assertions, for C18 `no-assertion-side-effects`: the rule looks for an assignment or an
+/// update below each assertion, so the cost grows with the number of assertions and with the size
+/// of each one. Each near miss is an assertion with a long chain of comparisons, or deep brackets
+/// around a sum, or a lambda that does work at the end of a chain of lambdas, or the same words in
+/// a call that is not an assertion (a library call in Java, `Trace.Assert` in C#). No finding comes
+/// of it. When `flagged`, the unit also holds assertions with a side effect after the long chain,
+/// after the deep brackets and beside a lambda. Java and C# have a unit, the languages of the rule.
+fn assertion_unit(language: Language, index: usize, flagged: bool) -> String {
+    let csharp = matches!(language, Language::CSharp);
+    // The assertion of Java is a statement, and the one of C# is a call.
+    let assert = |condition: &str| {
+        if csharp {
+            format!("Debug.Assert({condition});")
+        } else {
+            format!("assert {condition};")
+        }
+    };
+    let chain = (0..30)
+        .map(|link| format!("x != y{link}"))
+        .collect::<Vec<_>>()
+        .join(" && ");
+    let brackets = format!("{}x + 1{} > 0", "(".repeat(40), ")".repeat(40));
+    // A chain of lambdas, each inside the one before, with the work in the last.
+    let lambdas = if csharp {
+        format!("{}n++{} > 0", "Run(() => ".repeat(8), ")".repeat(8))
+    } else {
+        format!("{}n++{} > 0", "run(() -> ".repeat(8), ")".repeat(8))
+    };
+    let library = if csharp {
+        "Trace.Assert(x++ > 0);"
+    } else {
+        "assertTrue(x++ > 0);"
+    };
+    let mut lines = String::new();
+    for _ in 0..20 {
+        for condition in [&chain, &brackets, &lambdas] {
+            writeln!(lines, "        {}", assert(condition)).unwrap();
+        }
+        writeln!(lines, "        {library}").unwrap();
+    }
+    if flagged {
+        for _ in 0..10 {
+            writeln!(lines, "        {}", assert(&format!("{chain} && n++ > 0"))).unwrap();
+            writeln!(
+                lines,
+                "        {}",
+                assert(&format!("{brackets} && ++n > 0"))
+            )
+            .unwrap();
+            writeln!(
+                lines,
+                "        {}",
+                assert(&format!("{lambdas} && (n = 1) > 0"))
+            )
+            .unwrap();
+        }
+    }
+    if csharp {
+        format!(
+            "class Assertions{index}\n{{\n    void Run(int x, int n)\n    {{\n{lines}    }}\n}}\n\n"
+        )
+    } else {
+        format!("class Assertions{index} {{\n    void run(int x, int n) {{\n{lines}    }}\n}}\n\n")
     }
 }
 
@@ -789,6 +856,7 @@ fn csharp_unit(index: usize, flagged: bool) -> String {
     text.push_str(&secret_unit(Language::CSharp, index, flagged));
     text.push_str(&null_collection_unit(Language::CSharp, index, flagged));
     text.push_str(&float_unit(Language::CSharp, index, flagged));
+    text.push_str(&assertion_unit(Language::CSharp, index, flagged));
     write!(
         text,
         "class Step{index}\n{{\n    string Run(string path)\n    {{\n        var value = Compute({index});\n        Render(value, path);\n        Log(\"step {index}\");\n        try\n        {{\n            File.Delete(path);\n        }}\n        catch (IOException e)\n        {{\n            Handle(e);\n        }}\n        for (var attempt = 0; attempt < 3; attempt++)\n        {{\n            Retry(attempt);\n        }}\n        return value;\n    }}\n}}\n\n"
