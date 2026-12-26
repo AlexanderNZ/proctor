@@ -123,6 +123,11 @@ pub mod no_float_literal_equality {
     pub mod rule;
 }
 
+pub mod no_assertion_side_effects {
+    //! C18 `no-assertion-side-effects`.
+    pub mod rule;
+}
+
 pub mod no_undeclared_layer_import {
     //! L1 `no-undeclared-layer-import`.
     pub mod rule;
@@ -394,6 +399,7 @@ pub static REGISTRY: &[RuleSpec] = &[
     no_hardcoded_secret::rule::RULE,
     no_return_null_collection::rule::RULE,
     no_float_literal_equality::rule::RULE,
+    no_assertion_side_effects::rule::RULE,
     no_undeclared_layer_import::rule::RULE,
     no_layer_cycle::rule::RULE,
     no_banned_package_import::rule::RULE,
@@ -917,6 +923,7 @@ mod tests {
                 ("no-hardcoded-secret", "core", 16, "required"),
                 ("no-return-null-collection", "core", 17, "required"),
                 ("no-float-literal-equality", "core", 18, "flagged"),
+                ("no-assertion-side-effects", "core", 19, "required"),
                 ("no-undeclared-layer-import", "layers", 1, "required"),
                 ("no-layer-cycle", "layers", 2, "required"),
                 ("no-banned-package-import", "layers", 3, "required"),

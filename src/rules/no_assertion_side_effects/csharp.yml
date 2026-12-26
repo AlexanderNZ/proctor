@@ -1,0 +1,44 @@
+# C18 no-assertion-side-effects, in C#: a call of `Debug.Assert` that holds an assignment or an
+# increment or decrement in any of its arguments. The words of a finding are in rule.rs. The
+# examples are the tests.
+#
+# The finding starts at the call, so one assertion gives one finding, however many side effects
+# it holds. The call is `Debug.Assert`, `System.Diagnostics.Debug.Assert` or
+# `global::System.Diagnostics.Debug.Assert`. `Trace.Assert` is not read: Release builds keep it.
+# An `Assert` after `using static System.Diagnostics.Debug;` is not read either: its name is
+# alone, and does not say which class it comes from.
+#
+# An assignment is an `assignment_expression` (`=`, `+=`, `??=` and the rest). An increment or a
+# decrement is a `prefix_unary_expression` that starts with `++` or `--`, or a
+# `postfix_unary_expression` that ends with them: the other prefix and postfix operators (`!`,
+# `-`, the null-forgiving `!` after a name) are not read. A pattern that declares a variable
+# (`x is Order o`) and an `out var` argument are not assignments in the grammar.
+#
+# The `stopBy` key of `has` stops the search at a lambda and at an anonymous method: their work
+# happens when they are called, and not where the assertion is. The node where the search stops
+# is judged too, and neither kind is an assignment. A local function sits inside a body, so a
+# search never reaches one first. A method call is not read: its name does not say whether it
+# changes state.
+utils:
+  debug-assert:
+    kind: member_access_expression
+    regex: ^(?:(?:global\s*::\s*)?System\s*\.\s*Diagnostics\s*\.\s*)?Debug\s*\.\s*Assert$
+rule:
+  kind: invocation_expression
+  all:
+    - has:
+        field: function
+        matches: debug-assert
+    - has:
+        field: arguments
+        has:
+          stopBy:
+            any:
+              - kind: lambda_expression
+              - kind: anonymous_method_expression
+          any:
+            - kind: assignment_expression
+            - kind: prefix_unary_expression
+              regex: ^(?:\+\+|--)
+            - kind: postfix_unary_expression
+              regex: (?:\+\+|--)$
