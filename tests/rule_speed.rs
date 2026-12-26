@@ -3,7 +3,7 @@
 //! user's repository. F7 once took 66 of 69 seconds on a large monorepo, and no test noticed.
 //!
 //! For each language, the test writes one large generated file. The file holds the shapes that the
-//! rules read: imports, calls, `try` and `catch`, loops, `wait` calls, lazy fields behind `synchronized` blocks, `catch` of an interrupt in long methods, `lock()` statements in a file that imports a lock, classes with many members and an `equals` method, `async` methods with long parameter lists, `lock` statements around long bodies, `throw` statements in nested `catch` clauses, `throw` statements in `Dispose` methods and finalizers, `unsafe` blocks under long runs of comments, functions with a flag argument and calls
+//! rules read: imports, calls, `try` and `catch`, loops, `wait` calls, lazy fields behind `synchronized` blocks, `catch` of an interrupt in long methods, `lock()` statements in a file that imports a lock, classes with many members and an `equals` method, `async` methods with long parameter lists, `lock` statements around long bodies, `throw` statements in nested `catch` clauses, `throw` statements in `Dispose` methods and finalizers, `unsafe` blocks under long runs of comments, names that say secret with a placeholder or a secret as the value, functions with a flag argument and calls
 //! that pause. Then it runs `proctor check` with one rule on, for each rule that has a pattern in
 //! that language, and compares the time of each rule with the median time of the rules on the same
 //! file. The rules come from the registry and the languages from the rule's own list, so a rule or
@@ -100,6 +100,7 @@ fn rust_unit(index: usize, flagged: bool) -> String {
         .unwrap();
     }
     text.push_str(&rust_unsafe_unit(index, flagged));
+    text.push_str(&secret_unit(Language::Rust, index, flagged));
     text
 }
 
@@ -279,6 +280,7 @@ fn java_unit(index: usize, flagged: bool) -> String {
     text.push_str(&java_interrupt_unit(index, flagged));
     text.push_str(&java_lock_unit(index, flagged));
     text.push_str(&java_equals_unit(index, flagged));
+    text.push_str(&secret_unit(Language::Java, index, flagged));
     write!(
         text,
         "class Step{index} {{\n    String run(Path path) {{\n        String value = compute({index});\n        render(value, path);\n        log(\"step {index}\");\n        try {{\n            Files.delete(path);\n        }} catch (IOException e) {{\n            handle(e);\n        }}\n        for (int attempt = 0; attempt < 3; attempt++) {{\n            retry(attempt);\n        }}\n        synchronized (this) {{\n            while (!ready({index})) {{\n                wait();\n            }}\n        }}\n        return value;\n    }}\n}}\n\n"
@@ -309,6 +311,15 @@ fn typescript_unit(index: usize, flagged: bool, jsx: bool) -> String {
     text.push_str(&typescript_wrapper_unit(index, flagged));
     text.push_str(&typescript_return_type_unit(index, flagged));
     text.push_str(&typescript_literal_unit(index, flagged, jsx));
+    text.push_str(&secret_unit(
+        if jsx {
+            Language::Tsx
+        } else {
+            Language::TypeScript
+        },
+        index,
+        flagged,
+    ));
     text
 }
 
@@ -577,6 +588,7 @@ fn csharp_unit(index: usize, flagged: bool) -> String {
     text.push_str(&csharp_lock_unit(index, flagged));
     text.push_str(&csharp_throw_unit(index, flagged));
     text.push_str(&csharp_dispose_unit(index, flagged));
+    text.push_str(&secret_unit(Language::CSharp, index, flagged));
     write!(
         text,
         "class Step{index}\n{{\n    string Run(string path)\n    {{\n        var value = Compute({index});\n        Render(value, path);\n        Log(\"step {index}\");\n        try\n        {{\n            File.Delete(path);\n        }}\n        catch (IOException e)\n        {{\n            Handle(e);\n        }}\n        for (var attempt = 0; attempt < 3; attempt++)\n        {{\n            Retry(attempt);\n        }}\n        return value;\n    }}\n}}\n\n"
@@ -590,6 +602,87 @@ fn csharp_unit(index: usize, flagged: bool) -> String {
         .unwrap();
     }
     text
+}
+
+/// The values of a secret that pass a filter of C15 `no-hardcoded-secret`, each by another filter.
+const SECRET_PLACEHOLDERS: [&str; 12] = [
+    "Password",
+    "DB_PASSWORD",
+    "${db.password}",
+    "your-api-key-1",
+    "https://auth.example.org/oauth/token",
+    "spring.security.oauth2.client.registration.google.client-secret",
+    "Enter the password again",
+    "xxxxxxxx",
+    "00000000-0000-0000-0000-000000000000",
+    "/oauth/token",
+    "Contraseña",
+    "<token>",
+];
+
+/// Many names that say secret, for C15 `no-hardcoded-secret`: each literal is read by the name test
+/// of its place and by the filters, so the cost grows with the number of literals and with the
+/// number of places. Each near miss gives a placeholder to a secret name or a value to a name that
+/// does not say secret, so no finding comes of it. When `flagged`, the unit also holds the places
+/// of the rule with a value that passes every filter, and a fallback behind a long chain of `||`
+/// or `??`.
+fn secret_unit(language: Language, index: usize, flagged: bool) -> String {
+    let declare = |name: &str, value: &str| -> String {
+        match language {
+            Language::Rust => format!("const {name}: &str = \"{value}\";\n"),
+            Language::Java => format!("    String {name} = \"{value}\";\n"),
+            Language::TypeScript | Language::Tsx => {
+                format!("export const {name} = \"{value}\";\n")
+            }
+            Language::CSharp => format!("    string {name} = \"{value}\";\n"),
+        }
+    };
+    let mut body = String::new();
+    for member in 0..40 {
+        let (secret, label, key) = match language {
+            Language::Rust => (
+                format!("U{index}X{member}_PASSWORD"),
+                format!("U{index}X{member}_PASSWORD_LABEL"),
+                format!("U{index}X{member}_API_KEY"),
+            ),
+            _ => (
+                format!("u{index}x{member}Password"),
+                format!("u{index}x{member}PasswordLabel"),
+                format!("u{index}x{member}ApiKey"),
+            ),
+        };
+        body.push_str(&declare(
+            &secret,
+            SECRET_PLACEHOLDERS[member % SECRET_PLACEHOLDERS.len()],
+        ));
+        body.push_str(&declare(&label, "aaaa1111bbbb2222"));
+        body.push_str(&declare(
+            &key,
+            SECRET_PLACEHOLDERS[(member + 5) % SECRET_PLACEHOLDERS.len()],
+        ));
+    }
+    if flagged {
+        let secrets = match language {
+            Language::Rust => {
+                "const U{i}_TOKEN: &str = \"aaaa1111bbbb2222\";\nstatic U{i}_API_KEY: &str = \"0a0a0a0a1b1b1b1b\";\nfn fallback_{i}() -> String {\n    std::env::var(\"TOKEN\").unwrap_or_else(|_| \"aaaa1111bbbb2222\".into())\n}\n"
+            }
+            Language::Java => {
+                "    String u{i}Secret = \"aaaa1111bbbb2222\";\n    String u{i}Key = settings.getOrDefault(\"db.key\", \"aaaa1111bbbb2222\");\n    void configure{i}(Config config) {\n        config.db.password = \"aaaa1111bbbb2222\";\n        config.setApiKey(\"aaaa1111bbbb2222\");\n    }\n"
+            }
+            Language::TypeScript | Language::Tsx => {
+                "export const u{i}Token = \"aaaa1111bbbb2222\";\nexport const u{i}ApiKey = first || second || third || fourth || process.env.API_KEY || \"aaaa1111bbbb2222\";\nexport const u{i}Options = { password: \"aaaa1111bbbb2222\", nested: { secret: \"aaaa1111bbbb2222\" } };\n"
+            }
+            Language::CSharp => {
+                "    string u{i}Secret = \"aaaa1111bbbb2222\";\n    string u{i}ApiKey = config[\"ApiKey\"] ?? other ?? \"aaaa1111bbbb2222\";\n    void Configure{i}(Client client) {\n        client.SetToken(\"aaaa1111bbbb2222\");\n        var options = new Options { Password = \"aaaa1111bbbb2222\" };\n    }\n"
+            }
+        };
+        body.push_str(&secrets.replace("{i}", &index.to_string()));
+    }
+    match language {
+        Language::Java => format!("class Secrets{index} {{\n{body}}}\n\n"),
+        Language::CSharp => format!("class Secrets{index}\n{{\n{body}}}\n\n"),
+        Language::Rust | Language::TypeScript | Language::Tsx => format!("{body}\n"),
+    }
 }
 
 /// The large generated file of a language, and the path where a repository holds it.
