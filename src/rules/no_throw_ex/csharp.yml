@@ -1,0 +1,28 @@
+# C9 no-throw-ex, in C#: a `throw` of the variable of the `catch` that holds it, as in
+# `throw e;`. The words of a finding are in rule.rs. The examples are the tests.
+#
+# The finding starts at `throw`. The pattern is on the matched node itself, so it binds `$E` to
+# the thrown name before any other key reads it: an atomic `pattern` runs before every relational
+# key. Bound through `has` instead, `inside` would bind `$E` to the name of the nearest `catch`
+# first, and an inner `catch` with another name would hide the outer one. The `inside` key then
+# looks for a `catch_clause` whose `catch_declaration` has the name `$E`. A `catch_clause` with
+# another name does not match, so the search goes on to the next one out, and an inner `catch`
+# that throws the variable of an outer `catch` is a finding. The search stops at a lambda, an
+# anonymous method or a local function, which can run after the `catch` has ended. A `throw`
+# expression (`x ?? throw e`) is a `throw_expression`, which is not read.
+rule:
+  kind: throw_statement
+  pattern: throw $E;
+  inside:
+    kind: catch_clause
+    has:
+      kind: catch_declaration
+      has:
+        field: name
+        kind: identifier
+        pattern: $E
+    stopBy:
+      any:
+        - kind: lambda_expression
+        - kind: anonymous_method_expression
+        - kind: local_function_statement

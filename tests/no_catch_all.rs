@@ -378,15 +378,15 @@ const CATCH_ALL_IN_JAVA: &str = "class Job {\n    void run() {\n        try {\n 
 // A Java file puts C2 `no-wait-outside-loop` (edition 3), C3 `no-unsafe-double-checked-locking`
 // (edition 4), C4 `no-interrupt-swallow` (edition 5), C5 `no-lock-without-finally-unlock` (edition 6) and C6 `no-equals-without-hashcode` (edition 7) on trial too, with C1. A TSX file is
 // in the languages of C1 only.
-const TRIAL_NOTE: &str = "proctor: core is at edition 9 and you reviewed edition 1. On trial, running report-only: no-catch-all, no-wait-outside-loop, no-unsafe-double-checked-locking, no-interrupt-swallow, no-lock-without-finally-unlock, no-equals-without-hashcode. See its findings with `proctor check --include-report-only`, then set packs.core.reviewed = 9\n";
+const TRIAL_NOTE: &str = "proctor: core is at edition 10 and you reviewed edition 1. On trial, running report-only: no-catch-all, no-wait-outside-loop, no-unsafe-double-checked-locking, no-interrupt-swallow, no-lock-without-finally-unlock, no-equals-without-hashcode. See its findings with `proctor check --include-report-only`, then set packs.core.reviewed = 10\n";
 
-const TRIAL_NOTE_TSX: &str = "proctor: core is at edition 9 and you reviewed edition 1. On trial, running report-only: no-catch-all. See its findings with `proctor check --include-report-only`, then set packs.core.reviewed = 9\n";
+const TRIAL_NOTE_TSX: &str = "proctor: core is at edition 10 and you reviewed edition 1. On trial, running report-only: no-catch-all. See its findings with `proctor check --include-report-only`, then set packs.core.reviewed = 10\n";
 
 /// The note of a repository that reviewed edition 2: C1 has left the note, and C2 to C6 are on trial.
-const TRIAL_NOTE_AT_2: &str = "proctor: core is at edition 9 and you reviewed edition 2. On trial, running report-only: no-wait-outside-loop, no-unsafe-double-checked-locking, no-interrupt-swallow, no-lock-without-finally-unlock, no-equals-without-hashcode. See its findings with `proctor check --include-report-only`, then set packs.core.reviewed = 9\n";
+const TRIAL_NOTE_AT_2: &str = "proctor: core is at edition 10 and you reviewed edition 2. On trial, running report-only: no-wait-outside-loop, no-unsafe-double-checked-locking, no-interrupt-swallow, no-lock-without-finally-unlock, no-equals-without-hashcode. See its findings with `proctor check --include-report-only`, then set packs.core.reviewed = 10\n";
 
 /// The note of a repository that reviewed edition 1, and where the `[rules]` table names C1.
-const TRIAL_NOTE_WITHOUT_C1: &str = "proctor: core is at edition 9 and you reviewed edition 1. On trial, running report-only: no-wait-outside-loop, no-unsafe-double-checked-locking, no-interrupt-swallow, no-lock-without-finally-unlock, no-equals-without-hashcode. See its findings with `proctor check --include-report-only`, then set packs.core.reviewed = 9\n";
+const TRIAL_NOTE_WITHOUT_C1: &str = "proctor: core is at edition 10 and you reviewed edition 1. On trial, running report-only: no-wait-outside-loop, no-unsafe-double-checked-locking, no-interrupt-swallow, no-lock-without-finally-unlock, no-equals-without-hashcode. See its findings with `proctor check --include-report-only`, then set packs.core.reviewed = 10\n";
 
 #[test]
 fn with_core_reviewed_at_1_a_catch_all_is_not_printed_is_in_the_log_and_exits_0() {
@@ -720,7 +720,7 @@ fn explain_prints_the_pack_and_edition_of_the_rule_and_says_why_rust_has_no_patt
 fn explain_core_lists_the_rule_at_edition_2() {
     let text = explain("core");
 
-    assert!(text.starts_with("core (edition 9): "), "{text}");
+    assert!(text.starts_with("core (edition 10): "), "{text}");
     assert!(
         text.contains(
             "  C1 no-catch-all: recommended level report-only, edition 2; languages: Java, TypeScript, TSX, C#\n"

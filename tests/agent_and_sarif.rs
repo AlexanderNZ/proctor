@@ -808,6 +808,16 @@ const ONE_FINDING_SARIF: &str = r#"{
             },
             {
               "help": {
+                "markdown": "@explain:no-throw-ex@",
+                "text": "@explain:no-throw-ex@"
+              },
+              "id": "no-throw-ex",
+              "shortDescription": {
+                "text": "rethrowing a caught exception by name replaces its stack trace with this line"
+              }
+            },
+            {
+              "help": {
                 "markdown": "@explain:no-undeclared-layer-import@",
                 "text": "@explain:no-undeclared-layer-import@"
               },

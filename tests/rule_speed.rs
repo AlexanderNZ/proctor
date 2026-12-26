@@ -3,7 +3,7 @@
 //! user's repository. F7 once took 66 of 69 seconds on a large monorepo, and no test noticed.
 //!
 //! For each language, the test writes one large generated file. The file holds the shapes that the
-//! rules read: imports, calls, `try` and `catch`, loops, `wait` calls, lazy fields behind `synchronized` blocks, `catch` of an interrupt in long methods, `lock()` statements in a file that imports a lock, classes with many members and an `equals` method, `async` methods with long parameter lists, `lock` statements around long bodies, functions with a flag argument and calls
+//! rules read: imports, calls, `try` and `catch`, loops, `wait` calls, lazy fields behind `synchronized` blocks, `catch` of an interrupt in long methods, `lock()` statements in a file that imports a lock, classes with many members and an `equals` method, `async` methods with long parameter lists, `lock` statements around long bodies, `throw` statements in nested `catch` clauses, functions with a flag argument and calls
 //! that pause. Then it runs `proctor check` with one rule on, for each rule that has a pattern in
 //! that language, and compares the time of each rule with the median time of the rules on the same
 //! file. The rules come from the registry and the languages from the rule's own list, so a rule or
@@ -329,9 +329,38 @@ fn csharp_lock_unit(index: usize, flagged: bool) -> String {
     text
 }
 
+/// A C# class with many `catch` clauses, for C9 `no-throw-ex`. The near misses are a bare `throw;`,
+/// a `throw` of another name, a `throw` of a new exception, and a `throw` of the caught name in a
+/// lambda, each deep inside nested blocks and `catch` clauses of other names, so the search for the
+/// `catch` that holds the name climbs far. When `flagged`, the class also holds a `throw` of the
+/// name of the `catch`, and a `throw` of the name of an outer `catch`, in the same nesting.
+fn csharp_throw_unit(index: usize, flagged: bool) -> String {
+    let body = "                Touch(count);\n".repeat(20);
+    let mut text = format!("class Throws{index}\n{{\n    private int count;\n\n");
+    for member in 0..30 {
+        write!(
+            text,
+            "    void Safe{member}(Exception other)\n    {{\n        try\n        {{\n            Run({member});\n        }}\n        catch (IOException outer)\n        {{\n            if (count > {member})\n            {{\n                try\n                {{\n{body}                }}\n                catch (TimeoutException inner)\n                {{\n                    Action later = () => throw outer;\n                    throw other;\n                }}\n                throw;\n            }}\n            throw new StoreException(\"failed\", outer);\n        }}\n    }}\n\n"
+        )
+        .unwrap();
+    }
+    if flagged {
+        for member in 0..10 {
+            write!(
+                text,
+                "    void Flagged{member}()\n    {{\n        try\n        {{\n            Run({member});\n        }}\n        catch (IOException outer)\n        {{\n            if (count > {member})\n            {{\n                try\n                {{\n{body}                }}\n                catch (TimeoutException inner)\n                {{\n                    throw outer;\n                }}\n                throw outer;\n            }}\n        }}\n    }}\n\n"
+            )
+            .unwrap();
+        }
+    }
+    text.push_str("}\n\n");
+    text
+}
+
 fn csharp_unit(index: usize, flagged: bool) -> String {
     let mut text = csharp_async_unit(index, flagged);
     text.push_str(&csharp_lock_unit(index, flagged));
+    text.push_str(&csharp_throw_unit(index, flagged));
     write!(
         text,
         "class Step{index}\n{{\n    string Run(string path)\n    {{\n        var value = Compute({index});\n        Render(value, path);\n        Log(\"step {index}\");\n        try\n        {{\n            File.Delete(path);\n        }}\n        catch (IOException e)\n        {{\n            Handle(e);\n        }}\n        for (var attempt = 0; attempt < 3; attempt++)\n        {{\n            Retry(attempt);\n        }}\n        return value;\n    }}\n}}\n\n"
