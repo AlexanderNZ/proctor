@@ -73,6 +73,11 @@ pub mod no_async_void {
     pub mod rule;
 }
 
+pub mod no_lock_on_public_object {
+    //! C8 `no-lock-on-public-object`.
+    pub mod rule;
+}
+
 pub mod no_undeclared_layer_import {
     //! L1 `no-undeclared-layer-import`.
     pub mod rule;
@@ -329,6 +334,7 @@ pub static REGISTRY: &[RuleSpec] = &[
     no_lock_without_finally_unlock::rule::RULE,
     no_equals_without_hashcode::rule::RULE,
     no_async_void::rule::RULE,
+    no_lock_on_public_object::rule::RULE,
     no_undeclared_layer_import::rule::RULE,
     no_layer_cycle::rule::RULE,
     no_banned_package_import::rule::RULE,
@@ -774,6 +780,7 @@ mod tests {
                 ("no-lock-without-finally-unlock", "core", 6, "required"),
                 ("no-equals-without-hashcode", "core", 7, "required"),
                 ("no-async-void", "core", 8, "required"),
+                ("no-lock-on-public-object", "core", 9, "required"),
                 ("no-undeclared-layer-import", "layers", 1, "required"),
                 ("no-layer-cycle", "layers", 2, "required"),
                 ("no-banned-package-import", "layers", 3, "required"),
