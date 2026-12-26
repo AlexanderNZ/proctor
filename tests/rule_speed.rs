@@ -3,7 +3,7 @@
 //! user's repository. F7 once took 66 of 69 seconds on a large monorepo, and no test noticed.
 //!
 //! For each language, the test writes one large generated file. The file holds the shapes that the
-//! rules read: imports, calls, `try` and `catch`, loops, `wait` calls, lazy fields behind `synchronized` blocks, `catch` of an interrupt in long methods, `lock()` statements in a file that imports a lock, classes with many members and an `equals` method, `async` methods with long parameter lists, `lock` statements around long bodies, `throw` statements in nested `catch` clauses, `throw` statements in `Dispose` methods and finalizers, functions with a flag argument and calls
+//! rules read: imports, calls, `try` and `catch`, loops, `wait` calls, lazy fields behind `synchronized` blocks, `catch` of an interrupt in long methods, `lock()` statements in a file that imports a lock, classes with many members and an `equals` method, `async` methods with long parameter lists, `lock` statements around long bodies, `throw` statements in nested `catch` clauses, `throw` statements in `Dispose` methods and finalizers, `unsafe` blocks under long runs of comments, functions with a flag argument and calls
 //! that pause. Then it runs `proctor check` with one rule on, for each rule that has a pattern in
 //! that language, and compares the time of each rule with the median time of the rules on the same
 //! file. The rules come from the registry and the languages from the rule's own list, so a rule or
@@ -96,6 +96,48 @@ fn rust_unit(index: usize, flagged: bool) -> String {
         write!(
             text,
             "fn flagged{index}(path: &str, url: Url) {{\n    sleep(Duration::from_secs(1));\n    std::thread::sleep(Duration::from_millis(10));\n    if let Err(_) = fs::remove_file(path) {{}}\n    loop {{\n        poll();\n    }}\n    reqwest::get(url).await;\n}}\n\npub fn save{index}(overwrite: bool) {{\n    if overwrite {{\n        write_over();\n    }} else {{\n        write_new();\n    }}\n}}\n\n"
+        )
+        .unwrap();
+    }
+    text.push_str(&rust_unsafe_unit(index, flagged));
+    text
+}
+
+/// Many `unsafe` blocks, for C14 `no-unsafe-without-safety-comment`: the rule looks back through
+/// the siblings of a block and of its enclosing statement, past comments and attributes, so the
+/// cost grows with a long run of comments and with deep nesting. Each near miss has a `SAFETY:`
+/// comment at the top of a long run of other comments, or in a block that starts with it, or
+/// above a statement that holds blocks several levels down. When `flagged`, the unit also holds
+/// blocks and impls with a long run of comments that holds no proof, and a long list of blocks
+/// under one comment, where only the first is covered.
+fn rust_unsafe_unit(index: usize, flagged: bool) -> String {
+    let run = (0..40)
+        .map(|line| format!("    // Line {line} of a long note.\n"))
+        .collect::<String>();
+    let mut text = String::new();
+    for member in 0..30 {
+        write!(
+            text,
+            "fn proved{index}x{member}(pointer: *const u8) -> u8 {{\n    // SAFETY: the caller passes a live pointer.\n{run}    #[allow(unused_unsafe)]\n    let first = unsafe {{ *pointer }};\n    let second = unsafe {{\n        // SAFETY: the offset is inside the buffer.\n        *pointer.add({member})\n    }};\n    // SAFETY: the same pointer, read twice.\n    let third = if first > 0 {{ if second > 0 {{ if first > second {{ unsafe {{ *pointer }} }} else {{ 0 }} }} else {{ 0 }} }} else {{ 0 }};\n    first + second + third\n}}\n\n// SAFETY: a handle owns its byte.\nunsafe impl Send for Proved{index}x{member} {{}}\n\n"
+        )
+        .unwrap();
+    }
+    if flagged {
+        write!(
+            text,
+            "fn unproved{index}(pointer: *const u8) -> u8 {{\n{run}    let first = unsafe {{ *pointer }};\n"
+        )
+        .unwrap();
+        for member in 0..60 {
+            writeln!(
+                text,
+                "    let second{member} = unsafe {{ *pointer.add({member}) }};"
+            )
+            .unwrap();
+        }
+        write!(
+            text,
+            "    first\n}}\n\n{run}unsafe impl Send for Unproved{index} {{}}\n\n"
         )
         .unwrap();
     }
