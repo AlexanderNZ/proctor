@@ -505,6 +505,7 @@ fn a_repository_with_no_packs_table_does_not_run_the_rule_and_prints_no_note() {
 #[test]
 fn proctor_packs_shows_the_rule_on_trial_in_the_core_block() {
     let repo = Repo::with_core_reviewed(1, "");
+    repo.track("src/Job.java", "class Job {}\n");
 
     let output = repo.run("packs", &[]);
 
@@ -529,6 +530,126 @@ fn proctor_packs_shows_no_trial_at_reviewed_2() {
         "{}",
         stdout(&output)
     );
+}
+
+// The trial filter by language (docs/design/language-rules.md, "The policy"): C1 has patterns
+// for Java, TypeScript, TSX and C#, and none for Rust.
+
+#[test]
+fn in_a_repository_with_only_rust_files_the_rule_is_not_on_trial_and_no_note_names_it() {
+    let repo = Repo::with_core_reviewed(1, "");
+    repo.track("src/lib.rs", "pub fn f() {}\n");
+
+    let check = repo.check(&[]);
+    let packs = repo.run("packs", &[]);
+
+    assert_eq!(check.status.code(), Some(0), "{}", stderr(&check));
+    assert_eq!(notes(&check), "");
+    assert!(
+        stdout(&packs).contains("  here: on, level required, reviewed 1\n"),
+        "{}",
+        stdout(&packs)
+    );
+}
+
+#[test]
+fn a_java_file_under_check_exclude_does_not_put_the_rule_on_trial() {
+    let repo = Repo::with_config(
+        "[packs]\ncore = { level = \"required\", reviewed = 1 }\n\n[check]\nexclude = [\"vendor/**\"]\n",
+    );
+    repo.track("src/lib.rs", "pub fn f() {}\n");
+    repo.track("vendor/Job.java", CATCH_ALL_IN_JAVA);
+
+    let check = repo.check(&["--include-report-only"]);
+    let packs = repo.run("packs", &[]);
+
+    assert_eq!(check.status.code(), Some(0), "{}", stderr(&check));
+    assert_eq!(stdout(&check), "");
+    assert_eq!(notes(&check), "");
+    assert!(
+        stdout(&packs).contains("  here: on, level required, reviewed 1\n"),
+        "{}",
+        stdout(&packs)
+    );
+}
+
+#[test]
+fn a_java_file_that_git_ignores_does_not_put_the_rule_on_trial() {
+    let repo = Repo::with_core_reviewed(1, "");
+    repo.track(".gitignore", "build/\n");
+    repo.track("src/lib.rs", "pub fn f() {}\n");
+    repo.dir
+        .child("build/Job.java")
+        .write_str(CATCH_ALL_IN_JAVA)
+        .unwrap();
+
+    let check = repo.check(&["--include-report-only"]);
+    let packs = repo.run("packs", &[]);
+
+    assert_eq!(check.status.code(), Some(0), "{}", stderr(&check));
+    assert_eq!(stdout(&check), "");
+    assert_eq!(notes(&check), "");
+    assert!(
+        stdout(&packs).contains("  here: on, level required, reviewed 1\n"),
+        "{}",
+        stdout(&packs)
+    );
+}
+
+#[test]
+fn the_first_committable_java_file_puts_the_rule_on_trial_on_the_next_run() {
+    let repo = Repo::with_core_reviewed(1, "");
+    repo.track("src/lib.rs", "pub fn f() {}\n");
+    assert_eq!(notes(&repo.check(&[])), "");
+
+    // A new file that git would commit, not yet staged.
+    repo.dir
+        .child("src/Job.java")
+        .write_str(CATCH_ALL_IN_JAVA)
+        .unwrap();
+    let check = repo.check(&["--include-report-only"]);
+    let packs = repo.run("packs", &[]);
+
+    assert_eq!(check.status.code(), Some(0), "{}", stderr(&check));
+    assert_eq!(notes(&check), TRIAL_NOTE);
+    assert_eq!(
+        stdout(&check),
+        concise_at("report-only", "src/Job.java", &[(5, 11)])
+    );
+    assert!(
+        stdout(&packs).contains("  here: on, level required, reviewed 1; on trial: no-catch-all\n"),
+        "{}",
+        stdout(&packs)
+    );
+}
+
+#[test]
+fn a_file_in_any_one_of_the_languages_of_the_rule_puts_it_on_trial() {
+    let repo = Repo::with_core_reviewed(1, "");
+    repo.track("src/view.tsx", "export const view = () => <p />;\n");
+
+    let check = repo.check(&[]);
+    let packs = repo.run("packs", &[]);
+
+    assert_eq!(notes(&check), TRIAL_NOTE);
+    assert!(
+        stdout(&packs).contains("; on trial: no-catch-all\n"),
+        "{}",
+        stdout(&packs)
+    );
+}
+
+#[test]
+fn a_rules_line_runs_the_rule_in_a_repository_with_no_file_of_its_languages_with_no_note_and_no_error()
+ {
+    let repo = Repo::with_rules(C1_REQUIRED);
+    repo.track("src/lib.rs", "pub fn f() {}\n");
+
+    let output = repo.check(&[]);
+
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    assert_eq!(stdout(&output), "");
+    assert_eq!(notes(&output), "");
 }
 
 #[test]

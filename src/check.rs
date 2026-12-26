@@ -142,14 +142,10 @@ pub fn run(cwd: &Path, options: Options, environment: &Environment) -> Report {
         Ok(sources) => sources,
         Err(error) => return Report::failed(&error),
     };
-    let aliases = read_aliases(&top_level, &settings, &sources, &files);
-    let found = match find(
-        &settings.rules,
-        &sources,
-        settings.layers.as_ref(),
-        &files,
-        &aliases,
-    ) {
+    let checked = languages_of(sources.iter().map(|source| source.language));
+    let rules = settings.rules(&checked);
+    let aliases = read_aliases(&top_level, &settings, &rules, &sources, &files);
+    let found = match find(&rules, &sources, settings.layers.as_ref(), &files, &aliases) {
         Ok(found) => found,
         Err(FindError::Broken(error)) => return Report::failed(&error),
         Err(FindError::Tsconfig(message)) => return Report::failed(&message),
@@ -161,7 +157,11 @@ pub fn run(cwd: &Path, options: Options, environment: &Environment) -> Report {
         }
     };
     let findings = found.findings;
-    let notes: Vec<String> = settings.notes.iter().chain(&found.lines).cloned().collect();
+    let notes: Vec<String> = settings
+        .notes(&checked)
+        .into_iter()
+        .chain(found.lines)
+        .collect();
     // A report-only finding cannot fail a build, so a lost log is a warning, not an error.
     let warning = match write_log(&findings, &top_level, environment) {
         Ok(()) => String::new(),
@@ -202,21 +202,22 @@ fn notes_text(format: Format, notes: &[String]) -> String {
 }
 
 /// The aliases of the TypeScript files in layers, from the `tsconfig*.json` files that govern
-/// them (docs/design/ts-aliases.md). Nothing is read when no boundary rule that follows imports
-/// runs, or when the repository has no layer map. `check.exclude` does not apply to a
-/// `tsconfig`: it is not a source file. A file that cannot be read gives
+/// them (docs/design/ts-aliases.md). Nothing is read when no boundary rule of `rules`, the rules
+/// that run, follows imports, or when the repository has no layer map. `check.exclude` does not
+/// apply to a `tsconfig`: it is not a source file. A file that cannot be read gives
 /// [`Aliases::Stopped`]: whether that stops the run depends on the rules, and the boundary
 /// rules decide.
 fn read_aliases(
     top_level: &Path,
     settings: &config::CheckConfig,
+    rules: &[EnabledRule],
     sources: &[Source],
     files: &[String],
 ) -> Aliases {
     let Some(map) = &settings.layers else {
         return Aliases::default();
     };
-    if !boundary::follows_imports(&settings.rules) {
+    if !boundary::follows_imports(rules) {
         return Aliases::default();
     }
     let typescript = boundary::typescript_files_in_layers(map, sources);
@@ -299,9 +300,35 @@ pub fn committable_files(top_level: &Path) -> Result<Vec<String>, CheckError> {
     Ok(files)
 }
 
-/// The files of `files` (from [`committable_files`]) that a rule can check: a file in a
-/// language that proctor parses, less the files that match `exclude`. The result keeps the
-/// order of `files`.
+/// The checked files of `files` (from [`committable_files`]), each with its language: a file
+/// in a language that proctor parses, less the files that match `exclude`. They keep the order
+/// of `files`.
+pub fn checked_files<'a>(
+    files: &'a [String],
+    exclude: &'a ExcludedPaths,
+) -> impl Iterator<Item = (&'a String, Language)> + 'a {
+    files
+        .iter()
+        .filter_map(|path| Language::of_path(path).map(|language| (path, language)))
+        .filter(|(path, _)| !exclude.matches(path))
+}
+
+/// The languages of `checked`, the languages of the checked files, each once, in the order
+/// that they first come. A rule on trial whose languages are not among them does not run
+/// (docs/design/language-rules.md, "The policy").
+#[must_use]
+pub fn languages_of(checked: impl IntoIterator<Item = Language>) -> Vec<Language> {
+    let mut languages = Vec::new();
+    for language in checked {
+        if !languages.contains(&language) {
+            languages.push(language);
+        }
+    }
+    languages
+}
+
+/// The checked files of `files` (from [`committable_files`]), read: the files that a rule can
+/// check ([`checked_files`]). The result keeps the order of `files`.
 ///
 /// # Errors
 ///
@@ -312,13 +339,7 @@ pub fn sources(
     exclude: &ExcludedPaths,
 ) -> Result<Vec<Source>, CheckError> {
     let mut sources = Vec::new();
-    for path in files {
-        let Some(language) = Language::of_path(path) else {
-            continue;
-        };
-        if exclude.matches(path) {
-            continue;
-        }
+    for (path, language) in checked_files(files, exclude) {
         let bytes = fs::read(top_level.join(path))
             .map_err(|error| CheckError(format!("{path}: cannot read the file: {error}")))?;
         let text = String::from_utf8(bytes)

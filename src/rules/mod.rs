@@ -414,13 +414,12 @@ mod tests {
                 if languages.contains(&language) {
                     continue;
                 }
-                let name = if language == Language::Tsx
-                    && !languages.contains(&Language::TypeScript)
-                {
-                    Language::TypeScript.title()
-                } else {
-                    language.title()
-                };
+                let name =
+                    if language == Language::Tsx && !languages.contains(&Language::TypeScript) {
+                        Language::TypeScript.title()
+                    } else {
+                        language.title()
+                    };
                 if !names(rule.explain, name) {
                     return Err(format!(
                         "{} has no {} pattern, and its explanation does not name {name}",

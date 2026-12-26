@@ -9,6 +9,7 @@ An entry starts with the subsection `### Consumer impact` when the release needs
 ### Consumer impact
 
 - **`proctor explain` names the languages of a pattern rule.** The facts line above a rule's explanation now ends with its languages, the languages of its patterns: `pack: core (edition 2); recommended level: report-only; languages: Java, TypeScript, TSX, C#`. Each pattern rule's line in `proctor explain <pack>` ends the same way. The help of each rule in `--format sarif` is that text, so it changes too. A boundary rule's lines don't change: its explanation names its languages (`docs/design/language-rules.md`).
+- **A rule on trial needs a file in one of its languages.** In a repository with no checked file in any language of a pattern rule on trial, the rule doesn't run, the trial note of `proctor check` doesn't list it, and the `; on trial:` list of `proctor packs` leaves it out. A checked file is one that `proctor check` reads: a file git would commit, not under `check.exclude`. So a repository with `core` reviewed at edition 1 and no Java, TypeScript or C# file no longer sees `no-catch-all` in the note. The first such file puts the rule on trial on the next run. A rule whose edition `reviewed` has already passed runs at its level, as before. `proctor packs` shows the same list as the note (`docs/design/language-rules.md`).
 
 ## [0.5.0] - 2026-12-22
 

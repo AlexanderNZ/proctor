@@ -143,7 +143,7 @@ fn the_output_is_exactly_the_text_of_the_design() {
     let expected = "\
 core (edition 2): any code in a supported language
   needs: nothing
-  here: on, level required, reviewed 1; on trial: no-catch-all
+  here: on, level required, reviewed 1
   found: nothing to set up
 
 layers (edition 4): a repository that names its layers

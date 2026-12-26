@@ -65,7 +65,10 @@ fn explain_prints_the_explanation_of_f7_with_its_level_and_what_it_misses() {
     )
     .unwrap();
     let text = String::from_utf8(output.stdout).unwrap();
-    assert_eq!(text, format!("{}{saved}", core_line("flagged", EVERY_LANGUAGE)));
+    assert_eq!(
+        text,
+        format!("{}{saved}", core_line("flagged", EVERY_LANGUAGE))
+    );
     assert!(text.contains("\n# no-sleep-to-wait (F7)\n"), "{text}");
     assert_level_is_stated_only_in_the_facts_line(&text);
     assert!(text.contains("## False alarms and what to do"), "{text}");
@@ -83,7 +86,10 @@ fn explain_prints_the_explanation_of_r7a_with_its_level_its_false_alarms_and_wha
     )
     .unwrap();
     let text = String::from_utf8(output.stdout).unwrap();
-    assert_eq!(text, format!("{}{saved}", core_line("flagged", EVERY_LANGUAGE)));
+    assert_eq!(
+        text,
+        format!("{}{saved}", core_line("flagged", EVERY_LANGUAGE))
+    );
     assert!(text.contains("\n# no-endless-loop (R7a)\n"), "{text}");
     assert_level_is_stated_only_in_the_facts_line(&text);
     assert!(text.contains("## False alarms and what to do"), "{text}");
@@ -129,7 +135,10 @@ fn explain_prints_the_explanation_of_f2_with_its_level_its_false_alarms_and_what
     )
     .unwrap();
     let text = String::from_utf8(output.stdout).unwrap();
-    assert_eq!(text, format!("{}{saved}", core_line("flagged", EVERY_LANGUAGE)));
+    assert_eq!(
+        text,
+        format!("{}{saved}", core_line("flagged", EVERY_LANGUAGE))
+    );
     assert!(text.contains("\n# no-flag-argument (F2)\n"), "{text}");
     assert_level_is_stated_only_in_the_facts_line(&text);
     assert!(text.contains("## False alarms and what to do"), "{text}");

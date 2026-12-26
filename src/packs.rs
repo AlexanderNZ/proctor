@@ -4,10 +4,11 @@
 
 use std::path::Path;
 
-use crate::check::Report;
+use crate::check::{self, Report};
 use crate::config::{self, PackStanding, Trial};
 use crate::draft::{self, Summary};
 use crate::finding::Level;
+use crate::language::Language;
 use crate::rules::Found;
 
 /// The last line of the output: who switches a pack on.
@@ -16,16 +17,24 @@ const CLOSING_LINE: &str = "A maintainer switches a pack on in .proctor/config.t
 /// Run the command for the repository that holds `cwd`. It prints the same text for the same
 /// repository, and exits 2 outside a git repository, over a `[packs]` or `[rules]` table that
 /// `proctor check` refuses, and over what stops `proctor layers draft`: the `found` line of
-/// `layers` counts checked files, so a bad `[check]` table stops it too.
+/// `layers` counts checked files, so a bad `[check]` table stops it too. The `here` lines need
+/// the checked files as well: a rule on trial whose languages have no checked file is not on
+/// trial (docs/design/language-rules.md, "The policy").
 #[must_use]
 pub fn run(cwd: &Path) -> Report {
     let Some(top_level) = config::top_level(cwd) else {
         return Report::failed(&config::NOT_A_REPOSITORY);
     };
-    let standings = match config::pack_standings(&config::repository_file(&top_level)) {
-        Ok(standings) => standings,
+    let repository_file = config::repository_file(&top_level);
+    let lines = match config::pack_lines(&repository_file) {
+        Ok(lines) => lines,
         Err(error) => return Report::failed(&error),
     };
+    let checked = match checked_languages(&top_level, &repository_file) {
+        Ok(checked) => checked,
+        Err(error) => return Report::failed(&error),
+    };
+    let standings = lines.standings(&checked);
     // The draft is counted once, and only when a pack counts it.
     let drafted = if counts_a_draft(&standings) {
         match draft::summary(&top_level) {
@@ -40,6 +49,17 @@ pub fn run(cwd: &Path) -> Report {
         stderr: String::new(),
         exit_code: 0,
     }
+}
+
+/// The languages of the checked files of the repository at `top_level`, as `proctor check`
+/// finds them: the files that git would commit, less those that `check.exclude` in
+/// `repository_file` names.
+fn checked_languages(top_level: &Path, repository_file: &Path) -> Result<Vec<Language>, String> {
+    let exclude = config::check_exclude(repository_file).map_err(|error| error.to_string())?;
+    let files = check::committable_files(top_level).map_err(|error| error.to_string())?;
+    Ok(check::languages_of(
+        check::checked_files(&files, &exclude).map(|(_, language)| language),
+    ))
 }
 
 /// True when a pack's `found` line counts what a draft finds.
@@ -143,7 +163,6 @@ mod tests {
 
     use super::*;
     use crate::config::PackSwitch;
-    use crate::language::Language;
     use crate::rules::{LanguageEdition, Membership, PackSpec, RuleSpec};
 
     static PACK: PackSpec = PackSpec {
@@ -315,7 +334,13 @@ mod tests {
             reviewed: 3,
         }];
 
-        let standings = config::standings(LAYERS_PACKS, &java_registry(), &[], &switches);
+        let standings = config::standings(
+            LAYERS_PACKS,
+            &java_registry(),
+            &[],
+            &switches,
+            Language::ALL,
+        );
 
         assert_eq!(
             here(&standings[0]),
