@@ -1,0 +1,512 @@
+//! Black-box tests of D1 `no-query-in-loop` through `proctor check`, `proctor packs` and `proctor
+//! explain` (docs/design/data-access.md, "D1 `no-query-in-loop`", "The `database` pack", and "How
+//! we'll know it works", tests 1, 2, 5 and 7). Each test makes a throwaway git repository, runs
+//! the built binary in it, and reads stdout, stderr and the exit code.
+//!
+//! The example test (`tests/rule_examples.rs`) checks the pattern files against the examples
+//! (tests 1 and 2), and `tests/rule_speed.rs` holds the speed guard. These tests check what a
+//! user sees: the place of each finding, the level of the pack, the words, the fingerprint and
+//! the explanation.
+
+#![expect(
+    clippy::unwrap_used,
+    reason = "test code: a panic reports the failure; allow-*-in-tests covers #[test] functions only"
+)]
+
+use std::fs;
+use std::path::Path;
+use std::process::{Command as Process, Output};
+
+use assert_cmd::Command;
+use assert_fs::TempDir;
+use assert_fs::prelude::*;
+
+const D1_REQUIRED: &str = "no-query-in-loop = \"required\"";
+
+const MESSAGE: &str = "this database read runs once for each pass of the loop";
+const FIX: &str = "load the rows for every pass with one query before the loop";
+
+const BAD_JAVA: &str = "src/rules/no_query_in_loop/examples/java/bad.java";
+const GOOD_JAVA: &str = "src/rules/no_query_in_loop/examples/java/good.java";
+const BAD_CS: &str = "src/rules/no_query_in_loop/examples/csharp/bad.cs";
+const GOOD_CS: &str = "src/rules/no_query_in_loop/examples/csharp/good.cs";
+const BAD_TS: &str = "src/rules/no_query_in_loop/examples/typescript/bad.ts";
+const GOOD_TS: &str = "src/rules/no_query_in_loop/examples/typescript/good.ts";
+const BAD_TSX: &str = "src/rules/no_query_in_loop/examples/tsx/bad.tsx";
+const GOOD_TSX: &str = "src/rules/no_query_in_loop/examples/tsx/good.tsx";
+
+// The line and column of each finding that a copy of a `bad` example gives. Each pair was worked
+// out from the marked lines of the example and the list of its repository fields, not from the
+// rule: the line of the marker, and the column where the name of the read method starts. A method
+// reference or a method group has no call, so its finding starts where the reference starts. A
+// line with two reads has two pairs, and a chain over many lines gives the line of its read.
+const BAD_JAVA_PLACES: [(usize, usize); 42] = [
+    (22, 20),
+    (28, 25),
+    (34, 23),
+    (40, 19),
+    (45, 38),
+    (50, 20),
+    (51, 20),
+    (52, 20),
+    (53, 20),
+    (54, 20),
+    (55, 20),
+    (56, 20),
+    (57, 20),
+    (58, 20),
+    (59, 20),
+    (60, 20),
+    (61, 20),
+    (62, 20),
+    (63, 20),
+    (69, 18),
+    (70, 23),
+    (75, 34),
+    (80, 20),
+    (85, 39),
+    (89, 51),
+    (93, 42),
+    (97, 44),
+    (98, 44),
+    (99, 45),
+    (103, 41),
+    (104, 45),
+    (105, 65),
+    (109, 59),
+    (113, 26),
+    (117, 21),
+    (122, 20),
+    (122, 58),
+    (128, 30),
+    (135, 18),
+    (143, 24),
+    (150, 39),
+    (158, 20),
+];
+
+const BAD_TS_PLACES: [(usize, usize); 32] = [
+    (25, 25),
+    (31, 28),
+    (37, 24),
+    (43, 28),
+    (49, 28),
+    (54, 46),
+    (59, 24),
+    (60, 23),
+    (61, 28),
+    (67, 25),
+    (68, 25),
+    (69, 25),
+    (70, 25),
+    (71, 25),
+    (72, 25),
+    (73, 25),
+    (74, 25),
+    (75, 25),
+    (76, 25),
+    (77, 25),
+    (78, 25),
+    (79, 25),
+    (84, 37),
+    (89, 19),
+    (94, 58),
+    (99, 26),
+    (105, 25),
+    (105, 64),
+    (112, 10),
+    (120, 27),
+    (127, 45),
+    (135, 20),
+];
+
+const BAD_TSX_PLACES: [(usize, usize); 3] = [(13, 25), (18, 57), (22, 61)];
+
+const BAD_CS_PLACES: [(usize, usize); 33] = [
+    (25, 27),
+    (33, 32),
+    (41, 29),
+    (49, 25),
+    (55, 42),
+    (62, 29),
+    (63, 27),
+    (64, 32),
+    (65, 25),
+    (73, 27),
+    (74, 27),
+    (75, 27),
+    (76, 27),
+    (77, 27),
+    (78, 27),
+    (79, 27),
+    (80, 27),
+    (81, 27),
+    (82, 27),
+    (83, 27),
+    (84, 27),
+    (85, 27),
+    (91, 35),
+    (98, 21),
+    (104, 54),
+    (109, 43),
+    (114, 27),
+    (119, 21),
+    (126, 39),
+    (135, 18),
+    (146, 31),
+    (155, 49),
+    (169, 27),
+];
+
+/// A throwaway git repository.
+struct Repo {
+    dir: TempDir,
+    /// The state folder that each `check` run gets, so no test writes to the real one.
+    state: TempDir,
+}
+
+impl Repo {
+    /// A repository whose `.proctor/config.toml` holds `config`.
+    fn with_config(config: &str) -> Self {
+        let repo = Self {
+            dir: TempDir::new().unwrap(),
+            state: TempDir::new().unwrap(),
+        };
+        repo.git(&["init", "--quiet"]);
+        repo.dir
+            .child(".proctor/config.toml")
+            .write_str(config)
+            .unwrap();
+        repo
+    }
+
+    /// A repository whose `[rules]` table is `rules`.
+    fn with_rules(rules: &str) -> Self {
+        Self::with_config(&format!("[rules]\n{rules}\n"))
+    }
+
+    fn git(&self, args: &[&str]) {
+        let output = Process::new("git")
+            .args(args)
+            .current_dir(self.dir.path())
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "git {args:?} failed: {output:?}");
+    }
+
+    /// Write a file and stage it, so git tracks it.
+    fn track(&self, file: &str, text: &str) {
+        self.dir.child(file).write_str(text).unwrap();
+        self.git(&["add", file]);
+    }
+
+    fn run(&self, command: &str, args: &[&str]) -> Output {
+        Command::cargo_bin("proctor")
+            .unwrap()
+            .arg(command)
+            .args(args)
+            .env_remove("NO_COLOR")
+            .env_remove("CLICOLOR")
+            .env_remove("CLICOLOR_FORCE")
+            .env("XDG_STATE_HOME", self.state.path())
+            .current_dir(self.dir.path())
+            .output()
+            .unwrap()
+    }
+
+    fn check(&self, args: &[&str]) -> Output {
+        self.run("check", args)
+    }
+}
+
+fn stdout(output: &Output) -> String {
+    String::from_utf8(output.stdout.clone()).unwrap()
+}
+
+fn stderr(output: &Output) -> String {
+    String::from_utf8(output.stderr.clone()).unwrap()
+}
+
+/// What `proctor check` printed on stderr before its summary line: the notes. The summary holds
+/// the time of the run, so a test does not compare it.
+fn notes(output: &Output) -> String {
+    let text = stderr(output);
+    let mut lines: Vec<&str> = text.lines().collect();
+    let summary = lines.pop().unwrap_or_default();
+    assert!(
+        summary.contains(" in ") && summary.contains("allowed"),
+        "{text}"
+    );
+    lines.iter().flat_map(|line| [*line, "\n"]).collect()
+}
+
+fn example(file: &str) -> String {
+    fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(file)).unwrap()
+}
+
+fn d1_line(level: &str, path: &str, line: usize, column: usize) -> String {
+    format!("{path}:{line}:{column}: {level} D1[no-query-in-loop] {MESSAGE}; fix: {FIX}\n")
+}
+
+/// The concise output of D1 at `level`, at each of `places` (line, column) in `path`.
+fn concise_at(level: &str, path: &str, places: &[(usize, usize)]) -> String {
+    places
+        .iter()
+        .map(|(line, column)| d1_line(level, path, *line, *column))
+        .collect::<Vec<_>>()
+        .concat()
+}
+
+/// A Java service with a repository field and one read of it inside a loop, at line 5, column
+/// 20.
+const ONE_READ: &str = "class OrderService {\n    private final OrderRepository orders;\n    void load(List<Long> ids) {\n        for (Long id : ids) {\n            orders.findById(id);\n        }\n    }\n}\n";
+
+/// The path of [`ONE_READ`].
+const ONE_READ_PATH: &str = "src/main/java/com/example/OrderService.java";
+
+// The examples, through the binary (test 5).
+
+/// A copy of the `bad` example at `path` gives a finding at each of `places`, and exit 1.
+fn assert_bad_copy(example_file: &str, path: &str, places: &[(usize, usize)]) {
+    let repo = Repo::with_rules(D1_REQUIRED);
+    repo.track(path, &example(example_file));
+
+    let output = repo.check(&[]);
+
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    assert_eq!(stdout(&output), concise_at("required", path, places));
+}
+
+#[test]
+fn a_copy_of_the_java_bad_example_reports_every_marked_read_and_exits_1() {
+    assert_bad_copy(
+        BAD_JAVA,
+        "src/main/java/com/example/orders/OrderService.java",
+        &BAD_JAVA_PLACES,
+    );
+}
+
+#[test]
+fn a_copy_of_the_csharp_bad_example_reports_every_marked_read_and_exits_1() {
+    assert_bad_copy(BAD_CS, "src/Orders/OrderService.cs", &BAD_CS_PLACES);
+}
+
+#[test]
+fn a_copy_of_the_typescript_bad_example_reports_every_marked_read_and_exits_1() {
+    assert_bad_copy(BAD_TS, "src/orders/order.service.ts", &BAD_TS_PLACES);
+}
+
+#[test]
+fn a_copy_of_the_tsx_bad_example_reports_every_marked_read_and_exits_1() {
+    assert_bad_copy(BAD_TSX, "src/orders/OrderList.tsx", &BAD_TSX_PLACES);
+}
+
+#[test]
+fn a_copy_of_each_good_example_gives_no_finding_no_note_and_exits_0() {
+    let repo = Repo::with_rules(D1_REQUIRED);
+    repo.track("src/main/java/com/example/Good.java", &example(GOOD_JAVA));
+    repo.track("src/Orders/Good.cs", &example(GOOD_CS));
+    repo.track("src/good.ts", &example(GOOD_TS));
+    repo.track("src/good.tsx", &example(GOOD_TSX));
+
+    let output = repo.check(&[]);
+
+    assert_eq!(output.status.code(), Some(0), "{}", stdout(&output));
+    assert_eq!(stdout(&output), "");
+    assert_eq!(notes(&output), "");
+}
+
+#[test]
+fn a_rust_read_in_a_loop_is_not_a_finding_because_the_rule_has_no_rust_pattern_yet() {
+    // A git repository read in a walk of history: the strongest Rust use of the word, and not a
+    // database (docs/design/data-access.md, "No mark 3 in Rust").
+    let repo = Repo::with_rules(D1_REQUIRED);
+    repo.track(
+        "src/history.rs",
+        "struct Walk {\n    repo: OrderRepository,\n}\n\nimpl Walk {\n    fn run(&self, ids: &[Oid]) {\n        for id in ids {\n            self.repo.find_commit(*id);\n        }\n    }\n}\n",
+    );
+
+    let output = repo.check(&[]);
+
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    assert_eq!(stdout(&output), "");
+}
+
+// The pack and the level (test 7).
+
+#[test]
+fn the_rule_is_off_until_the_repository_switches_the_database_pack_on() {
+    let repo = Repo::with_config("[packs]\ncore = { level = \"required\", reviewed = 19 }\n");
+    repo.track(ONE_READ_PATH, ONE_READ);
+
+    let output = repo.check(&[]);
+
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    assert_eq!(stdout(&output), "");
+    assert_eq!(notes(&output), "");
+}
+
+#[test]
+fn with_the_database_pack_on_the_finding_is_flagged_so_it_is_printed_and_only_strict_exits_1() {
+    let repo = Repo::with_config("[packs]\ndatabase = { level = \"required\", reviewed = 1 }\n");
+    repo.track(ONE_READ_PATH, ONE_READ);
+
+    let plain = repo.check(&[]);
+    let strict = repo.check(&["--strict"]);
+
+    assert_eq!(plain.status.code(), Some(0), "{}", stderr(&plain));
+    assert_eq!(stdout(&plain), d1_line("flagged", ONE_READ_PATH, 5, 20));
+    assert_eq!(notes(&plain), "");
+    assert_eq!(strict.status.code(), Some(1), "{}", stderr(&strict));
+    assert_eq!(stdout(&strict), d1_line("flagged", ONE_READ_PATH, 5, 20));
+}
+
+#[test]
+fn proctor_packs_shows_the_database_pack_switched_on_with_nothing_on_trial() {
+    let repo = Repo::with_config("[packs]\ndatabase = { level = \"flagged\", reviewed = 1 }\n");
+    repo.track(ONE_READ_PATH, ONE_READ);
+
+    let output = repo.run("packs", &[]);
+
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    assert!(
+        stdout(&output).contains(
+            "database (edition 1): code that reads or writes a SQL or graph database\n  needs: nothing\n  here: on, level flagged, reviewed 1\n  found: nothing to set up\n"
+        ),
+        "{}",
+        stdout(&output)
+    );
+}
+
+// The words, the allow comment and the fingerprint.
+
+#[test]
+fn the_agent_format_gives_the_agent_words_of_the_rule() {
+    let repo = Repo::with_rules(D1_REQUIRED);
+    repo.track(ONE_READ_PATH, ONE_READ);
+
+    let output = repo.check(&["--format", "agent"]);
+
+    assert_eq!(output.status.code(), Some(1));
+    let text = stdout(&output);
+    assert!(
+        text.contains(
+            "this database read runs once for each pass of the loop, so N items cost N round trips"
+        ),
+        "{text}"
+    );
+    assert!(
+        text.contains(
+            "load the rows for every pass with one query before the loop, such as `WHERE id IN (..)`, and look each one up in memory; if this is a page loop, a retry or a loop over a short fixed list, say so in your report"
+        ),
+        "{text}"
+    );
+    assert!(text.contains(&format!("{ONE_READ_PATH}:5")), "{text}");
+}
+
+#[test]
+fn an_allow_on_the_line_above_the_read_of_a_chain_over_many_lines_covers_the_finding() {
+    let repo = Repo::with_rules(D1_REQUIRED);
+    repo.track(
+        ONE_READ_PATH,
+        "class OrderService {\n    private final OrderRepository orders;\n    void load(List<Long> ids) {\n        for (Long id : ids) {\n            orders\n                // proctor: allow no-query-in-loop: a retry until the token is free\n                .findById(id)\n                .orElseThrow();\n        }\n    }\n}\n",
+    );
+
+    let output = repo.check(&[]);
+
+    assert_eq!(output.status.code(), Some(0), "{}", stdout(&output));
+    assert_eq!(stdout(&output), "");
+}
+
+/// The fingerprint of each finding of a `jsonl` run of `proctor check` on `source` at `path`.
+fn fingerprints(path: &str, source: &str) -> Vec<String> {
+    let repo = Repo::with_rules(D1_REQUIRED);
+    repo.track(path, source);
+
+    let output = repo.check(&["--format", "jsonl"]);
+
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    stdout(&output)
+        .lines()
+        .map(|line| {
+            let finding: serde_json::Value = serde_json::from_str(line).unwrap();
+            finding["fingerprint"].as_str().unwrap().to_owned()
+        })
+        .collect()
+}
+
+#[test]
+fn two_reads_of_one_method_in_one_function_have_two_fingerprints_because_each_holds_its_call() {
+    for (path, source) in [
+        (
+            "src/main/java/com/example/OrderService.java",
+            "class OrderService {\n    private final OrderRepository orders;\n    void load(List<Long> ids) {\n        for (Long id : ids) {\n            orders.findById(id);\n            orders.findById(id + 1);\n        }\n    }\n}\n",
+        ),
+        (
+            "src/Orders/OrderService.cs",
+            "class OrderService\n{\n    private readonly IOrderRepository _orders;\n    void Load(List<int> ids)\n    {\n        foreach (var id in ids)\n        {\n            _orders.FindById(id);\n            _orders.FindById(id + 1);\n        }\n    }\n}\n",
+        ),
+        (
+            "src/orders/order.service.ts",
+            "class OrderService {\n  private orders: OrderRepository;\n  async load(ids: number[]) {\n    for (const id of ids) {\n      await this.orders.findOne(id);\n      await this.orders.findOne(id + 1);\n    }\n  }\n}\n",
+        ),
+    ] {
+        let prints = fingerprints(path, source);
+
+        assert_eq!(prints.len(), 2, "{path}: {prints:?}");
+        assert_ne!(prints[0], prints[1], "{path}");
+    }
+}
+
+#[test]
+fn a_read_in_test_code_is_still_a_finding_because_the_rule_does_not_skip_test_paths() {
+    let path = "src/test/java/com/example/OrderServiceTest.java";
+    let repo = Repo::with_rules(D1_REQUIRED);
+    repo.track(path, ONE_READ);
+
+    let output = repo.check(&[]);
+
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    assert_eq!(stdout(&output), d1_line("required", path, 5, 20));
+}
+
+// The explanation (test 7).
+
+fn explain(name: &str) -> String {
+    let output = Command::cargo_bin("proctor")
+        .unwrap()
+        .args(["explain", name])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(stderr(&output), "");
+    stdout(&output)
+}
+
+#[test]
+fn explain_prints_the_pack_edition_level_and_languages_of_the_rule() {
+    let text = explain("no-query-in-loop");
+
+    assert!(
+        text.starts_with(
+            "pack: database (edition 1); recommended level: flagged; languages: Java, TypeScript, TSX, C#\n\n# no-query-in-loop (D1)\n"
+        ),
+        "{text}"
+    );
+    // The facts line is the one place for the level (docs/design/packs.md).
+    assert_eq!(text.to_lowercase().matches("recommended level").count(), 1);
+}
+
+#[test]
+fn explain_database_prints_the_pack_with_its_rule() {
+    assert_eq!(
+        explain("database"),
+        "\
+database (edition 1): code that reads or writes a SQL or graph database
+  needs: nothing
+
+rules:
+  D1 no-query-in-loop: recommended level flagged, edition 1; languages: Java, TypeScript, TSX, C#
+"
+    );
+}

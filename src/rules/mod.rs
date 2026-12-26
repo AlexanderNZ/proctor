@@ -899,8 +899,8 @@ mod tests {
     }
 
     #[test]
-    fn the_registry_holds_the_rules_of_core_and_layers_at_the_editions_and_levels_of_their_designs()
-    {
+    fn the_registry_holds_the_rules_of_core_layers_and_database_at_the_editions_and_levels_of_their_designs()
+     {
         let facts: Vec<(&str, &str, u32, &str)> = REGISTRY
             .iter()
             .map(|rule| {
@@ -943,6 +943,7 @@ mod tests {
                 ("no-undeclared-layer-import", "layers", 1, "required"),
                 ("no-layer-cycle", "layers", 2, "required"),
                 ("no-banned-package-import", "layers", 3, "required"),
+                ("no-query-in-loop", "database", 1, "flagged"),
             ]
         );
     }

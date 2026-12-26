@@ -6,15 +6,16 @@
 # parameter of a primary constructor whose declared type is named like a repository. The names
 # come from `imported.names`, once for each file, and `imported.uses` matches a read on one of
 # them. Mark 2, the read calls of the database libraries, comes in a later ticket of the design,
-# in `rule`. Until then `rule` matches no node: no identifier has text that the regex `[^\s\S]`
-# matches.
+# in `rule`. Until then `rule` matches no node: an identifier is a leaf of the tree, so
+# it never has a child.
 #
 # A finding starts at the name of the read method, and its fingerprint holds the whole call
 # (`OffendingCode::EnclosingCall`). A method group has no call, so its finding starts at the
 # group and its fingerprint is the group.
 rule:
   kind: identifier
-  regex: '[^\s\S]'
+  has:
+    kind: identifier
 
 imported:
   names:
@@ -56,7 +57,6 @@ imported:
       # `_orders.FindById(id)` and `this._orders.FindById(id)`, at the name of the method.
       - all:
           - kind: identifier
-          - matches: read-method
           - inside:
               field: name
               kind: member_access_expression
@@ -67,6 +67,7 @@ imported:
                 - inside:
                     field: function
                     kind: invocation_expression
+          - matches: read-method
           - matches: in-a-loop
       # `_orders.FindById`, a method group passed to a method that iterates.
       - all:
@@ -92,9 +93,7 @@ utils:
   # `get` and then `All` or a `By` later. `GetReference..` is not a read.
   read-method:
     all:
-      - any:
-          - regex: '^(?i:find|fetch|load|read|query|search|list|stream|count|exists)'
-          - regex: '^(?i:get)(?:(?i:all)|\w*By)'
+      - regex: '^(?:(?i:find|fetch|load|read|query|search|list|stream|count|exists)|(?i:get)(?:(?i:all)|\w*By))'
       - not:
           regex: '^(?i:getreference)'
 

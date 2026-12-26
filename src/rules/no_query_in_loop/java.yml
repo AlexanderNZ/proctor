@@ -6,14 +6,15 @@
 # type is named like a repository. The field names come from `imported.names`, once for each
 # file, and `imported.uses` matches a read on one of them. Mark 2, the read calls of the database
 # libraries, comes in a later ticket of the design, in `rule`. Until then `rule` matches no node:
-# no identifier has text that the regex `[^\s\S]` matches.
+# an identifier is a leaf of the tree, so it never has a child.
 #
 # A finding starts at the name of the read method, and its fingerprint holds the whole call
 # (`OffendingCode::EnclosingCall`). A method reference has no call, so its finding starts at the
 # reference and its fingerprint is the reference.
 rule:
   kind: identifier
-  regex: '[^\s\S]'
+  has:
+    kind: identifier
 
 imported:
   # The name of a field whose type is named like a repository: `private final OrderRepository
@@ -34,7 +35,6 @@ imported:
       # `orders.findById(id)` and `this.orders.findById(id)`, at the name of the method.
       - all:
           - kind: identifier
-          - matches: read-method
           - inside:
               field: name
               kind: method_invocation
@@ -46,6 +46,7 @@ imported:
                     matches: page-read
                 - not:
                     matches: stub
+          - matches: read-method
           - matches: in-a-loop
       # `orders::findById`, passed to a method that iterates.
       - all:
@@ -71,9 +72,7 @@ utils:
   # `get` and then `All` or a `By` later. `getReference..` returns a proxy with no query.
   read-method:
     all:
-      - any:
-          - regex: '^(?i:find|fetch|load|read|query|search|list|stream|count|exists)'
-          - regex: '^(?i:get)(?:(?i:all)|\w*By)'
+      - regex: '^(?:(?i:find|fetch|load|read|query|search|list|stream|count|exists)|(?i:get)(?:(?i:all)|\w*By))'
       - not:
           regex: '^(?i:getreference)'
 

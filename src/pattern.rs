@@ -344,11 +344,11 @@ mod tests {
     }
 
     #[test]
-    fn a_java_method_name_fingerprints_the_whole_method_invocation_and_a_declared_name_or_receiver_does_not() {
+    fn a_java_method_name_fingerprints_the_whole_method_invocation_and_a_declared_name_or_receiver_does_not()
+     {
         // The method is named as the call is, so a name that is not the name of a method
         // invocation is in the source too.
-        let source =
-            "class A { void findById() { orders.findById(id); int n = orders.size; } }\n";
+        let source = "class A { void findById() { orders.findById(id); int n = orders.size; } }\n";
 
         let name = call_codes(
             Language::Java,

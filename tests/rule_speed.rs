@@ -3,7 +3,7 @@
 //! user's repository. F7 once took 66 of 69 seconds on a large monorepo, and no test noticed.
 //!
 //! For each language, the test writes one large generated file. The file holds the shapes that the
-//! rules read: imports, calls, `try` and `catch`, loops, `wait` calls, lazy fields behind `synchronized` blocks, `catch` of an interrupt in long methods, `lock()` statements in a file that imports a lock, classes with many members and an `equals` method, `async` methods with long parameter lists, `lock` statements around long bodies, `throw` statements in nested `catch` clauses, `throw` statements in `Dispose` methods and finalizers, `unsafe` blocks under long runs of comments, names that say secret with a placeholder or a secret as the value, PEM keys and `Bearer` values under any name, methods whose `return null` sits under deep blocks and lambdas, long runs of comparisons with `==` and `!=` beside literals and brackets, assertions with long chains, deep brackets and nested lambdas, functions with a flag argument and calls
+//! rules read: imports, calls, `try` and `catch`, loops, `wait` calls, lazy fields behind `synchronized` blocks, `catch` of an interrupt in long methods, `lock()` statements in a file that imports a lock, classes with many members and an `equals` method, `async` methods with long parameter lists, `lock` statements around long bodies, `throw` statements in nested `catch` clauses, `throw` statements in `Dispose` methods and finalizers, `unsafe` blocks under long runs of comments, names that say secret with a placeholder or a secret as the value, PEM keys and `Bearer` values under any name, methods whose `return null` sits under deep blocks and lambdas, long runs of comparisons with `==` and `!=` beside literals and brackets, assertions with long chains, deep brackets and nested lambdas, reads of repository fields under long chains of lambdas and deep loops, functions with a flag argument and calls
 //! that pause. Then it runs `proctor check` with one rule on, for each rule that has a pattern in
 //! that language, and compares the time of each rule with the median time of the rules on the same
 //! file. The rules come from the registry and the languages from the rule's own list, so a rule or
@@ -285,6 +285,7 @@ fn java_unit(index: usize, flagged: bool) -> String {
     text.push_str(&null_collection_unit(Language::Java, index, flagged));
     text.push_str(&float_unit(Language::Java, index, flagged));
     text.push_str(&assertion_unit(Language::Java, index, flagged));
+    text.push_str(&repository_unit(Language::Java, index, flagged));
     write!(
         text,
         "class Step{index} {{\n    String run(Path path) {{\n        String value = compute({index});\n        render(value, path);\n        log(\"step {index}\");\n        try {{\n            Files.delete(path);\n        }} catch (IOException e) {{\n            handle(e);\n        }}\n        for (int attempt = 0; attempt < 3; attempt++) {{\n            retry(attempt);\n        }}\n        synchronized (this) {{\n            while (!ready({index})) {{\n                wait();\n            }}\n        }}\n        return value;\n    }}\n}}\n\n"
@@ -334,6 +335,15 @@ fn typescript_unit(index: usize, flagged: bool, jsx: bool) -> String {
         flagged,
     ));
     text.push_str(&float_unit(
+        if jsx {
+            Language::Tsx
+        } else {
+            Language::TypeScript
+        },
+        index,
+        flagged,
+    ));
+    text.push_str(&repository_unit(
         if jsx {
             Language::Tsx
         } else {
@@ -464,6 +474,82 @@ fn float_unit(language: Language, index: usize, flagged: bool) -> String {
         ),
         Language::TypeScript | Language::Tsx => format!(
             "export function floats{index}(x: number, y: number) {{\n  let r = false;\n{lines}  return r;\n}}\n\n"
+        ),
+    }
+}
+
+/// Many reads of repository fields, for D1 `no-query-in-loop`: the rule reads each call of a read
+/// method and searches up from it for a loop body or an iterating lambda, so the cost grows with
+/// the number of calls and with the depth of the code around them. Each near miss is a read in the
+/// header of a loop, or a read at the end of a long chain of lambdas that do not iterate, or a read
+/// on a name that is not a repository field inside a deep loop. No finding comes of it. When
+/// `flagged`, the unit also holds reads in loop bodies and in a lambda passed to a method that
+/// iterates. Rust has no pattern for the rule, so its unit is empty.
+fn repository_unit(language: Language, index: usize, flagged: bool) -> String {
+    // The text of each part of the unit in the language: the field, a call that wraps a lambda,
+    // a loop, the read of the field and a read on a name that is not a field.
+    let (field, wrap, open_loop, close_loop, read, other) = match language {
+        Language::Rust => return String::new(),
+        Language::Java => (
+            "    private final OrderRepository orders;\n",
+            ("run(() -> ", ")"),
+            "for (Long id : ids) {",
+            "}",
+            "orders.findById(id)",
+            "other.findById(id)",
+        ),
+        Language::CSharp => (
+            "    private readonly IOrderRepository _orders;\n",
+            ("Run(() => ", ")"),
+            "foreach (var id in ids) {",
+            "}",
+            "_orders.FindById(id)",
+            "other.FindById(id)",
+        ),
+        Language::TypeScript | Language::Tsx => (
+            "  private orders: OrderRepository;\n",
+            ("run(() => ", ")"),
+            "for (const id of ids) {",
+            "}",
+            "this.orders.findOne(id)",
+            "other.findOne(id)",
+        ),
+    };
+    let deep_lambdas = format!("{}{read}{};", wrap.0.repeat(12), wrap.1.repeat(12));
+    let deep_loops = format!("{}{other};{}", open_loop.repeat(12), close_loop.repeat(12));
+    let header = match language {
+        Language::Java => "for (Order order : orders.findAll()) { handle(order); }".to_owned(),
+        Language::CSharp => {
+            "foreach (var order in _orders.FindAll()) { Handle(order); }".to_owned()
+        }
+        _ => "for (const order of this.orders.find()) { handle(order); }".to_owned(),
+    };
+    let mut lines = String::new();
+    for _ in 0..10 {
+        for line in [&deep_lambdas, &deep_loops, &header] {
+            writeln!(lines, "        {line}").unwrap();
+        }
+    }
+    if flagged {
+        let iterating = match language {
+            Language::Java => "ids.forEach(id -> orders.findById(id));",
+            Language::CSharp => "ids.ForEach(id => _orders.FindById(id));",
+            _ => "ids.forEach((id) => this.orders.findOne(id));",
+        };
+        for _ in 0..5 {
+            writeln!(lines, "        {open_loop} {read}; {close_loop}").unwrap();
+            writeln!(lines, "        {iterating}").unwrap();
+        }
+    }
+    match language {
+        Language::Java => format!(
+            "class Repositories{index} {{\n{field}    void walk(List<Long> ids) {{\n{lines}    }}\n}}\n\n"
+        ),
+        Language::CSharp => format!(
+            "class Repositories{index}\n{{\n{field}    void Walk(List<int> ids)\n    {{\n{lines}    }}\n}}\n\n"
+        ),
+        _ => format!(
+            "export class Repositories{index} {{\n{field}  walk(ids: number[]) {{\n{lines}  }}\n}}\n\n"
         ),
     }
 }
@@ -857,6 +943,7 @@ fn csharp_unit(index: usize, flagged: bool) -> String {
     text.push_str(&null_collection_unit(Language::CSharp, index, flagged));
     text.push_str(&float_unit(Language::CSharp, index, flagged));
     text.push_str(&assertion_unit(Language::CSharp, index, flagged));
+    text.push_str(&repository_unit(Language::CSharp, index, flagged));
     write!(
         text,
         "class Step{index}\n{{\n    string Run(string path)\n    {{\n        var value = Compute({index});\n        Render(value, path);\n        Log(\"step {index}\");\n        try\n        {{\n            File.Delete(path);\n        }}\n        catch (IOException e)\n        {{\n            Handle(e);\n        }}\n        for (var attempt = 0; attempt < 3; attempt++)\n        {{\n            Retry(attempt);\n        }}\n        return value;\n    }}\n}}\n\n"
