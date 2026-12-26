@@ -69,6 +69,13 @@ export function aNestedFunction(): string[] {
   return [];
 }
 
+// A generator inside a function has no collection type, and returns its own value.
+export function aGeneratorInside(): string[] {
+  function* inner() { return null; }
+  const other = function* () { return undefined; };
+  return [];
+}
+
 export class Holder {
   names(): string[] {
     const make = class Local {

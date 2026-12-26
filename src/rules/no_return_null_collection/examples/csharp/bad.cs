@@ -32,6 +32,7 @@ public class Bad
     public IEnumerable ANonGenericEnumerable() { return null; } // proctor: expect
     public System.Collections.Generic.List<int> AListWithItsNamespace() { return null; } // proctor: expect
     public global::System.Collections.Generic.IList<int> AnIListWithAnAlias() { return null; } // proctor: expect
+    public global::IList<int> AnIListWithOnlyAnAlias() { return null; } // proctor: expect
 
     // A conditional with null as one of its branches.
     public List<int> AConditionalWithNullLast(bool found, List<int> items)

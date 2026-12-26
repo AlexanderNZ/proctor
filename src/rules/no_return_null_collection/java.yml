@@ -6,9 +6,9 @@
 # The finding starts at `return`.
 #
 # A `return` belongs to the innermost function around it. The `stopBy` key of `inside` stops the
-# search at a lambda, at the method of an anonymous class or of a local class, and at a
-# constructor: the node where the search stops is judged too, so a method that is not in the table
-# stops it with no match, and a lambda, which has no declared type, is never judged.
+# search at a lambda and at the method of an anonymous class or of a local class (a constructor
+# returns no value): the node where the search stops is judged too, so a method that is not in
+# the table stops it with no match, and a lambda, which has no declared type, is never judged.
 #
 # A method with `@Nullable` or `@CheckForNull` (any package) is exempt: the type says the caller
 # must check. A type annotation before the type (`@Nullable List<T>`) is read by the grammar as a
@@ -70,4 +70,3 @@ rule:
       any:
         - kind: lambda_expression
         - kind: method_declaration
-        - kind: constructor_declaration

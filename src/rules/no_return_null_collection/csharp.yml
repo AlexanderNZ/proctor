@@ -9,9 +9,9 @@
 # judged.
 #
 # A `return` belongs to the innermost function around it. The `stopBy` key of `inside` stops the
-# search at a lambda, an anonymous method, a local function, and each member that has a body: the
-# node where the search stops is judged too, so a function that is not in the table stops it with
-# no match.
+# search at a lambda, an anonymous method and a local function: the node where the search stops is
+# judged too, so a function that is not in the table stops it with no match. C# has no other
+# function inside a function, so no member of a class needs to stop the search.
 #
 # A nullable type (`List<T>?`, `int[]?`, `Task<List<T>?>`, `Task<List<T>>?`) is a `nullable_type`,
 # which no rule below names as a collection type, so it is exempt. A member with an attribute
@@ -113,12 +113,6 @@ rule:
             - kind: lambda_expression
             - kind: anonymous_method_expression
             - kind: local_function_statement
-            - kind: method_declaration
-            - kind: accessor_declaration
-            - kind: constructor_declaration
-            - kind: destructor_declaration
-            - kind: operator_declaration
-            - kind: conversion_operator_declaration
     - kind: arrow_expression_clause
       has:
         matches: null-or-conditional
