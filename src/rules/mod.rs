@@ -108,6 +108,11 @@ pub mod no_unsafe_without_safety_comment {
     pub mod rule;
 }
 
+pub mod no_hardcoded_secret {
+    //! C15 `no-hardcoded-secret`.
+    pub mod rule;
+}
+
 pub mod no_undeclared_layer_import {
     //! L1 `no-undeclared-layer-import`.
     pub mod rule;
@@ -376,6 +381,7 @@ pub static REGISTRY: &[RuleSpec] = &[
     no_any_return_type::rule::RULE,
     no_object_literal_assertion::rule::RULE,
     no_unsafe_without_safety_comment::rule::RULE,
+    no_hardcoded_secret::rule::RULE,
     no_undeclared_layer_import::rule::RULE,
     no_layer_cycle::rule::RULE,
     no_banned_package_import::rule::RULE,
@@ -896,6 +902,7 @@ mod tests {
                 ("no-any-return-type", "core", 13, "required"),
                 ("no-object-literal-assertion", "core", 14, "report-only"),
                 ("no-unsafe-without-safety-comment", "core", 15, "required"),
+                ("no-hardcoded-secret", "core", 16, "required"),
                 ("no-undeclared-layer-import", "layers", 1, "required"),
                 ("no-layer-cycle", "layers", 2, "required"),
                 ("no-banned-package-import", "layers", 3, "required"),
