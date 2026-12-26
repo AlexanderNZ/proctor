@@ -1,0 +1,66 @@
+# C10 no-throw-in-dispose-or-finalizer, in C#: a `throw` that can leave `Dispose()`,
+# `Dispose(bool)`, `DisposeAsync()` or a finalizer. The words of a finding are in rule.rs. The
+# examples are the tests.
+#
+# The finding starts at `throw`, for a `throw` statement and for a `throw` expression
+# (`x ?? throw new E()`, `void Dispose() => throw new E();`).
+#
+# The `inside` key finds the member: a finalizer, or a method named `Dispose` with no parameter or
+# one `bool`, or named `DisposeAsync` with no parameter. The search stops at a lambda, an anonymous
+# method or a local function, which are not the member and can run later, so a `throw` in one of
+# them is not read. The `not` key then lets a `throw` go that has, at any depth, a `try` block
+# above it whose `try` has a `catch`: a `catch` can take the failure. A `throw` in the `catch` or
+# in the `finally` of that `try` is not in its block, so it stays a finding, a bare `throw;` too.
+rule:
+  any:
+    - kind: throw_statement
+    - kind: throw_expression
+  inside:
+    any:
+      - kind: destructor_declaration
+      - kind: method_declaration
+        all:
+          - has:
+              field: name
+              kind: identifier
+              regex: ^(Dispose|DisposeAsync)$
+          - any:
+              - has:
+                  field: parameters
+                  kind: parameter_list
+                  not:
+                    has:
+                      kind: parameter
+              - all:
+                  - has:
+                      field: name
+                      regex: ^Dispose$
+                  - has:
+                      field: parameters
+                      kind: parameter_list
+                      all:
+                        - has:
+                            kind: parameter
+                            has:
+                              field: type
+                              regex: ^bool$
+                        - not:
+                            has:
+                              kind: parameter
+                              follows:
+                                kind: parameter
+                                stopBy: end
+    stopBy:
+      any:
+        - kind: lambda_expression
+        - kind: anonymous_method_expression
+        - kind: local_function_statement
+  not:
+    inside:
+      kind: block
+      field: body
+      stopBy: end
+      inside:
+        kind: try_statement
+        has:
+          kind: catch_clause

@@ -83,6 +83,11 @@ pub mod no_throw_ex {
     pub mod rule;
 }
 
+pub mod no_throw_in_dispose_or_finalizer {
+    //! C10 `no-throw-in-dispose-or-finalizer`.
+    pub mod rule;
+}
+
 pub mod no_undeclared_layer_import {
     //! L1 `no-undeclared-layer-import`.
     pub mod rule;
@@ -341,6 +346,7 @@ pub static REGISTRY: &[RuleSpec] = &[
     no_async_void::rule::RULE,
     no_lock_on_public_object::rule::RULE,
     no_throw_ex::rule::RULE,
+    no_throw_in_dispose_or_finalizer::rule::RULE,
     no_undeclared_layer_import::rule::RULE,
     no_layer_cycle::rule::RULE,
     no_banned_package_import::rule::RULE,
@@ -788,6 +794,7 @@ mod tests {
                 ("no-async-void", "core", 8, "required"),
                 ("no-lock-on-public-object", "core", 9, "required"),
                 ("no-throw-ex", "core", 10, "required"),
+                ("no-throw-in-dispose-or-finalizer", "core", 11, "required"),
                 ("no-undeclared-layer-import", "layers", 1, "required"),
                 ("no-layer-cycle", "layers", 2, "required"),
                 ("no-banned-package-import", "layers", 3, "required"),
