@@ -22,7 +22,6 @@ use assert_fs::TempDir;
 use assert_fs::prelude::*;
 
 const C4_REQUIRED: &str = "no-interrupt-swallow = \"required\"";
-const R1_REQUIRED: &str = "no-swallowed-error = \"required\"";
 
 const MESSAGE: &str =
     "this `catch` swallows the interrupt, so the code that asked this thread to stop can't see it";
@@ -249,15 +248,20 @@ fn the_agent_format_gives_the_agent_words_of_the_rule() {
     assert!(text.contains("src/Job.java:6"), "{text}");
 }
 
-// The overlap with R1 (test 7, and docs/design/language-rules.md, "Where these rules meet R1 and
-// C1"). With `core` on, R1 is at `required`, so these tests turn on the two rules by name.
+// The overlap with R1 and C1 (test 7, and docs/design/language-rules.md, "Where these rules meet R1
+// and C1"). Each test turns on `core` with no `[rules]` line, reviewed at edition 5, so C4 runs at
+// its recommended level. `--include-report-only` also prints each rule that is still on trial, so
+// each line that a test expects is every finding that any `core` rule gives.
+
+/// `proctor check` with every `core` rule printed, also the rules on trial.
+const ALL_OF_CORE: [&str; 1] = ["--include-report-only"];
 
 #[test]
 fn an_empty_catch_of_interrupted_exception_gives_one_r1_and_one_c4_finding() {
-    let repo = Repo::with_rules(&format!("{R1_REQUIRED}\n{C4_REQUIRED}"));
+    let repo = Repo::with_core_reviewed(5, "");
     repo.track("src/Job.java", EMPTY_CATCH);
 
-    let output = repo.check(&[]);
+    let output = repo.check(&ALL_OF_CORE);
 
     assert_eq!(output.status.code(), Some(1));
     let text = stdout(&output);
@@ -275,13 +279,13 @@ fn an_empty_catch_of_interrupted_exception_gives_one_r1_and_one_c4_finding() {
 
 #[test]
 fn an_allow_that_names_r1_covers_r1_only_and_the_c4_finding_stays() {
-    let repo = Repo::with_rules(&format!("{R1_REQUIRED}\n{C4_REQUIRED}"));
+    let repo = Repo::with_core_reviewed(5, "");
     repo.track(
         "src/Job.java",
         "class Job {\n    void run() {\n        try {\n            queue.take();\n        // proctor: allow no-swallowed-error: the job stops at the next tick anyway\n        } catch (InterruptedException e) {}\n    }\n}\n",
     );
 
-    let output = repo.check(&[]);
+    let output = repo.check(&ALL_OF_CORE);
 
     assert_eq!(output.status.code(), Some(1));
     assert_eq!(stdout(&output), c4_line("required", "src/Job.java", 6, 11));
@@ -289,13 +293,13 @@ fn an_allow_that_names_r1_covers_r1_only_and_the_c4_finding_stays() {
 
 #[test]
 fn an_allow_that_names_c4_covers_c4_only_and_the_r1_finding_stays() {
-    let repo = Repo::with_rules(&format!("{R1_REQUIRED}\n{C4_REQUIRED}"));
+    let repo = Repo::with_core_reviewed(5, "");
     repo.track(
         "src/Job.java",
         "class Job {\n    void run() {\n        try {\n            queue.take();\n        // proctor: allow no-interrupt-swallow: this job owns its thread\n        } catch (InterruptedException e) {}\n    }\n}\n",
     );
 
-    let output = repo.check(&[]);
+    let output = repo.check(&ALL_OF_CORE);
 
     assert_eq!(output.status.code(), Some(1));
     assert_eq!(stdout(&output), r1_line("src/Job.java", 6, 11));
@@ -303,14 +307,14 @@ fn an_allow_that_names_c4_covers_c4_only_and_the_r1_finding_stays() {
 
 #[test]
 fn a_catch_that_only_logs_gives_both_findings_and_one_that_returns_gives_c4_only() {
-    let repo = Repo::with_rules(&format!("{R1_REQUIRED}\n{C4_REQUIRED}"));
+    let repo = Repo::with_core_reviewed(5, "");
     repo.track(
         "src/Logs.java",
         "class Logs {\n    void run() {\n        try {\n            queue.take();\n        } catch (InterruptedException e) {\n            log.warn(\"interrupted\");\n        }\n    }\n}\n",
     );
     repo.track("src/Job.java", RETURNING_CATCH);
 
-    let output = repo.check(&[]);
+    let output = repo.check(&ALL_OF_CORE);
 
     assert_eq!(output.status.code(), Some(1));
     let text = stdout(&output);
@@ -331,11 +335,11 @@ fn a_catch_that_only_logs_gives_both_findings_and_one_that_returns_gives_c4_only
 }
 
 #[test]
-fn a_catch_that_restores_the_interrupt_gives_no_finding_from_either_rule() {
-    let repo = Repo::with_rules(&format!("{R1_REQUIRED}\n{C4_REQUIRED}"));
+fn a_catch_that_restores_the_interrupt_gives_no_finding_from_any_core_rule() {
+    let repo = Repo::with_core_reviewed(5, "");
     repo.track("src/Job.java", RESTORING_CATCH);
 
-    let output = repo.check(&[]);
+    let output = repo.check(&ALL_OF_CORE);
 
     assert_eq!(output.status.code(), Some(0), "{}", stdout(&output));
     assert_eq!(stdout(&output), "");
