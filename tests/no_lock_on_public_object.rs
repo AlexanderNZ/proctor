@@ -177,7 +177,7 @@ fn notes(output: &Output) -> String {
 /// (edition 15) and C15 `no-hardcoded-secret` (edition 16) on trial: it names those two rules.
 fn rust_trial_note(reviewed: u32) -> String {
     format!(
-        "proctor: core is at edition 16 and you reviewed edition {reviewed}. On trial, running report-only: no-unsafe-without-safety-comment, no-hardcoded-secret. See its findings with `proctor check --include-report-only`, then set packs.core.reviewed = 16\n"
+        "proctor: core is at edition 17 and you reviewed edition {reviewed}. On trial, running report-only: no-unsafe-without-safety-comment, no-hardcoded-secret. See its findings with `proctor check --include-report-only`, then set packs.core.reviewed = 17\n"
     )
 }
 
@@ -185,7 +185,7 @@ fn rust_trial_note(reviewed: u32) -> String {
 /// (edition 16) puts it on trial: it names that rule alone.
 fn secret_trial_note(reviewed: u32) -> String {
     format!(
-        "proctor: core is at edition 16 and you reviewed edition {reviewed}. On trial, running report-only: no-hardcoded-secret. See its findings with `proctor check --include-report-only`, then set packs.core.reviewed = 16\n"
+        "proctor: core is at edition 17 and you reviewed edition {reviewed}. On trial, running report-only: no-hardcoded-secret, no-return-null-collection. See its findings with `proctor check --include-report-only`, then set packs.core.reviewed = 17\n"
     )
 }
 
@@ -443,10 +443,10 @@ fn a_rules_line_in_a_repository_with_no_csharp_file_gives_exit_0_no_error_and_no
 
 /// The note when `reviewed` is 8: C8 and the later C9 `no-throw-ex` (edition 10) and C10
 /// `no-throw-in-dispose-or-finalizer` (edition 11) are on trial, and `reviewed` moves to 11.
-const TRIAL_NOTE: &str = "proctor: core is at edition 16 and you reviewed edition 8. On trial, running report-only: no-lock-on-public-object, no-throw-ex, no-throw-in-dispose-or-finalizer, no-hardcoded-secret. See its findings with `proctor check --include-report-only`, then set packs.core.reviewed = 16\n";
+const TRIAL_NOTE: &str = "proctor: core is at edition 17 and you reviewed edition 8. On trial, running report-only: no-lock-on-public-object, no-throw-ex, no-throw-in-dispose-or-finalizer, no-hardcoded-secret, no-return-null-collection. See its findings with `proctor check --include-report-only`, then set packs.core.reviewed = 17\n";
 
 /// The note when `reviewed` is 8 and a `[rules]` line names C8: C9 and C10 are on trial.
-const TRIAL_NOTE_C9_AND_C10: &str = "proctor: core is at edition 16 and you reviewed edition 8. On trial, running report-only: no-throw-ex, no-throw-in-dispose-or-finalizer, no-hardcoded-secret. See its findings with `proctor check --include-report-only`, then set packs.core.reviewed = 16\n";
+const TRIAL_NOTE_C9_AND_C10: &str = "proctor: core is at edition 17 and you reviewed edition 8. On trial, running report-only: no-throw-ex, no-throw-in-dispose-or-finalizer, no-hardcoded-secret, no-return-null-collection. See its findings with `proctor check --include-report-only`, then set packs.core.reviewed = 17\n";
 
 #[test]
 fn with_core_reviewed_at_8_the_lock_is_not_printed_the_note_names_the_rule_and_include_report_only_prints_it()
@@ -502,10 +502,13 @@ fn in_a_repository_with_only_rust_and_java_files_the_rule_is_not_on_trial_and_no
     let packs = repo.run("packs", &[]);
 
     assert_eq!(check.status.code(), Some(0), "{}", stderr(&check));
-    assert_eq!(notes(&check), rust_trial_note(8));
+    assert_eq!(
+        notes(&check),
+        rust_trial_note(8).replace(". See its", ", no-return-null-collection. See its")
+    );
     assert!(
         stdout(&packs).contains(
-            "  here: on, level required, reviewed 8; on trial: no-unsafe-without-safety-comment, no-hardcoded-secret\n"
+            "  here: on, level required, reviewed 8; on trial: no-unsafe-without-safety-comment, no-hardcoded-secret, no-return-null-collection\n"
         ),
         "{}",
         stdout(&packs)
@@ -529,8 +532,8 @@ fn the_first_committable_csharp_file_puts_the_rule_on_trial_on_the_next_run() {
     assert_eq!(
         notes(&check),
         TRIAL_NOTE.replace(
-            ", no-hardcoded-secret. See its",
-            ", no-unsafe-without-safety-comment, no-hardcoded-secret. See its"
+            ", no-hardcoded-secret, no-return-null-collection. See its",
+            ", no-unsafe-without-safety-comment, no-hardcoded-secret, no-return-null-collection. See its"
         )
     );
     assert_eq!(
@@ -539,7 +542,7 @@ fn the_first_committable_csharp_file_puts_the_rule_on_trial_on_the_next_run() {
     );
     assert!(
         stdout(&packs).contains(
-            "  here: on, level required, reviewed 8; on trial: no-lock-on-public-object, no-throw-ex, no-throw-in-dispose-or-finalizer, no-unsafe-without-safety-comment, no-hardcoded-secret\n"
+            "  here: on, level required, reviewed 8; on trial: no-lock-on-public-object, no-throw-ex, no-throw-in-dispose-or-finalizer, no-unsafe-without-safety-comment, no-hardcoded-secret, no-return-null-collection\n"
         ),
         "{}",
         stdout(&packs)
@@ -582,7 +585,7 @@ fn explain_prints_the_pack_edition_level_and_language_and_names_each_language_it
 fn explain_core_lists_the_rule_at_edition_9_with_its_language() {
     let text = explain("core");
 
-    assert!(text.starts_with("core (edition 16): "), "{text}");
+    assert!(text.starts_with("core (edition 17): "), "{text}");
     assert!(
         text.contains(
             "  C8 no-lock-on-public-object: recommended level required, edition 9; languages: C#\n"

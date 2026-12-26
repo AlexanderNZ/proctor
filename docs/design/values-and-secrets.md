@@ -231,7 +231,7 @@ The book names no exception for source code. Its one exception is for files: "Wa
 | Language | Flagged | Not flagged |
 |---|---|---|
 | Java | `return null;` in a method whose return type is an array (`T[]`); `Optional`, `OptionalInt`, `OptionalLong`, `OptionalDouble`; `Stream`; `Collection`, `Iterable`, `List`, `Set`, `SortedSet`, `NavigableSet`, `Map`, `SortedMap`, `NavigableMap`, `Queue`, `Deque`, and the JDK classes `ArrayList`, `LinkedList`, `HashSet`, `LinkedHashSet`, `TreeSet`, `HashMap`, `LinkedHashMap`, `TreeMap`; with or without type arguments or a package | a method annotated `@Nullable` or `@CheckForNull` (any package), also as a type annotation (`@Nullable List<T>`); a return type named `Entry` or any other name |
-| C# | `return null;`, and `=> null`, in a method, a local function or a property getter whose type is an array; `IEnumerable`, `ICollection`, `IList`, `IReadOnlyCollection`, `IReadOnlyList`, `IDictionary`, `IReadOnlyDictionary`, `ISet`, `IReadOnlySet`, `List`, `Dictionary`, `HashSet`, `Queue`, `Stack` | a nullable type (`List<T>?`, `int[]?`); a method with `[CanBeNull]` or `[return: MaybeNull]` |
+| C# | `return null;`, and `=> null`, in a method, a local function or a property getter whose type is an array; `IEnumerable`, `ICollection`, `IList`, `IReadOnlyCollection`, `IReadOnlyList`, `IDictionary`, `IReadOnlyDictionary`, `ISet`, `IReadOnlySet`, `List`, `Dictionary`, `HashSet`, `Queue`, `Stack`, with or without type arguments, a namespace or `global::` (ticket 3: the non-generic `IEnumerable` is the same bug) | a nullable type (`List<T>?`, `int[]?`); a member with `[CanBeNull]` or `[MaybeNull]`, with or without a target such as `return:` (ticket 3) |
 | TypeScript and TSX | `return null` and `return undefined`, and an arrow function's expression body `null` or `undefined` (`(): T[] => null`), in a function, a method, a getter or an arrow function whose return type annotation is an array (`T[]`, `readonly T[]`), `Array`, `ReadonlyArray`, `Set`, `ReadonlySet`, `Map` or `ReadonlyMap` | an annotation that is a union (`T[] \| null`, `T[] \| undefined`); a function with no annotation |
 | Rust | nothing | everything |
 
@@ -241,7 +241,7 @@ The book names no exception for source code. Its one exception is for files: "Wa
 
 **Whose `return` it is.** A `return` belongs to the innermost function around it. So the search stops at a lambda, an anonymous class, a local class's method, a C# local function or anonymous method, and a TypeScript nested function or arrow function. A nested function with its own declared type is judged by that type, by itself. A lambda has no declared type, so it is never judged.
 
-A finding starts at `return` (or at `=>` in an expression body). Its fingerprint holds the matched statement.
+A finding starts at `return`, or in an expression body at the `=>` in C# and at the expression after the `=>` in TypeScript: the TypeScript grammar has no node for the `=>` token that a pattern can name, so the pattern matches the body (ticket 3, 2026-12-27). Its fingerprint holds the matched statement.
 
 **Why TypeScript, when its compiler already says no.** With `strictNullChecks` on, as `strict` sets, `return null` in a function declared `string[]` is a compile error. Without it, the compiler says nothing and the bug is the same. A pattern can't read `tsconfig.json`, and doesn't need to: in a strict codebase V1 finds nothing, and in a loose one it finds exactly the cases the compiler would have.
 

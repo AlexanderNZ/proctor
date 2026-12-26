@@ -1237,7 +1237,7 @@ fn with_core_reviewed_at_15_a_rust_file_puts_the_rule_on_trial_and_the_note_name
 }
 
 /// The note when `reviewed` is 15 and a file in any language of the rule is checked.
-const TRIAL_NOTE: &str = "proctor: core is at edition 16 and you reviewed edition 15. On trial, running report-only: no-hardcoded-secret. See its findings with `proctor check --include-report-only`, then set packs.core.reviewed = 16\n";
+const TRIAL_NOTE: &str = "proctor: core is at edition 17 and you reviewed edition 15. On trial, running report-only: no-hardcoded-secret. See its findings with `proctor check --include-report-only`, then set packs.core.reviewed = 17\n";
 
 #[test]
 fn a_file_of_each_language_of_the_rule_puts_it_on_trial() {
@@ -1254,7 +1254,13 @@ fn a_file_of_each_language_of_the_rule_puts_it_on_trial() {
         let output = repo.check(&[]);
 
         assert_eq!(output.status.code(), Some(0), "{path}: {}", stderr(&output));
-        assert_eq!(notes(&output), TRIAL_NOTE, "{path}");
+        // C16 `no-return-null-collection` (edition 17) is on trial too in each language but Rust.
+        let expected = if path.ends_with(".rs") {
+            TRIAL_NOTE.to_owned()
+        } else {
+            TRIAL_NOTE.replace(". See its", ", no-return-null-collection. See its")
+        };
+        assert_eq!(notes(&output), expected, "{path}");
     }
 }
 
@@ -1352,7 +1358,7 @@ fn explain_prints_the_pack_line_the_skips_test_code_line_and_the_explanation() {
 fn explain_core_lists_the_rule_at_edition_16_with_all_its_languages() {
     let text = explain("core");
 
-    assert!(text.starts_with("core (edition 16): "), "{text}");
+    assert!(text.starts_with("core (edition 17): "), "{text}");
     assert!(
         text.contains(
             "  C15 no-hardcoded-secret: recommended level required, edition 16; languages: Rust, Java, TypeScript, TSX, C#\n"

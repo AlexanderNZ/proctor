@@ -878,6 +878,16 @@ const ONE_FINDING_SARIF: &str = r#"{
             },
             {
               "help": {
+                "markdown": "@explain:no-return-null-collection@",
+                "text": "@explain:no-return-null-collection@"
+              },
+              "id": "no-return-null-collection",
+              "shortDescription": {
+                "text": "a method that returns a collection returns `null`, so every caller needs a null check, and one of them will forget"
+              }
+            },
+            {
+              "help": {
                 "markdown": "@explain:no-undeclared-layer-import@",
                 "text": "@explain:no-undeclared-layer-import@"
               },
