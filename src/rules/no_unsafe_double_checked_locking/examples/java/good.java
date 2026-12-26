@@ -105,8 +105,8 @@ class Good {
 
     // The lock is in the `else` branch, not in the body of the check.
     Helper elseBranch() {
-        if (plain != null) {
-            return plain;
+        if (plain == null) {
+            return null;
         } else {
             synchronized (this) {
                 if (plain == null) {
