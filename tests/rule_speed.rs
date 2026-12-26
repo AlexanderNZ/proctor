@@ -3,7 +3,7 @@
 //! user's repository. F7 once took 66 of 69 seconds on a large monorepo, and no test noticed.
 //!
 //! For each language, the test writes one large generated file. The file holds the shapes that the
-//! rules read: imports, calls, `try` and `catch`, loops, functions with a flag argument and calls
+//! rules read: imports, calls, `try` and `catch`, loops, `wait` calls, functions with a flag argument and calls
 //! that pause. Then it runs `proctor check` with one rule on, for each rule that has a pattern in
 //! that language, and compares the time of each rule with the median time of the rules on the same
 //! file. The rules come from the registry and the languages from the rule's own list, so a rule or
@@ -104,12 +104,12 @@ fn rust_unit(index: usize, flagged: bool) -> String {
 
 fn java_unit(index: usize, flagged: bool) -> String {
     let mut text = format!(
-        "class Step{index} {{\n    String run(Path path) {{\n        String value = compute({index});\n        render(value, path);\n        log(\"step {index}\");\n        try {{\n            Files.delete(path);\n        }} catch (IOException e) {{\n            handle(e);\n        }}\n        for (int attempt = 0; attempt < 3; attempt++) {{\n            retry(attempt);\n        }}\n        return value;\n    }}\n}}\n\n"
+        "class Step{index} {{\n    String run(Path path) {{\n        String value = compute({index});\n        render(value, path);\n        log(\"step {index}\");\n        try {{\n            Files.delete(path);\n        }} catch (IOException e) {{\n            handle(e);\n        }}\n        for (int attempt = 0; attempt < 3; attempt++) {{\n            retry(attempt);\n        }}\n        synchronized (this) {{\n            while (!ready({index})) {{\n                wait();\n            }}\n        }}\n        return value;\n    }}\n}}\n\n"
     );
     if flagged {
         write!(
             text,
-            "class Flagged{index} {{\n    void run(Path path, URI uri) throws InterruptedException {{\n        Thread.sleep(10);\n        TimeUnit.SECONDS.sleep(1);\n        try {{\n            Files.delete(path);\n        }} catch (IOException e) {{}}\n        try {{\n            Files.delete(path);\n        }} catch (Exception e) {{\n            fallback();\n        }}\n        while (true) {{\n            poll();\n        }}\n        HttpRequest.newBuilder(uri).build();\n    }}\n\n    public void save(boolean overwrite) {{\n        if (overwrite) {{\n            writeOver();\n        }} else {{\n            writeNew();\n        }}\n    }}\n}}\n\n"
+            "class Flagged{index} {{\n    void run(Path path, URI uri) throws InterruptedException {{\n        wait();\n        synchronized (this) {{\n            while (poll()) {{\n                wait(10);\n            }}\n        }}\n        Thread.sleep(10);\n        TimeUnit.SECONDS.sleep(1);\n        try {{\n            Files.delete(path);\n        }} catch (IOException e) {{}}\n        try {{\n            Files.delete(path);\n        }} catch (Exception e) {{\n            fallback();\n        }}\n        while (true) {{\n            poll();\n        }}\n        HttpRequest.newBuilder(uri).build();\n    }}\n\n    public void save(boolean overwrite) {{\n        if (overwrite) {{\n            writeOver();\n        }} else {{\n            writeNew();\n        }}\n    }}\n}}\n\n"
         )
         .unwrap();
     }

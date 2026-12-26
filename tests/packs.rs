@@ -15,7 +15,7 @@ use assert_fs::TempDir;
 use assert_fs::prelude::*;
 
 /// The block of `core`, up to its `here` line. The `found` line and the closing line follow.
-const CORE_HEAD: &str = "core (edition 2): any code in a supported language\n  needs: nothing\n";
+const CORE_HEAD: &str = "core (edition 3): any code in a supported language\n  needs: nothing\n";
 
 /// The `found` line of `core`, the block of `layers` when it is off, and the closing line of the
 /// output, as the designs give them (docs/design/layers.md, "The `layers` pack").
@@ -141,7 +141,7 @@ fn core_is_off_with_a_proctor_folder_that_has_no_configuration_file() {
 #[test]
 fn the_output_is_exactly_the_text_of_the_design() {
     let expected = "\
-core (edition 2): any code in a supported language
+core (edition 3): any code in a supported language
   needs: nothing
   here: on, level required, reviewed 1
   found: nothing to set up
@@ -163,7 +163,7 @@ A maintainer switches a pack on in .proctor/config.toml. proctor never does. An 
 #[test]
 fn the_layers_block_comes_after_core_with_its_here_line_and_nothing_found_in_an_empty_repository() {
     let expected = "\
-core (edition 2): any code in a supported language
+core (edition 3): any code in a supported language
   needs: nothing
   here: off
   found: nothing to set up

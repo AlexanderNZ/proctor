@@ -181,7 +181,7 @@ fn explain_prints_the_pack_core_with_its_purpose_its_needs_its_edition_and_each_
     assert_eq!(
         String::from_utf8(output.stdout).unwrap(),
         "\
-core (edition 2): any code in a supported language
+core (edition 3): any code in a supported language
   needs: nothing
 
 rules:
@@ -191,6 +191,7 @@ rules:
   F2 no-flag-argument: recommended level flagged, edition 1; languages: Rust, Java, TypeScript, TSX, C#
   R7b no-call-without-timeout: recommended level required, edition 1; languages: Rust, Java, TypeScript, TSX
   C1 no-catch-all: recommended level report-only, edition 2; languages: Java, TypeScript, TSX, C#
+  C2 no-wait-outside-loop: recommended level required, edition 3; languages: Java
 "
     );
 }

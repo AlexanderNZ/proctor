@@ -375,7 +375,17 @@ fn an_allow_that_names_c1_covers_c1_only() {
 
 const CATCH_ALL_IN_JAVA: &str = "class Job {\n    void run() {\n        try {\n            work();\n        } catch (Exception e) {\n            fallback();\n        }\n    }\n}\n";
 
-const TRIAL_NOTE: &str = "proctor: core is at edition 2 and you reviewed edition 1. On trial, running report-only: no-catch-all. See its findings with `proctor check --include-report-only`, then set packs.core.reviewed = 2\n";
+// A Java file puts C2 `no-wait-outside-loop` (edition 3) on trial too, with C1. A TSX file is
+// in the languages of C1 only.
+const TRIAL_NOTE: &str = "proctor: core is at edition 3 and you reviewed edition 1. On trial, running report-only: no-catch-all, no-wait-outside-loop. See its findings with `proctor check --include-report-only`, then set packs.core.reviewed = 3\n";
+
+const TRIAL_NOTE_TSX: &str = "proctor: core is at edition 3 and you reviewed edition 1. On trial, running report-only: no-catch-all. See its findings with `proctor check --include-report-only`, then set packs.core.reviewed = 3\n";
+
+/// The note of a repository that reviewed edition 2: C1 has left the note, and C2 is on trial.
+const TRIAL_NOTE_AT_2: &str = "proctor: core is at edition 3 and you reviewed edition 2. On trial, running report-only: no-wait-outside-loop. See its findings with `proctor check --include-report-only`, then set packs.core.reviewed = 3\n";
+
+/// The note of a repository that reviewed edition 1, and where the `[rules]` table names C1.
+const TRIAL_NOTE_WITHOUT_C1: &str = "proctor: core is at edition 3 and you reviewed edition 1. On trial, running report-only: no-wait-outside-loop. See its findings with `proctor check --include-report-only`, then set packs.core.reviewed = 3\n";
 
 #[test]
 fn with_core_reviewed_at_1_a_catch_all_is_not_printed_is_in_the_log_and_exits_0() {
@@ -442,7 +452,8 @@ fn with_core_reviewed_at_2_the_note_no_longer_names_the_rule() {
 
     assert_eq!(output.status.code(), Some(0));
     assert_eq!(stdout(&output), "");
-    assert_eq!(notes(&output), "");
+    // Edition 3 holds C2, so the note stays, and it names C2 alone.
+    assert_eq!(notes(&output), TRIAL_NOTE_AT_2);
 }
 
 #[test]
@@ -474,7 +485,7 @@ fn a_rules_line_beats_the_trial_and_the_note_stops_listing_the_rule() {
         stdout(&output),
         concise_at("required", "src/Job.java", &[(5, 11)])
     );
-    assert_eq!(notes(&output), "");
+    assert_eq!(notes(&output), TRIAL_NOTE_WITHOUT_C1);
 }
 
 #[test]
@@ -486,7 +497,7 @@ fn a_rules_line_of_off_turns_the_rule_off_and_the_note_stops_listing_the_rule() 
 
     assert_eq!(output.status.code(), Some(0));
     assert_eq!(stdout(&output), "");
-    assert_eq!(notes(&output), "");
+    assert_eq!(notes(&output), TRIAL_NOTE_WITHOUT_C1);
     assert_eq!(repo.logged_findings().len(), 0);
 }
 
@@ -511,8 +522,9 @@ fn proctor_packs_shows_the_rule_on_trial_in_the_core_block() {
 
     assert_eq!(output.status.code(), Some(0));
     assert!(
-        stdout(&output)
-            .contains("  here: on, level required, reviewed 1; on trial: no-catch-all\n"),
+        stdout(&output).contains(
+            "  here: on, level required, reviewed 1; on trial: no-catch-all, no-wait-outside-loop\n"
+        ),
         "{}",
         stdout(&output)
     );
@@ -617,7 +629,9 @@ fn the_first_committable_java_file_puts_the_rule_on_trial_on_the_next_run() {
         concise_at("report-only", "src/Job.java", &[(5, 11)])
     );
     assert!(
-        stdout(&packs).contains("  here: on, level required, reviewed 1; on trial: no-catch-all\n"),
+        stdout(&packs).contains(
+            "  here: on, level required, reviewed 1; on trial: no-catch-all, no-wait-outside-loop\n"
+        ),
         "{}",
         stdout(&packs)
     );
@@ -631,7 +645,7 @@ fn a_file_in_any_one_of_the_languages_of_the_rule_puts_it_on_trial() {
     let check = repo.check(&[]);
     let packs = repo.run("packs", &[]);
 
-    assert_eq!(notes(&check), TRIAL_NOTE);
+    assert_eq!(notes(&check), TRIAL_NOTE_TSX);
     assert!(
         stdout(&packs).contains("; on trial: no-catch-all\n"),
         "{}",
@@ -705,9 +719,9 @@ fn explain_prints_the_pack_and_edition_of_the_rule_and_says_why_rust_has_no_patt
 fn explain_core_lists_the_rule_at_edition_2() {
     let text = explain("core");
 
-    assert!(text.starts_with("core (edition 2): "), "{text}");
+    assert!(text.starts_with("core (edition 3): "), "{text}");
     assert!(
-        text.ends_with(
+        text.contains(
             "  C1 no-catch-all: recommended level report-only, edition 2; languages: Java, TypeScript, TSX, C#\n"
         ),
         "{text}"

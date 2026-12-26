@@ -43,6 +43,11 @@ pub mod no_catch_all {
     pub mod rule;
 }
 
+pub mod no_wait_outside_loop {
+    //! C2 `no-wait-outside-loop`.
+    pub mod rule;
+}
+
 pub mod no_undeclared_layer_import {
     //! L1 `no-undeclared-layer-import`.
     pub mod rule;
@@ -293,6 +298,7 @@ pub static REGISTRY: &[RuleSpec] = &[
     no_flag_argument::rule::RULE,
     no_call_without_timeout::rule::RULE,
     no_catch_all::rule::RULE,
+    no_wait_outside_loop::rule::RULE,
     no_undeclared_layer_import::rule::RULE,
     no_layer_cycle::rule::RULE,
     no_banned_package_import::rule::RULE,

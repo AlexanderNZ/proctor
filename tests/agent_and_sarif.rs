@@ -738,6 +738,16 @@ const ONE_FINDING_SARIF: &str = r#"{
             },
             {
               "help": {
+                "markdown": "@explain:no-wait-outside-loop@",
+                "text": "@explain:no-wait-outside-loop@"
+              },
+              "id": "no-wait-outside-loop",
+              "shortDescription": {
+                "text": "a `wait` outside a loop can return before the condition it waits for holds"
+              }
+            },
+            {
+              "help": {
                 "markdown": "@explain:no-undeclared-layer-import@",
                 "text": "@explain:no-undeclared-layer-import@"
               },
