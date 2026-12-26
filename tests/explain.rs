@@ -181,7 +181,7 @@ fn explain_prints_the_pack_core_with_its_purpose_its_needs_its_edition_and_each_
     assert_eq!(
         String::from_utf8(output.stdout).unwrap(),
         "\
-core (edition 11): any code in a supported language
+core (edition 12): any code in a supported language
   needs: nothing
 
 rules:
@@ -200,6 +200,7 @@ rules:
   C8 no-lock-on-public-object: recommended level required, edition 9; languages: C#
   C9 no-throw-ex: recommended level required, edition 10; languages: C#
   C10 no-throw-in-dispose-or-finalizer: recommended level required, edition 11; languages: C#
+  C11 no-object-wrapper-types: recommended level required, edition 12; languages: TypeScript, TSX
 "
     );
 }

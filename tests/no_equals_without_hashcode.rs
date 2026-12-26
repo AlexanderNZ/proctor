@@ -446,7 +446,7 @@ fn an_equals_without_gethashcode_in_a_csharp_file_is_no_finding_because_the_rule
 // The trial of a rule that joined `core` at edition 7.
 
 /// The note when `reviewed` is 6: C6 is on trial alone, and `reviewed` moves to 7.
-const TRIAL_NOTE: &str = "proctor: core is at edition 11 and you reviewed edition 6. On trial, running report-only: no-equals-without-hashcode. See its findings with `proctor check --include-report-only`, then set packs.core.reviewed = 11\n";
+const TRIAL_NOTE: &str = "proctor: core is at edition 12 and you reviewed edition 6. On trial, running report-only: no-equals-without-hashcode. See its findings with `proctor check --include-report-only`, then set packs.core.reviewed = 12\n";
 
 #[test]
 fn with_core_reviewed_at_6_the_equals_is_not_printed_the_note_names_the_rule_and_include_report_only_prints_it()
@@ -583,7 +583,7 @@ fn explain_prints_the_pack_edition_level_and_language_and_names_each_language_it
 fn explain_core_lists_the_rule_at_edition_7_with_its_language() {
     let text = explain("core");
 
-    assert!(text.starts_with("core (edition 11): "), "{text}");
+    assert!(text.starts_with("core (edition 12): "), "{text}");
     assert!(
         text.contains(
             "  C6 no-equals-without-hashcode: recommended level required, edition 7; languages: Java\n"

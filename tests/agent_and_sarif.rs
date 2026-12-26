@@ -828,6 +828,16 @@ const ONE_FINDING_SARIF: &str = r#"{
             },
             {
               "help": {
+                "markdown": "@explain:no-object-wrapper-types@",
+                "text": "@explain:no-object-wrapper-types@"
+              },
+              "id": "no-object-wrapper-types",
+              "shortDescription": {
+                "text": "`String`, `Number` and the other wrapper types are object types, not the primitive types the code means"
+              }
+            },
+            {
+              "help": {
                 "markdown": "@explain:no-undeclared-layer-import@",
                 "text": "@explain:no-undeclared-layer-import@"
               },

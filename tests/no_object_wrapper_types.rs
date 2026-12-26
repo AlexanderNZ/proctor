@@ -418,7 +418,10 @@ const PLACES: [&str; 17] = [
 
 /// The source that holds [`PLACES`] with `name`, one in each line, and the place of each.
 fn places_with(name: &str) -> (String, Vec<(usize, usize)>) {
-    let lines: Vec<String> = PLACES.iter().map(|place| place.replace("{}", name)).collect();
+    let lines: Vec<String> = PLACES
+        .iter()
+        .map(|place| place.replace("{}", name))
+        .collect();
     let places = PLACES
         .iter()
         .enumerate()
@@ -601,10 +604,7 @@ fn with_core_reviewed_at_11_the_type_is_not_printed_the_note_names_the_rule_and_
     assert_eq!(stdout(&quiet), "");
     assert_eq!(notes(&quiet), TRIAL_NOTE);
     assert_eq!(loud.status.code(), Some(0));
-    assert_eq!(
-        stdout(&loud),
-        c11_line("report-only", "src/view.ts", 4, 21)
-    );
+    assert_eq!(stdout(&loud), c11_line("report-only", "src/view.ts", 4, 21));
     assert_eq!(notes(&loud), TRIAL_NOTE);
     assert_eq!(repo.logged_findings().len(), 2);
 }
@@ -617,10 +617,7 @@ fn with_core_reviewed_at_12_the_type_is_a_finding_at_the_level_of_the_pack_and_t
     let output = repo.check(&[]);
 
     assert_eq!(output.status.code(), Some(1));
-    assert_eq!(
-        stdout(&output),
-        c11_line("required", "src/view.tsx", 4, 21)
-    );
+    assert_eq!(stdout(&output), c11_line("required", "src/view.tsx", 4, 21));
     assert_eq!(notes(&output), "");
 }
 
@@ -632,10 +629,7 @@ fn a_rules_line_beats_the_trial_and_the_note_stops_listing_the_rule() {
     let output = repo.check(&[]);
 
     assert_eq!(output.status.code(), Some(1));
-    assert_eq!(
-        stdout(&output),
-        c11_line("required", "src/view.ts", 4, 21)
-    );
+    assert_eq!(stdout(&output), c11_line("required", "src/view.ts", 4, 21));
     assert_eq!(notes(&output), "");
 }
 
@@ -665,7 +659,10 @@ fn the_first_committable_typescript_file_puts_the_rule_on_trial_on_the_next_run(
     repo.track("src/lib.rs", "pub fn f() {}\n");
     assert_eq!(notes(&repo.check(&[])), "");
 
-    repo.dir.child("src/view.ts").write_str(ONE_WRAPPER).unwrap();
+    repo.dir
+        .child("src/view.ts")
+        .write_str(ONE_WRAPPER)
+        .unwrap();
     let check = repo.check(&["--include-report-only"]);
     let packs = repo.run("packs", &[]);
 
@@ -707,7 +704,10 @@ fn explain_prints_the_pack_edition_level_and_languages_and_names_each_language_i
         ),
         "{text}"
     );
-    assert!(text.contains("\n# no-object-wrapper-types (C11)\n"), "{text}");
+    assert!(
+        text.contains("\n# no-object-wrapper-types (C11)\n"),
+        "{text}"
+    );
     for language in ["Java", "Rust", "C#"] {
         assert!(text.contains(language), "{language}: {text}");
     }
