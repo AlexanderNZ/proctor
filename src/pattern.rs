@@ -106,6 +106,7 @@ impl SharedUtils {
             ast_grep_config::from_str(self.yaml).map_err(|e| in_file(e.to_string()))?;
         DeserializeEnv::new(language.grammar())
             .with_utils(&shape.utils)
+            .map(drop)
             .map_err(|e| in_file(error_chain(&e)))?;
         let own = own.unwrap_or_default();
         let mut both: Vec<&String> = own

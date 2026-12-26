@@ -1,0 +1,175 @@
+# The import gates of the database libraries in TypeScript and TSX (docs/design/data-access.md,
+# "The import gate"). Their grammars give the same node kinds for an import. The rules of the
+# `database` pack that read a library's calls share this file: each one names the file as its
+# `shared_utils` in rule.rs, and uses a gate with `matches` on the node that it matches. The node
+# counts only in a file that imports the library. The explanation of the gates is in imports.md.
+#
+# A file imports a library when it has `import … from "<module>"` or `"<module>/…"`, `import type
+# …`, `import x = require("<module>")`, or a `const`, `let` or `var x = require("<module>")`
+# outside any function (`module-of-an-import`). A dynamic `import()` doesn't count, and neither
+# does a client that the project's own module creates and exports.
+#
+# Each gate looks at the statements at the top of the file only, and inside each of them for the
+# string that names the module.
+utils:
+  # `pg`.
+  gate-pg:
+    inside:
+      kind: program
+      stopBy: end
+      has:
+        any:
+          - kind: import_statement
+          - kind: lexical_declaration
+          - kind: variable_declaration
+        has:
+          kind: string
+          stopBy: end
+          regex: '^["'']pg(/[^"'']*)?["'']$'
+          matches: module-of-an-import
+  # `mysql2`.
+  gate-mysql2:
+    inside:
+      kind: program
+      stopBy: end
+      has:
+        any:
+          - kind: import_statement
+          - kind: lexical_declaration
+          - kind: variable_declaration
+        has:
+          kind: string
+          stopBy: end
+          regex: '^["'']mysql2(/[^"'']*)?["'']$'
+          matches: module-of-an-import
+  # `better-sqlite3`.
+  gate-better-sqlite3:
+    inside:
+      kind: program
+      stopBy: end
+      has:
+        any:
+          - kind: import_statement
+          - kind: lexical_declaration
+          - kind: variable_declaration
+        has:
+          kind: string
+          stopBy: end
+          regex: '^["'']better-sqlite3(/[^"'']*)?["'']$'
+          matches: module-of-an-import
+  # `knex`.
+  gate-knex:
+    inside:
+      kind: program
+      stopBy: end
+      has:
+        any:
+          - kind: import_statement
+          - kind: lexical_declaration
+          - kind: variable_declaration
+        has:
+          kind: string
+          stopBy: end
+          regex: '^["'']knex(/[^"'']*)?["'']$'
+          matches: module-of-an-import
+  # `typeorm`.
+  gate-typeorm:
+    inside:
+      kind: program
+      stopBy: end
+      has:
+        any:
+          - kind: import_statement
+          - kind: lexical_declaration
+          - kind: variable_declaration
+        has:
+          kind: string
+          stopBy: end
+          regex: '^["'']typeorm(/[^"'']*)?["'']$'
+          matches: module-of-an-import
+  # `sequelize`.
+  gate-sequelize:
+    inside:
+      kind: program
+      stopBy: end
+      has:
+        any:
+          - kind: import_statement
+          - kind: lexical_declaration
+          - kind: variable_declaration
+        has:
+          kind: string
+          stopBy: end
+          regex: '^["'']sequelize(/[^"'']*)?["'']$'
+          matches: module-of-an-import
+  # `neo4j-driver`.
+  gate-neo4j-driver:
+    inside:
+      kind: program
+      stopBy: end
+      has:
+        any:
+          - kind: import_statement
+          - kind: lexical_declaration
+          - kind: variable_declaration
+        has:
+          kind: string
+          stopBy: end
+          regex: '^["'']neo4j-driver(/[^"'']*)?["'']$'
+          matches: module-of-an-import
+  # Prisma: `@prisma/client`. Prisma's calls also count on a chain that starts at a name `prisma`
+  # or `this.prisma`, with no import: an injected `PrismaService` is usually imported from the
+  # project's own module, and `prisma` is the client's name in Prisma's own documentation. The
+  # chain is the nearest call that holds the node, so a call that is only an argument of a
+  # `prisma` chain doesn't count.
+  gate-prisma:
+    any:
+      - inside:
+          kind: program
+          stopBy: end
+          has:
+            any:
+              - kind: import_statement
+              - kind: lexical_declaration
+              - kind: variable_declaration
+            has:
+              kind: string
+              stopBy: end
+              regex: '^["'']@prisma/client(/[^"'']*)?["'']$'
+              matches: module-of-an-import
+      - inside:
+          kind: call_expression
+          stopBy:
+            kind: call_expression
+          has:
+            field: function
+            regex: '^(await\s+)?(this\s*\.\s*)?prisma\s*\.'
+  # The string that names the module of an import.
+  module-of-an-import:
+    kind: string
+    any:
+      # `import … from "<module>"`, `import type … from "<module>"` and `import "<module>"`.
+      - inside:
+          kind: import_statement
+          field: source
+      # `import x = require("<module>")`.
+      - inside:
+          kind: import_require_clause
+          field: source
+      # `const x = require("<module>")`, also with `let` or `var`, outside any function.
+      - inside:
+          kind: arguments
+          inside:
+            kind: call_expression
+            has:
+              field: function
+              regex: '^require$'
+            inside:
+              kind: variable_declarator
+              field: value
+              inside:
+                any:
+                  - kind: lexical_declaration
+                  - kind: variable_declaration
+                inside:
+                  kind: program

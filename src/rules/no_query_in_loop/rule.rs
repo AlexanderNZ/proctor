@@ -3,8 +3,33 @@
 
 use crate::finding::Level;
 use crate::language::Language;
-use crate::pattern::{LanguagePattern, OffendingCode};
+use crate::pattern::{LanguagePattern, OffendingCode, SharedUtils};
 use crate::rules::{AgentWords, DATABASE, Membership, RuleKind, RuleSpec};
+
+/// A file of import gates in `imports/`, with its path in the repository beside its text, so an
+/// error in the file names it.
+macro_rules! imports {
+    ($file:literal) => {
+        SharedUtils {
+            path: concat!("src/rules/no_query_in_loop/imports/", $file),
+            yaml: include_str!(concat!("imports/", $file)),
+        }
+    };
+}
+
+// The import gates of the database libraries, one file for each language: one `utils` entry for
+// each library on the list. The rules of the `database` pack that read a library's calls share
+// them (docs/design/data-access.md, "One list in one place"). The files are in this folder because
+// each folder directly in `src/rules/` belongs to one rule.
+
+/// The import gates in Java.
+pub const JAVA_IMPORTS: SharedUtils = imports!("java.yml");
+/// The import gates in C#.
+pub const CSHARP_IMPORTS: SharedUtils = imports!("csharp.yml");
+/// The import gates in TypeScript and TSX: their grammars give the same node kinds for an import.
+pub const TYPESCRIPT_IMPORTS: SharedUtils = imports!("typescript.yml");
+/// The import gates in Rust.
+pub const RUST_IMPORTS: SharedUtils = imports!("rust.yml");
 
 pub const RULE: RuleSpec = RuleSpec {
     id: "no-query-in-loop",

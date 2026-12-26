@@ -1,0 +1,49 @@
+# The import gates of the database libraries in C# (docs/design/data-access.md, "The import
+# gate"). The rules of the `database` pack that read a library's calls share this file: each one
+# names the file as its `shared_utils` in rule.rs, and uses a gate with `matches` on the node that
+# it matches. The node counts only in a file that imports the library. The explanation of the
+# gates is in imports.md.
+#
+# A file imports a library when a `using` directive in the file names the library's namespace or
+# a namespace below it: `using X;`, `using static X.Y;`, `using A = X.Y;`, and `global using` in
+# this file, at the top of the file or in a namespace. A `global using` in another file, and the
+# `<Using>` items and implicit usings of a project file, don't count: they are outside the one file
+# that a rule reads.
+utils:
+  # ADO.NET: `System.Data` (with `System.Data.SqlClient`), `Microsoft.Data.SqlClient`,
+  # `Microsoft.Data.Sqlite`, `Npgsql` and `MySqlConnector`.
+  gate-ado-net:
+    inside:
+      kind: compilation_unit
+      stopBy: end
+      has:
+        kind: using_directive
+        stopBy: end
+        regex: '^(global\s+)?using\s+(static\s+)?(\w+\s*=\s*)?(System\.Data|Microsoft\.Data\.SqlClient|Microsoft\.Data\.Sqlite|Npgsql|MySqlConnector)(\.|\s*;)'
+  # Dapper: `Dapper`.
+  gate-dapper:
+    inside:
+      kind: compilation_unit
+      stopBy: end
+      has:
+        kind: using_directive
+        stopBy: end
+        regex: '^(global\s+)?using\s+(static\s+)?(\w+\s*=\s*)?Dapper(\.|\s*;)'
+  # EF Core: `Microsoft.EntityFrameworkCore`.
+  gate-ef-core:
+    inside:
+      kind: compilation_unit
+      stopBy: end
+      has:
+        kind: using_directive
+        stopBy: end
+        regex: '^(global\s+)?using\s+(static\s+)?(\w+\s*=\s*)?Microsoft\.EntityFrameworkCore(\.|\s*;)'
+  # The Neo4j driver: `Neo4j.Driver`.
+  gate-neo4j-driver:
+    inside:
+      kind: compilation_unit
+      stopBy: end
+      has:
+        kind: using_directive
+        stopBy: end
+        regex: '^(global\s+)?using\s+(static\s+)?(\w+\s*=\s*)?Neo4j\.Driver(\.|\s*;)'
