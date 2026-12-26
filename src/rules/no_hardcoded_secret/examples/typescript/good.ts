@@ -127,3 +127,39 @@ function otherPlaces(config: Config) {
     const tokens = ["aaaa1111bbbb2222"];
     const { password: renamed = "aaaa1111bbbb2222" } = config;
 }
+
+// The private key form needs the header, a line of key and the footer. A header alone is how code
+// that reads a key from the environment strips it. A public key and a certificate are not private
+// keys.
+const PEM_HEADER = "-----BEGIN RSA PRIVATE KEY-----";
+const PEM_HEADER_AND_BREAK = "-----BEGIN PRIVATE KEY-----\n";
+const PEM_FOOTER = "\n-----END PRIVATE KEY-----\n";
+const EMPTY_KEY = "-----BEGIN PRIVATE KEY-----\n-----END PRIVATE KEY-----\n";
+const PUBLIC_KEY = "-----BEGIN PUBLIC KEY-----\naaaa1111bbbb2222\n-----END PUBLIC KEY-----\n";
+const CERTIFICATE = '-----BEGIN CERTIFICATE-----\naaaa1111bbbb2222\n-----END CERTIFICATE-----\n';
+const interpolatedPem = `-----BEGIN PRIVATE KEY-----\n${body}\n-----END PRIVATE KEY-----\n`;
+const stripped = pem.replace("-----BEGIN PRIVATE KEY-----", "").replace("-----END PRIVATE KEY-----", "");
+
+// The header form needs a credential of 16 characters or more with a letter and a digit, and no
+// filler or word that says it is not real.
+const SCHEME = "Bearer ";
+const BASIC_SCHEME = "Basic ";
+const placeholderHeader = "Bearer <token>";
+const wrapperHeader = "Bearer {token}";
+const variableHeader = "Bearer ${token}";
+const interpolatedHeader = `Bearer ${token}`;
+const shortCredential = "Bearer aaaaaaaaaaaaaa1";
+const noDigit = "Bearer aaaabbbbccccdddd";
+const noLetter = "Bearer 1111222233334444";
+const dashes = "Bearer 0000-0000-0000-0000";
+const sampleHeader = "Bearer sample-aaaa1111bbbb2222";
+const yourHeader = "Bearer your-aaaa1111bbbb2222";
+const spaced = "Bearer aaaa1111bbbb2222 and more";
+const notAScheme = "Bearers aaaa1111bbbb2222";
+const basicWord = "Basically aaaa1111bbbb2222";
+
+// An `example` or `examples` key documents a sample header, as in an OpenAPI decorator.
+@ApiHeader({ name: "Authorization", example: 'Bearer aaaa1111bbbb2222' })
+class Documented {}
+const documented = { name: "Authorization", examples: ["Bearer aaaa1111bbbb2222", "Basic dXNlcjpwYXNzMTIzNDU2Nzg="] };
+const quotedKey = { "example": "Bearer aaaa1111bbbb2222" };

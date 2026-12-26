@@ -194,3 +194,64 @@ impl Config {
         Config { password: "aaaa1111bbbb2222".into() }
     }
 }
+
+// The private key form needs the header, a line of key and the footer. A header alone is how code
+// that reads a key from the environment strips it. A public key and a certificate are not private
+// keys.
+const PEM_HEADER: &str = "-----BEGIN RSA PRIVATE KEY-----";
+const PEM_HEADER_AND_BREAK: &str = "-----BEGIN PRIVATE KEY-----\n";
+const PEM_FOOTER: &str = "\n-----END PRIVATE KEY-----\n";
+const EMPTY_KEY: &str = "-----BEGIN PRIVATE KEY-----\n-----END PRIVATE KEY-----\n";
+const PUBLIC_KEY: &str = "-----BEGIN PUBLIC KEY-----\naaaa1111bbbb2222\n-----END PUBLIC KEY-----\n";
+const CERTIFICATE: &str = r"-----BEGIN CERTIFICATE-----\naaaa1111bbbb2222\n-----END CERTIFICATE-----\n";
+
+fn strip(pem: &str) -> String {
+    pem.replace("-----BEGIN PRIVATE KEY-----", "").replace("-----END PRIVATE KEY-----", "")
+}
+
+// The header form needs a credential of 16 characters or more with a letter and a digit, and no
+// filler or word that says it is not real.
+const SCHEME: &str = "Bearer ";
+const BASIC_SCHEME: &str = "Basic ";
+const PLACEHOLDER_HEADER: &str = "Bearer <token>";
+const WRAPPER_HEADER: &str = "Bearer {token}";
+const VARIABLE_HEADER: &str = "Bearer ${token}";
+const SHORT_CREDENTIAL: &str = "Bearer aaaaaaaaaaaaaa1";
+const NO_DIGIT: &str = "Bearer aaaabbbbccccdddd";
+const NO_LETTER: &str = "Bearer 1111222233334444";
+const DASHES: &str = "Bearer 0000-0000-0000-0000";
+const SAMPLE_HEADER: &str = "Bearer sample-aaaa1111bbbb2222";
+const YOUR_HEADER: &str = "Bearer your-aaaa1111bbbb2222";
+const SPACED: &str = "Bearer aaaa1111bbbb2222 and more";
+const NOT_A_SCHEME: &str = "Bearers aaaa1111bbbb2222";
+const BASIC_WORD: &str = "Basically aaaa1111bbbb2222";
+
+fn formatted(token: &str) -> String {
+    format!("Bearer {token}")
+}
+
+// A field called `example` or `examples` documents a sample header.
+fn documented() -> Header {
+    Header { name: "Authorization", example: "Bearer aaaa1111bbbb2222" }
+}
+
+fn documented_many() -> Header {
+    Header { name: "Authorization", examples: "Basic dXNlcjpwYXNzMTIzNDU2Nzg=" }
+}
+
+// The attribute of an API documentation macro, with `example = ".."`.
+#[param(name = "Authorization", example = "Bearer aaaa1111bbbb2222")]
+fn documented_by_attribute() {}
+
+// Test code is skipped for each form.
+#[cfg(test)]
+mod header_tests {
+    const PEM: &str = "-----BEGIN PRIVATE KEY-----\naaaa1111bbbb2222\n-----END PRIVATE KEY-----\n";
+    const AUTHORIZATION: &str = "Bearer aaaa1111bbbb2222";
+}
+
+#[tokio::test]
+async fn sends_a_header() {
+    let pem = "-----BEGIN PRIVATE KEY-----\naaaa1111bbbb2222\n-----END PRIVATE KEY-----\n";
+    send("Bearer aaaa1111bbbb2222");
+}

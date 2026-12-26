@@ -82,3 +82,17 @@ export const Maps = () => (
         />
     </div>
 );
+
+// The private key form and the header form, in a TSX file and in a JSX attribute.
+const pem = "-----BEGIN PRIVATE KEY-----\naaaa1111bbbb2222\n-----END PRIVATE KEY-----\n"; // proctor: expect
+const ec = `-----BEGIN EC PRIVATE KEY-----\naaaa1111bbbb2222\n-----END EC PRIVATE KEY-----\n`; // proctor: expect
+const authorization = "Bearer aaaa1111bbbb2222"; // proctor: expect
+const basic = 'Basic dXNlcjpwYXNzMTIzNDU2Nzg='; // proctor: expect
+export const Requests = () => (
+    <Fetch
+        pem="-----BEGIN PRIVATE KEY-----\naaaa1111bbbb2222\n-----END PRIVATE KEY-----\n" // proctor: expect
+        header="Bearer aaaa1111bbbb2222" // proctor: expect
+        headers={{ Authorization: "Bearer aaaa1111bbbb2222" }} // proctor: expect
+        description={'Bearer aaaa1111bbbb2222'} // proctor: expect
+    />
+);

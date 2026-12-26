@@ -1,6 +1,7 @@
-# C15 no-hardcoded-secret, the named form, in C#: a string literal that a name that says
-# secret is given. The words of a finding are in rule.rs. The examples are the tests.
-# (docs/design/values-and-secrets.md, "S1 `no-hardcoded-secret`".)
+# C15 no-hardcoded-secret in C#, with its three forms: a string literal that a name that says
+# secret is given (the named form), a whole PEM private key (the private key form), and an
+# `Authorization` value with its credential (the header form). The words of a finding are in
+# rule.rs. The examples are the tests. (docs/design/values-and-secrets.md, "S1 `no-hardcoded-secret`".)
 rule:
   all:
     - any:
@@ -8,20 +9,27 @@ rule:
         - kind: verbatim_string_literal
         - kind: raw_string_literal
     - any:
-        - matches: secret-value
-        # `"..".ToCharArray()`
-        - inside:
-            field: expression
-            kind: member_access_expression
-            has:
-              field: name
-              regex: '^ToCharArray$'
-            inside:
-              field: function
-              kind: invocation_expression
-              matches: secret-value
-    - not:
-        matches: placeholder
+        # the named form
+        - all:
+            - any:
+                - matches: secret-value
+                # `"..".ToCharArray()`
+                - inside:
+                    field: expression
+                    kind: member_access_expression
+                    has:
+                      field: name
+                      regex: '^ToCharArray$'
+                    inside:
+                      field: function
+                      kind: invocation_expression
+                      matches: secret-value
+            - not:
+                matches: placeholder
+        # the private key form
+        - matches: private-key
+        # the header form
+        - matches: header
 
 utils:
   secret-name:
@@ -166,8 +174,52 @@ utils:
       - regex: |-
           ^(?:"|"""\s*|@")(?:(?:[xX]+|[0\-]+))(?:"|\s*""")$
       # 7. a value word that says the value is not real
-      - regex: |-
-          (?:[^A-Za-z\x{80}-\x{10FFFF}](?:test|tests|fake|dummy|example|sample|placeholder|changeme|mock|stub|redacted|your)(?:[^A-Za-z\x{80}-\x{10FFFF}]|[A-Z])|(?:[^A-Za-z\x{80}-\x{10FFFF}]|[a-z])(?:Test|TEst|TESt|Tests|TEsts|TESts|TESTs|Fake|FAke|FAKe|Dummy|DUmmy|DUMmy|DUMMy|Example|EXample|EXAmple|EXAMple|EXAMPle|EXAMPLe|Sample|SAmple|SAMple|SAMPle|SAMPLe|Placeholder|PLaceholder|PLAceholder|PLACeholder|PLACEholder|PLACEHolder|PLACEHOlder|PLACEHOLder|PLACEHOLDer|PLACEHOLDEr|Changeme|CHangeme|CHAngeme|CHANgeme|CHANGeme|CHANGEme|CHANGEMe|Mock|MOck|MOCk|Stub|STub|STUb|Redacted|REdacted|REDacted|REDActed|REDACted|REDACTed|REDACTEd|Your|YOur|YOUr)(?:[^A-Za-z\x{80}-\x{10FFFF}]|[A-Z])|(?:[^A-Za-z\x{80}-\x{10FFFF}]|[a-z])(?:TEST|TESTS|FAKE|DUMMY|EXAMPLE|SAMPLE|PLACEHOLDER|CHANGEME|MOCK|STUB|REDACTED|YOUR)[^A-Za-z\x{80}-\x{10FFFF}])
+      - matches: not-real-word
       # 8. a URL with no @, or a path
       - regex: |-
           ^(?:"|"""\s*|@")(?:(?:https?://[^@]*|(?:/|\./)[a-z0-9/\-_.:{}]*))(?:"|\s*""")$
+  # The private key form: a whole PEM private key. A header, then at least one line of key, then a
+  # footer. A line break is a real one or an escaped one (`\n`, `\r\n`). A header alone, a public
+  # key and a certificate are not flagged.
+  private-key:
+    regex: |-
+      -----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----(?:[ \t]*(?:\r?\n|\\(?:r\\)?n))+[ \t]*[A-Za-z0-9+/=](?s:.*?)(?:\r?\n|\\(?:r\\)?n)[ \t]*-----END (?:[A-Z0-9]+ )*PRIVATE KEY-----
+  # The header form: `Bearer` or `Basic`, in any case, and a credential of 16 characters or more
+  # from `A-Z a-z 0-9 . _ ~ + / - =`, with a letter and a digit, and no value word that says the
+  # value is not real (filter 7). A credential of one filler (filter 6) has no letter or no digit.
+  header:
+    all:
+      - regex: |-
+          ^(?:"|"""\s*|@")(?i:bearer|basic) [A-Za-z0-9._~+/=\-]{16,}(?:"|\s*""")$
+      - regex: |-
+          ^(?:"|"""\s*|@")(?i:bearer|basic) [^ ]*[A-Za-z]
+      - regex: |-
+          ^(?:"|"""\s*|@")(?i:bearer|basic) [^ ]*[0-9]
+      - not:
+          matches: not-real-word
+      - not:
+          matches: documents-example
+  # A value word that says the value is not real, in any case (filter 7).
+  not-real-word:
+    regex: |-
+      (?:[^A-Za-z\x{80}-\x{10FFFF}](?:test|tests|fake|dummy|example|sample|placeholder|changeme|mock|stub|redacted|your)(?:[^A-Za-z\x{80}-\x{10FFFF}]|[A-Z])|(?:[^A-Za-z\x{80}-\x{10FFFF}]|[a-z])(?:Test|TEst|TESt|Tests|TEsts|TESts|TESTs|Fake|FAke|FAKe|Dummy|DUmmy|DUMmy|DUMMy|Example|EXample|EXAmple|EXAMple|EXAMPle|EXAMPLe|Sample|SAmple|SAMple|SAMPle|SAMPLe|Placeholder|PLaceholder|PLAceholder|PLACeholder|PLACEholder|PLACEHolder|PLACEHOlder|PLACEHOLder|PLACEHOLDer|PLACEHOLDEr|Changeme|CHangeme|CHAngeme|CHANgeme|CHANGeme|CHANGEme|CHANGEMe|Mock|MOck|MOCk|Stub|STub|STUb|Redacted|REdacted|REDacted|REDActed|REDACted|REDACTed|REDACTEd|Your|YOur|YOUr)(?:[^A-Za-z\x{80}-\x{10FFFF}]|[A-Z])|(?:[^A-Za-z\x{80}-\x{10FFFF}]|[a-z])(?:TEST|TESTS|FAKE|DUMMY|EXAMPLE|SAMPLE|PLACEHOLDER|CHANGEME|MOCK|STUB|REDACTED|YOUR)[^A-Za-z\x{80}-\x{10FFFF}])
+  # A literal that is the value of a named argument, an attribute argument, an object initialiser
+  # element or a key of an object initialiser called `example` or `examples`, in any case.
+  documents-example:
+    any:
+      - inside:
+          kind: argument
+          has:
+            field: name
+            regex: '^(?i:examples?)$'
+      - inside:
+          kind: attribute_argument
+          has:
+            field: name
+            regex: '^(?i:examples?)$'
+      - inside:
+          field: right
+          kind: assignment_expression
+          has:
+            field: left
+            regex: '^(?i:examples?)$'

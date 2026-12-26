@@ -68,3 +68,28 @@ const camelPassword = "aB3dE5fG"; // proctor: expect
 const dashedToken = "abc-1"; // proctor: expect
 const upperSecret = "ABCDEF123456"; // proctor: expect
 const shortToken = "hunter2"; // proctor: expect
+
+// The private key form: a whole PEM private key, under any name or none. A line break is an
+// escaped one here, as in the one-line key of a service-account file.
+const pem = "-----BEGIN PRIVATE KEY-----\naaaa1111bbbb2222\n-----END PRIVATE KEY-----\n"; // proctor: expect
+const rsa = '-----BEGIN RSA PRIVATE KEY-----\r\naaaa1111bbbb2222\r\n-----END RSA PRIVATE KEY-----'; // proctor: expect
+const ec = `-----BEGIN EC PRIVATE KEY-----\naaaa1111bbbb2222\n-----END EC PRIVATE KEY-----\n`; // proctor: expect
+const ssh = "-----BEGIN OPENSSH PRIVATE KEY-----\naaaa1111bbbb2222\n-----END OPENSSH PRIVATE KEY-----\n"; // proctor: expect
+const lines = "-----BEGIN PRIVATE KEY-----\naaaa1111bbbb2222\nbbbb2222cccc3333\n-----END PRIVATE KEY-----"; // proctor: expect
+const privateKeyPem = "-----BEGIN PRIVATE KEY-----\naaaa1111bbbb2222\n-----END PRIVATE KEY-----\n"; // proctor: expect
+upload("-----BEGIN PRIVATE KEY-----\naaaa1111bbbb2222\n-----END PRIVATE KEY-----\n"); // proctor: expect
+const credentials = { private_key: "-----BEGIN PRIVATE KEY-----\naaaa1111bbbb2222\n-----END PRIVATE KEY-----\n" }; // proctor: expect
+
+// The header form: `Bearer` or `Basic`, in any case, and a credential of 16 characters or more
+// with a letter and a digit, under any name or none.
+const authorization = "Bearer aaaa1111bbbb2222"; // proctor: expect
+const lowerCase = 'bearer aaaa1111bbbb2222'; // proctor: expect
+const upperCase = `BEARER aaaa1111bbbb2222`; // proctor: expect
+const basic = "Basic dXNlcjpwYXNzMTIzNDU2Nzg="; // proctor: expect
+const dotted = "Bearer aaaa1111.bbbb2222-cccc3333~dddd+eeee/ffff="; // proctor: expect
+const exactly16 = "Bearer aaaaaaaaaaaaaaa1"; // proctor: expect
+fetch(url, { headers: { Authorization: "Bearer aaaa1111bbbb2222" } }); // proctor: expect
+request.setHeader("Authorization", 'Bearer aaaa1111bbbb2222'); // proctor: expect
+
+// Another key than `example` and `examples` is not exempt.
+const described = { name: "Authorization", description: "Bearer aaaa1111bbbb2222" }; // proctor: expect

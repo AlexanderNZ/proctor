@@ -92,3 +92,39 @@ fn only_in_tests() {}
 fn after_test_item() {
     let secret = "aaaa1111bbbb2222"; // proctor: expect
 }
+
+// The private key form: a whole PEM private key, under any name or none. A line break is an
+// escaped one here, as in the one-line key of a service-account file.
+const PEM: &str = "-----BEGIN PRIVATE KEY-----\naaaa1111bbbb2222\n-----END PRIVATE KEY-----\n"; // proctor: expect
+const RSA: &str = "-----BEGIN RSA PRIVATE KEY-----\r\naaaa1111bbbb2222\r\n-----END RSA PRIVATE KEY-----"; // proctor: expect
+const EC: &str = r"-----BEGIN EC PRIVATE KEY-----\naaaa1111bbbb2222\n-----END EC PRIVATE KEY-----\n"; // proctor: expect
+const SSH: &str = r#"-----BEGIN OPENSSH PRIVATE KEY-----\naaaa1111bbbb2222\n-----END OPENSSH PRIVATE KEY-----\n"#; // proctor: expect
+const LINES: &str = "-----BEGIN PRIVATE KEY-----\naaaa1111bbbb2222\nbbbb2222cccc3333\n-----END PRIVATE KEY-----"; // proctor: expect
+const PRIVATE_KEY_PEM: &str = "-----BEGIN PRIVATE KEY-----\naaaa1111bbbb2222\n-----END PRIVATE KEY-----\n"; // proctor: expect
+
+fn upload(client: &Client) {
+    client.upload("-----BEGIN PRIVATE KEY-----\naaaa1111bbbb2222\n-----END PRIVATE KEY-----\n"); // proctor: expect
+    let pem = String::from("-----BEGIN PRIVATE KEY-----\naaaa1111bbbb2222\n-----END PRIVATE KEY-----\n"); // proctor: expect
+}
+
+// The header form: `Bearer` or `Basic`, in any case, and a credential of 16 characters or more
+// with a letter and a digit, under any name or none.
+const AUTHORIZATION: &str = "Bearer aaaa1111bbbb2222"; // proctor: expect
+const LOWER_CASE: &str = "bearer aaaa1111bbbb2222"; // proctor: expect
+const UPPER_CASE: &str = "BEARER aaaa1111bbbb2222"; // proctor: expect
+const BASIC: &str = r"Basic dXNlcjpwYXNzMTIzNDU2Nzg="; // proctor: expect
+const DOTTED: &str = "Bearer aaaa1111.bbbb2222-cccc3333~dddd+eeee/ffff="; // proctor: expect
+const EXACTLY_16: &str = "Bearer aaaaaaaaaaaaaaa1"; // proctor: expect
+
+fn send(request: &mut Request) {
+    request.header("Authorization", "Bearer aaaa1111bbbb2222"); // proctor: expect
+}
+
+// Another field than `example` and `examples` is not exempt.
+fn described() -> Header {
+    Header { name: "Authorization", description: "Bearer aaaa1111bbbb2222" } // proctor: expect
+}
+
+// A test attribute with `not` marks code that exists outside tests.
+#[cfg(not(test))]
+const PEM_OUTSIDE_TESTS: &str = "-----BEGIN PRIVATE KEY-----\naaaa1111bbbb2222\n-----END PRIVATE KEY-----\n"; // proctor: expect

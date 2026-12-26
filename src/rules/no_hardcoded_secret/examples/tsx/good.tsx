@@ -138,3 +138,18 @@ export const Fields = (props: Props) => (
         <Field credentials="include" key="aaaa1111bbbb2222" data-id="aaaa1111bbbb2222" />
     </form>
 );
+
+// The private key form and the header form: near misses, and the `example` key of an object.
+const PEM_HEADER = "-----BEGIN RSA PRIVATE KEY-----";
+const PUBLIC_KEY = "-----BEGIN PUBLIC KEY-----\naaaa1111bbbb2222\n-----END PUBLIC KEY-----\n";
+const EMPTY_KEY = "-----BEGIN PRIVATE KEY-----\n-----END PRIVATE KEY-----\n";
+const SCHEME = "Bearer ";
+const interpolatedHeader = `Bearer ${token}`;
+const noDigit = "Bearer aaaabbbbccccdddd";
+const shortCredential = "Bearer aaaaaaaaaaaaaa1";
+export const Examples = () => (
+    <Fetch
+        headers={{ example: "Bearer aaaa1111bbbb2222" }}
+        label="Bearer token"
+    />
+);

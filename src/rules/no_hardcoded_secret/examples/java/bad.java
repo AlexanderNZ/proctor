@@ -63,4 +63,35 @@ public class Bad {
     String dashedToken = "abc-1"; // proctor: expect
     String upperSecret = "ABCDEF123456"; // proctor: expect
     String shortToken = "hunter2"; // proctor: expect
+
+    // The private key form: a whole PEM private key, under any name or none. A line break is an
+    // escaped one here, as in the one-line key of a service-account file.
+    String pem = "-----BEGIN PRIVATE KEY-----\naaaa1111bbbb2222\n-----END PRIVATE KEY-----\n"; // proctor: expect
+    String rsa = "-----BEGIN RSA PRIVATE KEY-----\r\naaaa1111bbbb2222\r\n-----END RSA PRIVATE KEY-----"; // proctor: expect
+    String ec = "-----BEGIN EC PRIVATE KEY-----\naaaa1111bbbb2222\n-----END EC PRIVATE KEY-----\n"; // proctor: expect
+    String ssh = "-----BEGIN OPENSSH PRIVATE KEY-----\naaaa1111bbbb2222\n-----END OPENSSH PRIVATE KEY-----\n"; // proctor: expect
+    String lines = "-----BEGIN PRIVATE KEY-----\naaaa1111bbbb2222\nbbbb2222cccc3333\n-----END PRIVATE KEY-----"; // proctor: expect
+    String privateKey = "-----BEGIN PRIVATE KEY-----\naaaa1111bbbb2222\n-----END PRIVATE KEY-----\n"; // proctor: expect
+
+    void upload(Client client) {
+        client.upload("-----BEGIN PRIVATE KEY-----\naaaa1111bbbb2222\n-----END PRIVATE KEY-----\n"); // proctor: expect
+    }
+
+    // The header form: `Bearer` or `Basic`, in any case, and a credential of 16 characters or more
+    // with a letter and a digit, under any name or none.
+    String authorization = "Bearer aaaa1111bbbb2222"; // proctor: expect
+    String lowerCase = "bearer aaaa1111bbbb2222"; // proctor: expect
+    String upperCase = "BEARER aaaa1111bbbb2222"; // proctor: expect
+    String basic = "Basic dXNlcjpwYXNzMTIzNDU2Nzg="; // proctor: expect
+    String dotted = "Bearer aaaa1111.bbbb2222-cccc3333~dddd+eeee/ffff="; // proctor: expect
+    String exactly16 = "Bearer aaaaaaaaaaaaaaa1"; // proctor: expect
+
+    void send(Request request) {
+        request.header("Authorization", "Bearer aaaa1111bbbb2222"); // proctor: expect
+    }
+
+    // An `example` of another name than the one of the annotation element is not the exempt one.
+    @Parameter(name = "Authorization", description = "Bearer aaaa1111bbbb2222") // proctor: expect
+    void documented() {
+    }
 }

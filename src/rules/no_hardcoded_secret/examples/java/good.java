@@ -131,4 +131,44 @@ public class Good {
     @Config(name = "aaaa1111bbbb2222")
     @Value("${db.password:aaaa1111bbbb2222}")
     String annotated;
+
+    // The private key form needs the header, a line of key and the footer. A header alone is how
+    // code that reads a key from the environment strips it. A public key and a certificate are
+    // not private keys.
+    static final String PEM_HEADER = "-----BEGIN RSA PRIVATE KEY-----";
+    static final String PEM_HEADER_AND_BREAK = "-----BEGIN PRIVATE KEY-----\n";
+    static final String PEM_FOOTER = "\n-----END PRIVATE KEY-----\n";
+    static final String EMPTY_KEY = "-----BEGIN PRIVATE KEY-----\n-----END PRIVATE KEY-----\n";
+    static final String PUBLIC_KEY = "-----BEGIN PUBLIC KEY-----\naaaa1111bbbb2222\n-----END PUBLIC KEY-----\n";
+    static final String CERTIFICATE = "-----BEGIN CERTIFICATE-----\naaaa1111bbbb2222\n-----END CERTIFICATE-----\n";
+
+    String strip(String pem) {
+        return pem.replace("-----BEGIN PRIVATE KEY-----", "").replace("-----END PRIVATE KEY-----", "");
+    }
+
+    // The header form needs a credential of 16 characters or more with a letter and a digit, and no
+    // filler or word that says it is not real.
+    static final String SCHEME = "Bearer ";
+    static final String BASIC_SCHEME = "Basic ";
+    String placeholderHeader = "Bearer <token>";
+    String wrapperHeader = "Bearer {token}";
+    String variableHeader = "Bearer ${token}";
+    String shortCredential = "Bearer aaaaaaaaaaaaaa1";
+    String noDigit = "Bearer aaaabbbbccccdddd";
+    String noLetter = "Bearer 1111222233334444";
+    String dashes = "Bearer 0000-0000-0000-0000";
+    String sampleHeader = "Bearer sample-aaaa1111bbbb2222";
+    String yourHeader = "Bearer your-aaaa1111bbbb2222";
+    String spaced = "Bearer aaaa1111bbbb2222 and more";
+    String notAScheme = "Bearers aaaa1111bbbb2222";
+    String basicWord = "Basically aaaa1111bbbb2222";
+
+    // An `example` or `examples` of an annotation documents a sample header.
+    @Parameter(name = "Authorization", example = "Bearer aaaa1111bbbb2222")
+    void documented() {
+    }
+
+    @Parameter(name = "Authorization", examples = {"Bearer aaaa1111bbbb2222", "Basic dXNlcjpwYXNzMTIzNDU2Nzg="})
+    void documentedMany() {
+    }
 }

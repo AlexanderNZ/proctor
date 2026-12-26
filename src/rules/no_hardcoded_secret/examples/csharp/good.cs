@@ -138,4 +138,43 @@ public class Good
     // An attribute argument whose name does not say secret, and a parameter default likewise.
     [Database(Name = "aaaa1111bbbb2222")]
     void Annotated(string name = "aaaa1111bbbb2222") { }
+
+    // The private key form needs the header, a line of key and the footer. A header alone is how
+    // code that reads a key from the environment strips it. A public key and a certificate are
+    // not private keys.
+    const string PemHeader = "-----BEGIN RSA PRIVATE KEY-----";
+    const string PemHeaderAndBreak = "-----BEGIN PRIVATE KEY-----\n";
+    const string PemFooter = "\n-----END PRIVATE KEY-----\n";
+    const string EmptyKey = "-----BEGIN PRIVATE KEY-----\n-----END PRIVATE KEY-----\n";
+    const string PublicKey = "-----BEGIN PUBLIC KEY-----\naaaa1111bbbb2222\n-----END PUBLIC KEY-----\n";
+    const string Certificate = "-----BEGIN CERTIFICATE-----\naaaa1111bbbb2222\n-----END CERTIFICATE-----\n";
+
+    string Strip(string pem) => pem.Replace("-----BEGIN PRIVATE KEY-----", "").Replace("-----END PRIVATE KEY-----", "");
+
+    // The header form needs a credential of 16 characters or more with a letter and a digit, and no
+    // filler or word that says it is not real.
+    const string Scheme = "Bearer ";
+    const string BasicScheme = "Basic ";
+    string placeholderHeader = "Bearer <token>";
+    string wrapperHeader = "Bearer {token}";
+    string variableHeader = "Bearer ${token}";
+    string interpolatedHeader = $"Bearer {token}";
+    string shortCredential = "Bearer aaaaaaaaaaaaaa1";
+    string noDigit = "Bearer aaaabbbbccccdddd";
+    string noLetter = "Bearer 1111222233334444";
+    string dashes = "Bearer 0000-0000-0000-0000";
+    string sampleHeader = "Bearer sample-aaaa1111bbbb2222";
+    string yourHeader = "Bearer your-aaaa1111bbbb2222";
+    string spaced = "Bearer aaaa1111bbbb2222 and more";
+    string notAScheme = "Bearers aaaa1111bbbb2222";
+    string basicWord = "Basically aaaa1111bbbb2222";
+
+    // An `Example` or `Examples` of an attribute, and a named argument `example`, document a sample
+    // header.
+    [Parameter(Name = "Authorization", Example = "Bearer aaaa1111bbbb2222")]
+    void Documented()
+    {
+        Describe(example: "Bearer aaaa1111bbbb2222");
+        Describe(examples: "Basic dXNlcjpwYXNzMTIzNDU2Nzg=");
+    }
 }

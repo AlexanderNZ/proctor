@@ -82,4 +82,42 @@ public class Bad
     string dashedToken = "abc-1"; // proctor: expect
     string upperSecret = "ABCDEF123456"; // proctor: expect
     string shortToken = "hunter2"; // proctor: expect
+
+    // The private key form: a whole PEM private key, under any name or none. A line break is an
+    // escaped one here, as in the one-line key of a service-account file.
+    string pem = "-----BEGIN PRIVATE KEY-----\naaaa1111bbbb2222\n-----END PRIVATE KEY-----\n"; // proctor: expect
+    string rsa = "-----BEGIN RSA PRIVATE KEY-----\r\naaaa1111bbbb2222\r\n-----END RSA PRIVATE KEY-----"; // proctor: expect
+    string ec = "-----BEGIN EC PRIVATE KEY-----\naaaa1111bbbb2222\n-----END EC PRIVATE KEY-----\n"; // proctor: expect
+    string ssh = "-----BEGIN OPENSSH PRIVATE KEY-----\naaaa1111bbbb2222\n-----END OPENSSH PRIVATE KEY-----\n"; // proctor: expect
+    string lines = "-----BEGIN PRIVATE KEY-----\naaaa1111bbbb2222\nbbbb2222cccc3333\n-----END PRIVATE KEY-----"; // proctor: expect
+    string verbatim = @"-----BEGIN PRIVATE KEY-----\naaaa1111bbbb2222\n-----END PRIVATE KEY-----\n"; // proctor: expect
+    string raw = """-----BEGIN PRIVATE KEY-----\naaaa1111bbbb2222\n-----END PRIVATE KEY-----\n"""; // proctor: expect
+    string privateKeyPem = "-----BEGIN PRIVATE KEY-----\naaaa1111bbbb2222\n-----END PRIVATE KEY-----\n"; // proctor: expect
+
+    void Upload(Client client)
+    {
+        client.Upload("-----BEGIN PRIVATE KEY-----\naaaa1111bbbb2222\n-----END PRIVATE KEY-----\n"); // proctor: expect
+    }
+
+    // The header form: `Bearer` or `Basic`, in any case, and a credential of 16 characters or more
+    // with a letter and a digit, under any name or none.
+    string authorization = "Bearer aaaa1111bbbb2222"; // proctor: expect
+    string lowerCase = "bearer aaaa1111bbbb2222"; // proctor: expect
+    string upperCase = "BEARER aaaa1111bbbb2222"; // proctor: expect
+    string basic = "Basic dXNlcjpwYXNzMTIzNDU2Nzg="; // proctor: expect
+    string dotted = "Bearer aaaa1111.bbbb2222-cccc3333~dddd+eeee/ffff="; // proctor: expect
+    string exactly16 = "Bearer aaaaaaaaaaaaaaa1"; // proctor: expect
+    string verbatimHeader = @"Bearer aaaa1111bbbb2222"; // proctor: expect
+
+    void Send(Request request)
+    {
+        request.AddHeader("Authorization", "Bearer aaaa1111bbbb2222"); // proctor: expect
+    }
+
+    // A named argument and an attribute argument of another name than `example` are not exempt.
+    [Parameter(Name = "Authorization", Description = "Bearer aaaa1111bbbb2222")] // proctor: expect
+    void Documented()
+    {
+        Describe(text: "Bearer aaaa1111bbbb2222"); // proctor: expect
+    }
 }
