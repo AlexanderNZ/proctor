@@ -45,7 +45,8 @@ class Good {
         }
     }
 
-    // A `throw` in a branch of the `catch`.
+    // A `throw` in a branch of the `catch`, and no restore in the method: the `throw` is the
+    // only reason this is not a finding.
     void throwsInABranch(boolean strict) {
         try {
             Thread.sleep(10);
@@ -54,7 +55,6 @@ class Good {
                 throw new IllegalStateException(e);
             }
         }
-        Thread.currentThread().interrupt();
     }
 
     // A multi-catch with a restore.
