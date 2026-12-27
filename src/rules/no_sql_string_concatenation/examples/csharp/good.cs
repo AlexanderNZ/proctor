@@ -76,6 +76,7 @@ public class OrderReport
     {
         logger.Info("Select " + name);
         Task.Run(task);
+        Task.Run(() => conn.Query("Selected " + name));
         cache.Update("Updated " + key);
         conn.Query("Selected " + name);
         conn.Execute("Updated rows of " + name);

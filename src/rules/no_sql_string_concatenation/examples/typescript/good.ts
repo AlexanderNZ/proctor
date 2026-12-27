@@ -5,7 +5,7 @@ import Database from "better-sqlite3";
 import mysql from "mysql2/promise";
 import { Pool } from "pg";
 import { DataSource } from "typeorm";
-import { exec } from "node:child_process";
+import * as child_process from "node:child_process";
 
 const TABLE = "orders";
 const MAX_ROWS = 100;
@@ -57,7 +57,7 @@ export class OrderReport {
   // The text does not start with a statement keyword, or the call is not on the list.
   async notAQuery(pool: Pool, name: string, key: string, cache: Cache) {
     logger.info("Select " + name);
-    exec(`create-react-app ${name}`);
+    child_process.exec(`create-react-app ${name}`);
     cache.update("Updated " + key);
     await pool.query("Selected " + name);
     await pool.query(`Updated rows of ${name}`);
