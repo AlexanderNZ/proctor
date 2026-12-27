@@ -340,6 +340,16 @@ The coordinator (the maintainer's lead agent, which alone may change these files
 - **Complexity measures** (cyclomatic, cognitive). They count something else, and the linters above already do.
 - **The thresholds in `proctor packs`.** The `here` line says whether the pack is on, not what it counts. A later design can add them if people ask, and with them a stop on a bad `[thresholds]`.
 
+## Where the first implementation differs from this text (#129)
+
+Ticket 1 built X1 and the measure kind. Each point below is a choice of that implementation, and a change to one is a change to this list.
+
+- **The facts line names X1's languages.** A measure rule holds its languages as a list in the registry, as a pattern rule does through its patterns, so `proctor explain no-long-parameter-list` prints `pack: complexity (edition 1); recommended level: flagged; languages: Rust, Java, TypeScript, TSX, C#`, then `threshold: 7 by default`. Test 8 quotes the line without the languages part. The same list lets the trial filter of [rules for one language](language-rules.md) § The policy read a measure rule.
+- **A Rust closure counts each pattern between its bars, not each named child.** The wildcard `_` is a token in the grammar, not a named node, so `|a, _|` would count one. The count takes every child of `closure_parameters` except `|`, `,` and comments.
+- **Java's `@Override` is read in its two written forms,** `@Override` and `@java.lang.Override`, as a marker annotation or as an annotation.
+- **The fingerprint holds the name and the list, and also the rule, the file and the function around the name,** as every fingerprint does (check-engine.md, "The fingerprint"). The function around a method's name is the method itself, and around a closure's or a lambda's name, the function that holds the variable.
+- **Until ticket 2, the count runs against the default threshold.** The `[thresholds]` table, and with it the `{limit}` that a repository sets, come with ticket 2.
+
 ## Questions for the maintainer
 
 **Ruled, 2026-12-26.** The maintainer took the recommended answer to each question, and named the new packs `database`, `complexity`, `http` and `domain-model`. The questions stay below as the record of what was asked. Nothing in this design is open.
