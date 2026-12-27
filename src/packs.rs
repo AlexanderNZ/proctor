@@ -128,9 +128,10 @@ fn found(found: Found, drafted: Option<Summary>, roles: &[(String, Role)]) -> St
     }
 }
 
-/// The `found` line of a pack that names the layers that have `role`, in the order of the map:
-/// `the domain is layer domain`, `the domain is layers orders-domain, billing-domain`, or
-/// `nothing found` (docs/design/layer-keyed-rules.md, "M1's pack").
+/// The `found` line of a pack that names the layers that have `role`, in the order of `roles`,
+/// which [`crate::layers::roles`] gives in the order of their names: `the domain is layer
+/// domain`, `the domain is layers billing-domain, orders-domain`, or `nothing found`
+/// (docs/design/layer-keyed-rules.md, "M1's pack").
 fn layers_with_role(role: Role, roles: &[(String, Role)]) -> String {
     let names: Vec<&str> = roles
         .iter()

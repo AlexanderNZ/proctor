@@ -64,6 +64,7 @@ and ("Keeping Values Immutable"): "Since all setter methods in a Value Object ar
 ## False alarms and what to do
 
 - **An entity whose identity isn't an id name** (`code`, `key`, `getSku()`), or whose equality covers its id and a version. Answer: an `allow` that says it's an entity.
+- **An entity whose `equals` calls something with an argument,** such as `Objects.requireNonNull(o)`, `Hibernate.getClass(o)` or `ArgumentNullException.ThrowIfNull(o)`, beside its comparisons of id names. The rule can't tell which members a call reads, so it counts every such call as a comparison that isn't of id names, and reads the class as a value. Answer: move the call out of `equals` (a type test such as `o instanceof Order` or `o is Order` needs no call), or an `allow` that says it's an entity.
 - **A class that an ORM or a serialiser fills through setters.** JPA can use fields with no setter, EF Core can map a `private set`, and Jackson and System.Text.Json can use a constructor. Vernon says the ORM works with hidden ones. Answer: hide the setter, which is the rule's own fix.
 - **A builder, a DTO or a test helper with `equals`, in the domain layer.** Answer: move it out, or an `except` glob for it.
 

@@ -718,6 +718,63 @@ fn an_entity_that_is_compared_by_its_id_gives_no_finding_and_a_value_gives_findi
     );
 }
 
+/// An entity at `path` is skipped, and the same entity with `call` on the first line of its
+/// `equals` gives one finding at `line:column`, at its writable member.
+fn assert_a_call_with_an_argument_makes_a_value(
+    path: &str,
+    entity: &str,
+    (before, call): (&str, &str),
+    (line, column): (usize, usize),
+) {
+    let value = entity.replacen(before, &format!("{call}{before}"), 1);
+    assert_ne!(value, entity, "the call goes into the equals of the entity");
+
+    let skipped = Repo::with_layers(DOMAIN);
+    skipped.track(path, entity);
+    let flagged = Repo::with_layers(DOMAIN);
+    flagged.track(path, &value);
+
+    let skipped = skipped.check(&[]);
+    let flagged = flagged.check(&[]);
+
+    assert_eq!(skipped.status.code(), Some(0), "{}", stderr(&skipped));
+    assert_eq!(stdout(&skipped), "");
+    assert_eq!(flagged.status.code(), Some(1), "{}", stderr(&flagged));
+    assert_eq!(stdout(&flagged), m1_line("required", path, line, column));
+}
+
+#[test]
+fn any_call_with_an_argument_in_an_equals_of_id_names_makes_the_class_a_value() {
+    // A pattern cannot tell if the arguments of a call are members of the two objects, so any
+    // call with an argument counts as a comparison that is not of id names: a false alarm,
+    // never a silent skip (docs/design/layer-keyed-rules.md, "Where the first implementation
+    // differs from this text").
+    assert_a_call_with_an_argument_makes_a_value(
+        "src/domain/Order.java",
+        "class Order {\n    public String note;\n\n    public boolean equals(Object o) {\n        return id == ((Order) o).id;\n    }\n\n    public int hashCode() {\n        return 31;\n    }\n}\n",
+        (
+            "        return id ==",
+            "        Objects.requireNonNull(o);\n",
+        ),
+        (2, 5),
+    );
+    assert_a_call_with_an_argument_makes_a_value(
+        "src/domain/order.ts",
+        "class Order {\n  note = \"\";\n  readonly id = \"\";\n\n  equals(other: Order): boolean {\n    return this.id === other.id;\n  }\n}\n",
+        ("    return this.id", "    assertDefined(other);\n"),
+        (2, 3),
+    );
+    assert_a_call_with_an_argument_makes_a_value(
+        "src/domain/Order.cs",
+        "class Order\n{\n    public string Note { get; set; }\n    public Guid Id { get; }\n\n    public override bool Equals(object o)\n    {\n        return o is Order other && Id == other.Id;\n    }\n\n    public override int GetHashCode() => 31;\n}\n",
+        (
+            "        return o is",
+            "        ArgumentNullException.ThrowIfNull(o);\n",
+        ),
+        (3, 5),
+    );
+}
+
 // The explanation and the pack (tests 6 and 7).
 
 fn explain(name: &str) -> Output {
@@ -812,8 +869,9 @@ fn packs_names_the_layer_that_is_the_domain_by_its_name_or_by_its_role() {
 }
 
 #[test]
-fn packs_names_every_layer_that_is_the_domain_with_a_comma_in_the_order_of_the_map() {
-    // The map holds its layers in the order of their names.
+fn packs_names_every_layer_that_is_the_domain_with_a_comma_in_the_order_of_their_names() {
+    // The file names orders-domain before billing-domain; the found line names the layers in
+    // the order of their names.
     let config = "[layers.orders-domain]\npaths = [\"src/orders/**\"]\nmay-import = []\nrole = \"domain\"\n\n[layers.billing-domain]\npaths = [\"src/billing/**\"]\nmay-import = []\nrole = \"domain\"\n\n[layers.web]\npaths = [\"src/web/**\"]\nmay-import = []\n\n[layers.domain]\npaths = [\"src/domain/**\"]\nmay-import = []\n";
 
     assert_eq!(
