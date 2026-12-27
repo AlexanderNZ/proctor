@@ -77,7 +77,7 @@ pub const RULE: RuleSpec = RuleSpec {
             language: Language::CSharp,
             yaml: include_str!("csharp.yml"),
             offending_code: OffendingCode::EnclosingCall,
-            shared_utils: None,
+            shared_utils: Some(CSHARP_IMPORTS),
         },
     ]),
 };

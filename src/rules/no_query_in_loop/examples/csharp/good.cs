@@ -1,7 +1,10 @@
 // Code that D1 no-query-in-loop must not flag: near misses. This file is test data: it is not
 // compiled.
 
+using Dapper;
+using Microsoft.EntityFrameworkCore;
 using System.Collections.Generic;
+using System.Data;
 using System.Linq;
 using System.Threading.Tasks;
 
@@ -144,7 +147,103 @@ public class ReportService
     {
         foreach (var id in ids)
         {
-            await reports.FindAsync(id);
+            await reports.FindByIdAsync(id);
         }
     }
+}
+
+// Mark 2: the read calls of the database libraries. This file imports ADO.NET (`System.Data`),
+// Dapper and EF Core, and does not import the Neo4j driver.
+public class LibraryReads(AppDbContext db)
+{
+    // A read in the collection of a `foreach` runs once, and a `while` condition is a cursor.
+    public async Task ReadInTheCollection(IDbConnection conn, IDataReader reader)
+    {
+        foreach (var order in await db.Orders.ToListAsync())
+        {
+            Handle(order);
+        }
+        foreach (var row in conn.Query("SELECT * FROM orders"))
+        {
+            Handle(row);
+        }
+    }
+
+    // A command made in a loop is not a read: the call that runs it is outside the loop.
+    public void CreateInTheLoop(List<int> ids, IDbConnection conn)
+    {
+        IDbCommand cmd = null;
+        foreach (var id in ids)
+        {
+            cmd = new SqlCommand("SELECT * FROM orders WHERE id = @id", conn);
+        }
+        var reader = cmd.ExecuteReader();
+    }
+
+    // Writes in a loop are not reads, whatever the name of the call.
+    public async Task WritesInALoop(List<int> ids, IDbConnection conn, IDbCommand cmd)
+    {
+        foreach (var id in ids)
+        {
+            cmd.ExecuteNonQuery();
+            conn.Execute("UPDATE orders SET seen = 1");
+            conn.Query("WITH t AS (SELECT 1) DELETE FROM orders");
+            conn.Query("INSERT INTO orders VALUES (1) RETURNING id");
+            new SqlCommand("INSERT INTO orders VALUES (1); SELECT SCOPE_IDENTITY()", conn).ExecuteScalar();
+            await db.Orders.FromSqlRaw("UPDATE orders SET seen = 1").ToListAsync();
+            await db.SaveChangesAsync();
+            db.Orders.Add(order);
+        }
+    }
+
+    // A page at a time is the right way to walk a large table.
+    public async Task PageForms(IDbConnection conn, int size)
+    {
+        for (var page = 0; page < 10; page++)
+        {
+            await db.Orders.Skip(page * size).Take(size).ToListAsync();
+            await db.Orders
+                .OrderBy(o => o.Id)
+                .Skip(page * size)
+                .Take(size)
+                .ToListAsync();
+            conn.Query("SELECT * FROM orders LIMIT @size OFFSET @skip", new { size, skip = page * size });
+            conn.Query("SELECT * FROM orders LIMIT @size");
+            conn.Query(@"SELECT * FROM orders ORDER BY id OFFSET @skip ROWS FETCH NEXT @size ROWS ONLY");
+        }
+    }
+
+    // The Neo4j driver is not imported in this file, so `RunAsync` is any other method.
+    public async Task NoImportNoRead(List<int> ids, ISession session, IDriver driver)
+    {
+        foreach (var id in ids)
+        {
+            await session.RunAsync("MATCH (o:Order) RETURN o");
+            await driver.ExecutableQuery("MATCH (o:Order) RETURN o").ExecuteAsync();
+        }
+    }
+
+    // `Task.Run(..)` is not a read, and the LINQ methods with no `Async` are missed by design.
+    public void OtherCalls(List<int> ids)
+    {
+        foreach (var id in ids)
+        {
+            Task.Run(() => Work(id));
+            db.Orders.ToList();
+            db.Orders.First();
+        }
+    }
+
+    // A read before the loop, and its result used inside it.
+    public async Task ReadBeforeTheLoop(List<int> ids)
+    {
+        var found = await db.Orders.Where(o => ids.Contains(o.Id)).ToListAsync();
+        foreach (var id in ids)
+        {
+            Handle(found[id]);
+        }
+    }
+
+    // A read outside any loop.
+    public Task<Order> One(int id) => db.Orders.FirstAsync(o => o.Id == id);
 }
