@@ -7,6 +7,7 @@ use crate::draft::{INNER_FOLDERS, OUTER_FOLDERS};
 use crate::language::Language;
 use crate::paths::{DEFAULT_TEST_PATHS, DROP_TEST_PATHS_KEY, TEST_PATHS_KEY};
 use crate::rules::{LAYERS, Measure, PACKS, PackSpec, REGISTRY, RuleKind, RuleSpec, known};
+use crate::thresholds::THRESHOLDS_KEY;
 
 /// The words of a rule that is in no pack, as the line above its explanation.
 const NO_PACK_LINE: &str = "always on, in no pack";
@@ -24,7 +25,7 @@ pub fn text(rule: &RuleSpec) -> String {
         |membership| format!("{}{}", membership.line(), languages_part(rule)),
     );
     let threshold = match rule.kind {
-        RuleKind::Measure(measure) => format!("\n{}", threshold_line(measure)),
+        RuleKind::Measure(measure) => format!("\n{}", threshold_line(rule, measure)),
         RuleKind::Pattern(_) | RuleKind::Boundary(_) | RuleKind::Allow => String::new(),
     };
     let test_code = if rule.skips_test_code {
@@ -35,11 +36,17 @@ pub fn text(rule: &RuleSpec) -> String {
     format!("{line}{threshold}{test_code}\n\n{}", rule.explain)
 }
 
-/// The line of a measure rule under its facts line: its default threshold, from the registry
-/// (docs/design/size-limits.md, "The `complexity` pack"). The explanation does not state the
-/// default in its prose.
-fn threshold_line(measure: Measure) -> String {
-    format!("threshold: {} by default", measure.default_threshold)
+/// The line of a measure rule under its facts line: its default threshold and the range of a
+/// repository's own, from the registry, and the key that sets it (docs/design/size-limits.md,
+/// "The `complexity` pack"). The explanation does not state the default in its prose.
+fn threshold_line(rule: &RuleSpec, measure: Measure) -> String {
+    format!(
+        "threshold: {} by default, from {} to {}; a repository sets it with {THRESHOLDS_KEY}.{}",
+        measure.default_threshold,
+        Measure::LOWEST_THRESHOLD,
+        measure.top_threshold(),
+        rule.id
+    )
 }
 
 /// The line of a rule that skips test code: where the test paths come from, and the default

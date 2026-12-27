@@ -24,6 +24,7 @@ use crate::output::{self, Format};
 use crate::paths::{ExcludedPaths, TestPaths};
 use crate::pattern::{LanguagePattern, Match, Pattern, PatternError};
 use crate::rules::{LIMIT_GAP, Measure, RuleKind};
+use crate::thresholds::Thresholds;
 use crate::words::{FilledWords, GapError};
 
 /// What `proctor check` ends with: the text for each stream and the exit code.
@@ -152,6 +153,7 @@ pub fn run(cwd: &Path, options: Options, environment: &Environment) -> Report {
         settings.layers.as_ref(),
         &files,
         &aliases,
+        &settings.thresholds,
     ) {
         Ok(found) => found,
         Err(FindError::Broken(error)) => return Report::failed(&error),
@@ -363,9 +365,9 @@ pub fn sources(
 /// The findings of the enabled rules in the sources, with the `allow` comments
 /// applied (`allow::apply`), sorted by file, line and rule (then by column).
 /// Each pattern is parsed once. A measure rule counts in each source of its languages, against
-/// its default threshold. A rule that skips test code does not run on a source that
-/// `test_paths` matches. A rule keyed on a role runs only on the sources in the layers of
-/// `layers` that have its role. The boundary rules judge the imports of the sources
+/// its threshold in `thresholds`, or its default threshold when `thresholds` has no line for it.
+/// A rule that skips test code does not run on a source that `test_paths` matches. A rule keyed
+/// on a role runs only on the sources in the layers of `layers` that have its role. The boundary rules judge the imports of the sources
 /// against `layers`, the layer map, with `files` (from [`committable_files`]) as the files
 /// that an import can name, and `aliases` as what the `tsconfig` files say about the imports of
 /// TypeScript files (`boundary::find`).
@@ -382,6 +384,7 @@ pub fn find<'a>(
     layers: Option<&'a LayerMap>,
     files: &[String],
     aliases: &Aliases,
+    thresholds: &Thresholds,
 ) -> Result<Found<'a>, FindError> {
     let mut ready: Vec<(EnabledRule, Ready)> = Vec::new();
     for entry in enabled {
@@ -436,9 +439,7 @@ pub fn find<'a>(
                     if !measure.languages.contains(&source.language) {
                         continue;
                     }
-                    // The `[thresholds]` table comes with a later ticket; until then the rule
-                    // counts against its default (docs/design/size-limits.md, "The work").
-                    let threshold = measure.default_threshold;
+                    let threshold = thresholds.of(entry.rule, *measure);
                     let limit = threshold.to_string();
                     for measured in (measure.find)(source.language, &source.text, threshold) {
                         let count = measured.count.to_string();
@@ -675,6 +676,7 @@ mod tests {
             None,
             &[],
             &Aliases::default(),
+            &Thresholds::default(),
         )
         .expect("the patterns parse")
         .findings;
@@ -716,12 +718,20 @@ mod tests {
         sources: &'a [Source],
         test_paths: &TestPaths,
     ) -> Vec<(&'a str, &'static str)> {
-        find(enabled, sources, test_paths, None, &[], &Aliases::default())
-            .expect("the patterns parse")
-            .findings
-            .iter()
-            .map(|finding| (finding.path, finding.rule.id))
-            .collect()
+        find(
+            enabled,
+            sources,
+            test_paths,
+            None,
+            &[],
+            &Aliases::default(),
+            &Thresholds::default(),
+        )
+        .expect("the patterns parse")
+        .findings
+        .iter()
+        .map(|finding| (finding.path, finding.rule.id))
+        .collect()
     }
 
     const SWALLOWS: &str = "fn f(r: Result<(), E>) {\n    r.ok();\n}\n";
@@ -808,6 +818,7 @@ mod tests {
             None,
             &[],
             &Aliases::default(),
+            &Thresholds::default(),
         )
         .expect("the patterns parse")
         .findings;
@@ -883,6 +894,7 @@ mod tests {
             map,
             &[],
             &Aliases::default(),
+            &Thresholds::default(),
         )
         .expect("the rules run")
         .findings
@@ -984,6 +996,7 @@ mod tests {
             map,
             files,
             &Aliases::default(),
+            &Thresholds::default(),
         )
         .map(|found| {
             found

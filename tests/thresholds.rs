@@ -1,0 +1,398 @@
+//! Black-box tests of the `[thresholds]` table through `proctor check`, `proctor packs` and
+//! `proctor explain` (docs/design/size-limits.md, "How we'll know it works", tests 4, 5 and 7).
+//! Each test makes a throwaway git repository, runs the built binary in it, and reads stdout,
+//! stderr and the exit code. The hook tests (test 6) are in `tests/hook_pre_tool.rs`.
+
+#![expect(
+    clippy::unwrap_used,
+    reason = "test code: a panic reports the failure; allow-*-in-tests covers #[test] functions only"
+)]
+
+use std::process::{Command as Process, Output};
+
+use assert_cmd::Command;
+use assert_fs::TempDir;
+use assert_fs::prelude::*;
+
+const SLUG: &str = "no-long-parameter-list";
+
+/// X1 at `required`, so a finding exits 1.
+const X1_REQUIRED: &str = "[rules]\nno-long-parameter-list = \"required\"\n";
+
+/// The fix of X1, as the concise format prints it.
+const FIX: &str = "group the parameters that travel together into one type, or split the function";
+
+/// A Rust function that takes `count` parameters, `p0` to the last, on one line.
+fn rust_function_of(count: usize) -> String {
+    let parameters: Vec<String> = (0..count).map(|index| format!("p{index}: u8")).collect();
+    format!("fn ship({}) {{}}\n", parameters.join(", "))
+}
+
+struct Repo {
+    dir: TempDir,
+    /// The state folder that each run gets, so no test writes to the real one.
+    state: TempDir,
+}
+
+impl Repo {
+    /// A repository whose `.proctor/config.toml` holds `config`.
+    fn with_config(config: &str) -> Self {
+        let repo = Self {
+            dir: TempDir::new().unwrap(),
+            state: TempDir::new().unwrap(),
+        };
+        repo.git(&["init", "--quiet"]);
+        repo.dir
+            .child(".proctor/config.toml")
+            .write_str(config)
+            .unwrap();
+        repo
+    }
+
+    fn git(&self, args: &[&str]) {
+        let output = Process::new("git")
+            .args(args)
+            .current_dir(self.dir.path())
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "git {args:?} failed: {output:?}");
+    }
+
+    /// Write a file and stage it, so git tracks it.
+    fn track(&self, file: &str, text: &str) {
+        self.dir.child(file).write_str(text).unwrap();
+        self.git(&["add", file]);
+    }
+
+    fn run(&self, command: &str, args: &[&str]) -> Output {
+        Command::cargo_bin("proctor")
+            .unwrap()
+            .arg(command)
+            .args(args)
+            .env_remove("NO_COLOR")
+            .env_remove("CLICOLOR")
+            .env_remove("CLICOLOR_FORCE")
+            .env("XDG_STATE_HOME", self.state.path())
+            .current_dir(self.dir.path())
+            .output()
+            .unwrap()
+    }
+
+    fn check(&self, args: &[&str]) -> Output {
+        self.run("check", args)
+    }
+}
+
+fn stdout(output: &Output) -> String {
+    String::from_utf8(output.stdout.clone()).unwrap()
+}
+
+fn stderr(output: &Output) -> String {
+    String::from_utf8(output.stderr.clone()).unwrap()
+}
+
+/// What `proctor check --format concise` prints for `source` at `src/lib.rs` with X1 at
+/// `required` and `thresholds` as the text of the `[thresholds]` table.
+fn concise_with(thresholds: &str, source: &str) -> Output {
+    let repo = Repo::with_config(&format!("{X1_REQUIRED}\n{thresholds}"));
+    repo.track("src/lib.rs", source);
+    repo.check(&["--format", "concise"])
+}
+
+// Test 4: a repository sets the number.
+
+#[test]
+fn a_threshold_of_5_flags_a_function_of_6_parameters_that_the_default_leaves_alone() {
+    let source = rust_function_of(6);
+
+    let default = concise_with("", &source);
+    let lowered = concise_with("[thresholds]\nno-long-parameter-list = 5\n", &source);
+
+    assert_eq!(default.status.code(), Some(0), "{}", stderr(&default));
+    assert_eq!(stdout(&default), "");
+    assert_eq!(lowered.status.code(), Some(1), "{}", stderr(&lowered));
+    assert_eq!(
+        stdout(&lowered),
+        format!(
+            "src/lib.rs:1:4: required X1[{SLUG}] this function takes 6 parameters, past the limit of 5; fix: {FIX}\n"
+        )
+    );
+}
+
+#[test]
+fn a_threshold_of_9_leaves_a_function_of_9_parameters_alone_and_10_is_a_finding() {
+    let nine = rust_function_of(9);
+    let ten = rust_function_of(10);
+
+    let default = concise_with("", &nine);
+    let raised_nine = concise_with("[thresholds]\nno-long-parameter-list = 9\n", &nine);
+    let raised_ten = concise_with("[thresholds]\nno-long-parameter-list = 9\n", &ten);
+
+    assert_eq!(default.status.code(), Some(1), "{}", stderr(&default));
+    assert!(stdout(&default).contains("past the limit of 7"));
+    assert_eq!(
+        raised_nine.status.code(),
+        Some(0),
+        "{}",
+        stderr(&raised_nine)
+    );
+    assert_eq!(stdout(&raised_nine), "");
+    assert_eq!(raised_ten.status.code(), Some(1), "{}", stderr(&raised_ten));
+    assert!(
+        stdout(&raised_ten).contains("this function takes 10 parameters, past the limit of 9;"),
+        "{}",
+        stdout(&raised_ten)
+    );
+}
+
+#[test]
+fn the_agent_format_carries_the_limit_of_the_repository_and_never_names_the_table() {
+    let repo = Repo::with_config(&format!(
+        "{X1_REQUIRED}\n[thresholds]\nno-long-parameter-list = 5\n"
+    ));
+    repo.track("src/lib.rs", &rust_function_of(6));
+
+    let output = repo.check(&["--format", "agent"]);
+
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    let text = stdout(&output);
+    assert!(
+        text.contains("fact: this function takes 6 parameters, and the limit is 5\n"),
+        "{text}"
+    );
+    assert!(!text.contains("thresholds"), "{text}");
+    assert!(!text.contains(".proctor"), "{text}");
+}
+
+#[test]
+fn the_threshold_ends_at_both_edges_of_its_range() {
+    // 1 is the lowest threshold: two parameters are a finding. 14 is the top: 15 are.
+    let lowest = concise_with(
+        "[thresholds]\nno-long-parameter-list = 1\n",
+        &rust_function_of(2),
+    );
+    let top_at = concise_with(
+        "[thresholds]\nno-long-parameter-list = 14\n",
+        &rust_function_of(14),
+    );
+    let top_past = concise_with(
+        "[thresholds]\nno-long-parameter-list = 14\n",
+        &rust_function_of(15),
+    );
+
+    assert_eq!(lowest.status.code(), Some(1), "{}", stderr(&lowest));
+    assert!(stdout(&lowest).contains("past the limit of 1;"));
+    assert_eq!(top_at.status.code(), Some(0), "{}", stderr(&top_at));
+    assert_eq!(top_past.status.code(), Some(1), "{}", stderr(&top_past));
+    assert!(stdout(&top_past).contains("this function takes 15 parameters, past the limit of 14;"));
+}
+
+#[test]
+fn a_threshold_does_not_change_the_level_of_the_rule() {
+    // The rule is `flagged` by its pack: a lower threshold adds findings, and they do not fail
+    // the check.
+    let repo = Repo::with_config(
+        "[packs]\ncomplexity = { level = \"flagged\", reviewed = 1 }\n\n[thresholds]\nno-long-parameter-list = 2\n",
+    );
+    repo.track("src/lib.rs", &rust_function_of(3));
+
+    let output = repo.check(&["--format", "concise"]);
+
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    assert!(
+        stdout(&output).starts_with("src/lib.rs:1:4: flagged X1["),
+        "{}",
+        stdout(&output)
+    );
+}
+
+// Test 5: every row of "When the table is wrong".
+
+/// A repository with `config`, that holds a file with no finding for any rule, and the output of
+/// `proctor check` in it.
+fn check_of(config: &str) -> Output {
+    let repo = Repo::with_config(config);
+    repo.track("src/lib.rs", "fn main() {}\n");
+    repo.check(&[])
+}
+
+/// Assert that `proctor check` on `config` stops with exit code 2 and prints `message` after the
+/// path of the file.
+fn assert_stops_with(config: &str, message: &str) {
+    let output = check_of(config);
+    let text = stderr(&output);
+    assert_eq!(output.status.code(), Some(2), "{config}: {text}");
+    assert_eq!(stdout(&output), "", "{config}");
+    assert!(text.contains(".proctor/config.toml: "), "{config}: {text}");
+    assert!(text.contains(message), "{config}: {text}");
+}
+
+const THE_RULES: &str = "the rules that take a threshold are no-long-parameter-list";
+const THE_RULES_SHORT: &str = "the rules that take one are no-long-parameter-list";
+
+#[test]
+fn thresholds_that_is_not_a_table_stops_check() {
+    assert_stops_with(
+        "thresholds = 5\n",
+        "`thresholds` must be a table: write `[thresholds]`",
+    );
+}
+
+#[test]
+fn a_key_that_names_no_rule_stops_check_and_lists_the_rules_that_take_a_threshold() {
+    assert_stops_with(
+        "[thresholds]\nno-such-rule = 5\n",
+        &format!("thresholds.no-such-rule: unknown rule; {THE_RULES}"),
+    );
+}
+
+#[test]
+fn a_key_that_names_a_rule_with_no_threshold_stops_check_and_lists_the_rules_that_take_one() {
+    assert_stops_with(
+        "[thresholds]\nno-catch-all = 5\n",
+        &format!("thresholds.no-catch-all: this rule takes no threshold; {THE_RULES_SHORT}"),
+    );
+}
+
+#[test]
+fn a_value_that_is_not_a_whole_number_in_the_range_stops_check_and_shows_what_was_found() {
+    for (written, shown) in [
+        ("0", "0"),
+        ("15", "15"),
+        ("-1", "-1"),
+        ("\"7\"", "\"7\""),
+        ("7.5", "7.5"),
+        ("true", "true"),
+    ] {
+        assert_stops_with(
+            &format!("[thresholds]\nno-long-parameter-list = {written}\n"),
+            &format!(
+                "thresholds.no-long-parameter-list: must be a whole number from 1 to 14, the most parameters a function may take; found {shown}"
+            ),
+        );
+    }
+}
+
+#[test]
+fn a_bad_table_stops_check_when_no_rule_runs_and_when_the_rule_is_off() {
+    assert_stops_with(
+        "[thresholds]\nno-long-parameter-list = 0\n",
+        "thresholds.no-long-parameter-list: must be a whole number",
+    );
+    assert_stops_with(
+        "[rules]\nno-long-parameter-list = \"off\"\n\n[thresholds]\nno-long-parameter-list = 99\n",
+        "thresholds.no-long-parameter-list: must be a whole number from 1 to 14",
+    );
+}
+
+#[test]
+fn a_valid_line_for_a_rule_that_is_off_is_no_error_and_changes_nothing() {
+    let repo = Repo::with_config(
+        "[rules]\nno-long-parameter-list = \"off\"\n\n[thresholds]\nno-long-parameter-list = 3\n",
+    );
+    repo.track("src/lib.rs", &rust_function_of(8));
+
+    let output = repo.check(&[]);
+
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    assert_eq!(stdout(&output), "");
+}
+
+#[test]
+fn an_empty_table_and_a_table_for_a_pack_that_is_not_on_are_no_error() {
+    let output = check_of("[thresholds]\n");
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+
+    let output = check_of("[thresholds]\nno-long-parameter-list = 14\n");
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+}
+
+#[test]
+fn packs_does_not_stop_on_a_bad_thresholds_table() {
+    for config in [
+        "thresholds = 5\n",
+        "[thresholds]\nno-such-rule = 5\n",
+        "[thresholds]\nno-long-parameter-list = 99\n",
+    ] {
+        let repo = Repo::with_config(config);
+
+        let output = repo.run("packs", &[]);
+
+        assert_eq!(
+            output.status.code(),
+            Some(0),
+            "{config}: {}",
+            stderr(&output)
+        );
+        assert!(
+            stdout(&output).contains("complexity (edition 1)"),
+            "{config}: {}",
+            stdout(&output)
+        );
+    }
+}
+
+#[test]
+fn the_unknown_top_level_key_message_lists_the_five_tables() {
+    let output = check_of("[surprise]\nkey = 1\n");
+
+    assert_eq!(output.status.code(), Some(2));
+    assert!(
+        stderr(&output).contains(
+            "unknown top-level key `surprise`; the file holds `[[gate]]` tables and the `[rules]`, `[check]`, `[packs]`, `[layers]` and `[thresholds]` tables"
+        ),
+        "{}",
+        stderr(&output)
+    );
+}
+
+// The explanation (the last part of the threshold line).
+
+#[test]
+fn explain_gives_the_range_and_where_a_repository_sets_the_threshold() {
+    let output = Command::cargo_bin("proctor")
+        .unwrap()
+        .args(["explain", SLUG])
+        .output()
+        .unwrap();
+
+    assert_eq!(output.status.code(), Some(0));
+    assert!(
+        stdout(&output).contains(
+            "\nthreshold: 7 by default, from 1 to 14; a repository sets it with thresholds.no-long-parameter-list\n"
+        ),
+        "{}",
+        stdout(&output)
+    );
+}
+
+// Test 7: fingerprints and the threshold.
+
+/// The fingerprints of a `check` of `source` at `src/lib.rs` with X1 on and `thresholds` as the
+/// text of the `[thresholds]` table.
+fn fingerprints(thresholds: &str, source: &str) -> Vec<String> {
+    let repo = Repo::with_config(&format!("{X1_REQUIRED}\n{thresholds}"));
+    repo.track("src/lib.rs", source);
+    let output = repo.check(&["--format", "jsonl"]);
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    stdout(&output)
+        .lines()
+        .map(|line| {
+            let finding: serde_json::Value = serde_json::from_str(line).unwrap();
+            finding["fingerprint"].as_str().unwrap().to_owned()
+        })
+        .collect()
+}
+
+#[test]
+fn an_x1_finding_keeps_its_fingerprint_when_the_threshold_changes() {
+    let source = rust_function_of(8);
+
+    let at_default = fingerprints("", &source);
+    let lowered = fingerprints("[thresholds]\nno-long-parameter-list = 3\n", &source);
+    let raised = fingerprints("[thresholds]\nno-long-parameter-list = 7\n", &source);
+
+    assert_eq!(at_default.len(), 1);
+    assert_eq!(lowered, at_default);
+    assert_eq!(raised, at_default);
+}

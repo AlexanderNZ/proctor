@@ -418,7 +418,7 @@ fn explain_prints_the_pack_edition_level_languages_and_the_default_threshold_of_
     let text = stdout(&output);
     assert!(
         text.starts_with(
-            "pack: complexity (edition 1); recommended level: flagged; languages: Rust, Java, TypeScript, TSX, C#\nthreshold: 7 by default\n\n# no-long-parameter-list (X1)\n"
+            "pack: complexity (edition 1); recommended level: flagged; languages: Rust, Java, TypeScript, TSX, C#\nthreshold: 7 by default, from 1 to 14; a repository sets it with thresholds.no-long-parameter-list\n\n# no-long-parameter-list (X1)\n"
         ),
         "{text}"
     );
@@ -481,5 +481,5 @@ fn the_sarif_help_of_the_rule_holds_its_threshold_line() {
         .find(|rule| rule["id"] == SLUG)
         .unwrap();
     let help = rule["help"]["text"].as_str().unwrap();
-    assert!(help.contains("\nthreshold: 7 by default\n"), "{help}");
+    assert!(help.contains("\nthreshold: 7 by default, from 1 to 14; a repository sets it with thresholds.no-long-parameter-list\n"), "{help}");
 }

@@ -35,6 +35,7 @@ pub const RULE: RuleSpec = RuleSpec {
     kind: RuleKind::Measure(Measure {
         // From Code Complete: "Limit the number of a routine's parameters to about seven."
         default_threshold: 7,
+        limit_is: "the most parameters a function may take",
         count_gap: "count",
         languages: Language::ALL,
         find,

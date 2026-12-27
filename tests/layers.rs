@@ -374,7 +374,7 @@ fn a_broken_layer_map_stops_check_even_when_no_rule_is_on_and_the_pack_is_not() 
 }
 
 #[test]
-fn an_unknown_top_level_key_message_lists_the_layers_table_with_the_other_three() {
+fn an_unknown_top_level_key_message_lists_the_five_tables() {
     let repo = repo_with("[surprise]\nkey = 1\n");
 
     let output = check_in(repo.path());
@@ -382,7 +382,7 @@ fn an_unknown_top_level_key_message_lists_the_layers_table_with_the_other_three(
     assert_eq!(output.status.code(), Some(2));
     assert!(
         stderr(&output).contains(
-            "unknown top-level key `surprise`; the file holds `[[gate]]` tables and the `[rules]`, `[check]`, `[packs]` and `[layers]` tables"
+            "unknown top-level key `surprise`; the file holds `[[gate]]` tables and the `[rules]`, `[check]`, `[packs]`, `[layers]` and `[thresholds]` tables"
         ),
         "{}",
         stderr(&output)

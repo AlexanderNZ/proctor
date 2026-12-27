@@ -550,7 +550,7 @@ fn a_configuration_with_an_unknown_top_level_key_exits_2() {
     );
     assert!(
         message.contains(
-            "unknown top-level key `surprise`; the file holds `[[gate]]` tables and the `[rules]`, `[check]`, `[packs]` and `[layers]` tables"
+            "unknown top-level key `surprise`; the file holds `[[gate]]` tables and the `[rules]`, `[check]`, `[packs]`, `[layers]` and `[thresholds]` tables"
         ),
         "{message}"
     );

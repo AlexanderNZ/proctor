@@ -32,12 +32,12 @@ fn core_line(level: &str, languages: &str) -> String {
 
 /// The facts line and the threshold line that `explain` prints above the explanation of a
 /// measure rule in the pack `complexity` at `edition`, with its default threshold `threshold`
-/// (docs/design/size-limits.md, "The `complexity` pack"). The ticket of the `[thresholds]` table
-/// adds the range and where a repository sets it. The words are the spec, not read from the
+/// (docs/design/size-limits.md, "The `complexity` pack"): the range, from 1 to twice the default,
+/// and where a repository sets it, in the rule `slug`. The words are the spec, not read from the
 /// registry.
-fn complexity_line(edition: u32, threshold: u32) -> String {
+fn complexity_line(edition: u32, slug: &str, threshold: u32, top: u32) -> String {
     format!(
-        "pack: complexity (edition {edition}); recommended level: flagged; languages: {EVERY_LANGUAGE}\nthreshold: {threshold} by default\n\n"
+        "pack: complexity (edition {edition}); recommended level: flagged; languages: {EVERY_LANGUAGE}\nthreshold: {threshold} by default, from 1 to {top}; a repository sets it with thresholds.{slug}\n\n"
     )
 }
 
@@ -167,7 +167,13 @@ fn explain_prints_the_explanation_of_x1_under_its_facts_line_and_its_threshold_l
     )
     .unwrap();
     let text = String::from_utf8(output.stdout).unwrap();
-    assert_eq!(text, format!("{}{saved}", complexity_line(1, 7)));
+    assert_eq!(
+        text,
+        format!(
+            "{}{saved}",
+            complexity_line(1, "no-long-parameter-list", 7, 14)
+        )
+    );
     assert!(text.contains("\n# no-long-parameter-list (X1)\n"), "{text}");
     assert_level_is_stated_only_in_the_facts_line(&text);
 }

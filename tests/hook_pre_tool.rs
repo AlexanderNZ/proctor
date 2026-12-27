@@ -2039,7 +2039,7 @@ fn an_unknown_top_level_key_in_the_repository_file_names_the_tables_that_file_ma
 
     assert!(
         reason.contains(
-            "unknown top-level key `gates`; the file holds `[[gate]]` tables and the `[rules]`, `[check]`, `[packs]` and `[layers]` tables"
+            "unknown top-level key `gates`; the file holds `[[gate]]` tables and the `[rules]`, `[check]`, `[packs]`, `[layers]` and `[thresholds]` tables"
         ),
         "{reason}"
     );
@@ -4120,6 +4120,78 @@ fn a_bad_role_of_a_layer_in_the_repository_file_does_not_break_its_gates() {
             "role = {role}"
         );
     }
+}
+
+#[test]
+fn a_thresholds_table_in_the_repository_file_does_not_break_its_gates() {
+    let world = World::bare();
+    let repo = world.repo("gated-repo");
+    fs::create_dir_all(repo.join("src")).unwrap();
+    let mut config = String::from("[thresholds]\nno-long-parameter-list = 5\n\n");
+    config.push_str(&gate_toml(
+        "read-glossary-first",
+        "src",
+        &["prepare", "session"],
+        "Run prepare session first.",
+        "deny",
+    ));
+    write(&repo.join(".proctor").join("config.toml"), &config);
+
+    // The gate holds, and no deny names the `thresholds` key.
+    assert_eq!(
+        reason_of(&world.run(&grep_call(&repo))).as_deref(),
+        Some("Run prepare session first.")
+    );
+}
+
+#[test]
+fn a_bad_thresholds_table_in_the_repository_file_does_not_break_its_gates() {
+    // A table that is not a table, a key that names no rule, a key that names a rule with no
+    // threshold, and a value out of its range: each is an error for `proctor check`, and none is
+    // one for a gate.
+    for thresholds in [
+        "thresholds = 5\n\n",
+        "[thresholds]\nno-such-rule = 5\n\n",
+        "[thresholds]\nno-catch-all = 5\n\n",
+        "[thresholds]\nno-long-parameter-list = 99\n\n",
+        "[thresholds]\nno-long-parameter-list = \"7\"\n\n",
+    ] {
+        let world = World::bare();
+        let repo = world.repo("gated-repo");
+        fs::create_dir_all(repo.join("src")).unwrap();
+        let mut config = String::from(thresholds);
+        config.push_str(&gate_toml(
+            "read-glossary-first",
+            "src",
+            &["prepare", "session"],
+            "Run prepare session first.",
+            "deny",
+        ));
+        write(&repo.join(".proctor").join("config.toml"), &config);
+
+        assert_eq!(
+            reason_of(&world.run(&grep_call(&repo))).as_deref(),
+            Some("Run prepare session first."),
+            "{thresholds}"
+        );
+    }
+}
+
+#[test]
+fn a_thresholds_table_in_the_user_file_denies_because_only_a_repository_sets_a_threshold() {
+    let world = World::new();
+    let repo = world.indexed_repo("example-repo");
+    world.write_user_config(&format!(
+        "[thresholds]\nno-long-parameter-list = 5\n\n{CODE_INDEX_GATE}"
+    ));
+
+    let reason = reason_of(&world.run(&grep_call(&repo))).unwrap();
+
+    assert!(reason.contains("thresholds"), "{reason}");
+    assert!(
+        reason.contains("the file holds `[[gate]]` tables only"),
+        "{reason}"
+    );
 }
 
 #[test]

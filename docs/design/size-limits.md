@@ -348,7 +348,15 @@ Ticket 1 built X1 and the measure kind. Each point below is a choice of that imp
 - **A Rust closure counts each pattern between its bars, not each named child.** The wildcard `_` is a token in the grammar, not a named node, so `|a, _|` would count one. The count takes every child of `closure_parameters` except `|`, `,` and comments.
 - **Java's `@Override` is read in its two written forms,** `@Override` and `@java.lang.Override`, as a marker annotation or as an annotation.
 - **The fingerprint holds the name and the list, and also the rule, the file and the function around the name,** as every fingerprint does (check-engine.md, "The fingerprint"). The function around a method's name is the method itself, and around a closure's or a lambda's name, the function that holds the variable.
-- **Until ticket 2, the count runs against the default threshold.** The `[thresholds]` table, and with it the `{limit}` that a repository sets, come with ticket 2.
+
+## Where the second implementation differs from this text (#130)
+
+Ticket 2 built `[thresholds]`. Each point below is a choice of that implementation, and a change to one is a change to this list.
+
+- **The messages list the rules that take a threshold in alphabetical order,** not in the order of the registry, so that the list reads as the table "When the table is wrong" writes it: `no-deep-nesting and no-long-parameter-list`. Until X2 lands, the list holds `no-long-parameter-list` alone.
+- **A rule's registry entry holds the words of its range,** in the field `limit_is` of its measure (`the most parameters a function may take`), beside its default. The message of a value out of range reads them, so a rule that takes a threshold has no other words to write for it.
+- **The top of the range is one function,** `Measure::top_threshold`, and the bottom is one constant, `Measure::LOWEST_THRESHOLD`. The check, the messages and `proctor explain` read both.
+- **The table is read in `src/thresholds.rs`,** as the layer map is read in `src/layers.rs`. `proctor check` hands it to the count as it hands over the layer map, and a rule with no line counts by its default.
 
 ## Questions for the maintainer
 

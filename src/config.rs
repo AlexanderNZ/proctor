@@ -15,6 +15,7 @@ use crate::language::Language;
 use crate::layers::{self, LAYERS_KEY, LayerMap, Role};
 use crate::paths::{DROP_TEST_PATHS_KEY, ExcludedPaths, TEST_PATHS_KEY, TestPaths};
 use crate::rules::{PACKS, PackSpec, REGISTRY, RuleSpec};
+use crate::thresholds::{THRESHOLDS_KEY, Thresholds};
 
 /// The environment variables that name a directory. Each is `None` when it is
 /// unset or empty.
@@ -151,7 +152,7 @@ const PACK_REVIEWED_KEY: &str = "reviewed";
 /// The top-level keys of the repository file besides `gate`, which this reader
 /// does not own. This is the one list of them: the check and the message of an
 /// unknown key both read it.
-const REPOSITORY_KEYS: &[&str] = &[RULES_KEY, CHECK_KEY, PACKS_KEY, LAYERS_KEY];
+const REPOSITORY_KEYS: &[&str] = &[RULES_KEY, CHECK_KEY, PACKS_KEY, LAYERS_KEY, THRESHOLDS_KEY];
 
 /// Read the gates of one file. `other_keys` are top-level keys, besides `gate`,
 /// that the file may hold: another reader owns them.
@@ -354,9 +355,13 @@ pub struct CheckConfig {
     /// The layer map, or `None` when the file has no `[layers]` table. The boundary rules
     /// judge imports against it.
     pub layers: Option<LayerMap>,
+    /// The thresholds of the `[thresholds]` table: none when the file has no such table, and
+    /// each measure rule then counts by its default.
+    pub thresholds: Thresholds,
 }
 
-/// A repository file whose `[packs]`, `[rules]`, `[check]` or `[layers]` table proctor cannot use.
+/// A repository file whose `[packs]`, `[rules]`, `[check]`, `[layers]` or `[thresholds]` table
+/// proctor cannot use.
 /// The message names the file, and the key when one is at fault.
 #[derive(Debug, PartialEq, Eq)]
 pub struct CheckConfigError(String);
@@ -369,7 +374,8 @@ impl fmt::Display for CheckConfigError {
 
 impl std::error::Error for CheckConfigError {}
 
-/// Read the `[packs]`, `[rules]`, `[check]` and `[layers]` tables of the repository file. A rule
+/// Read the `[packs]`, `[rules]`, `[check]`, `[layers]` and `[thresholds]` tables of the
+/// repository file. A rule
 /// that does not run is not in the result: one that no `[rules]` line and no pack
 /// that is on turns on, or that a `[rules]` line names as `off`. A missing file turns
 /// nothing on. Every name and level is checked, so a typo never switches a rule off.
@@ -377,14 +383,16 @@ impl std::error::Error for CheckConfigError {}
 /// # Errors
 ///
 /// A [`CheckConfigError`] when the file cannot be read or is not TOML, when it
-/// holds a top-level key besides `gate`, `rules`, `check`, `packs` and `layers`, when `rules`
+/// holds a top-level key besides `gate`, `rules`, `check`, `packs`, `layers` and `thresholds`,
+/// when `rules`
 /// or `packs` is not a table, when a key of `rules` is not a rule, when a level of
 /// `rules` is not `required`, `flagged`, `report-only` or `off`, when a key of
 /// `packs` is not a pack, when a pack line has another key than `level` and
 /// `reviewed`, lacks one of them, has a level that is not `required`, `flagged` or
 /// `report-only`, or has a `reviewed` that is not a whole number of 1 or more, or
 /// when `check` holds a key or a value that proctor does not know, or when `layers` holds
-/// a map that [`LayerMap::from_value`] refuses.
+/// a map that [`LayerMap::from_value`] refuses, or when `thresholds` holds a table that
+/// [`Thresholds::from_value`] refuses.
 pub fn check_config(repository_file: &Path) -> Result<CheckConfig, CheckConfigError> {
     let error = |message: String| config_error(repository_file, &message);
     let Some(table) = read_table(repository_file)? else {
@@ -398,6 +406,7 @@ pub fn check_config(repository_file: &Path) -> Result<CheckConfig, CheckConfigEr
             exclude,
             test_paths,
             layers: None,
+            thresholds: Thresholds::default(),
         });
     };
     if let Some(key) = unknown_top_level_key(&table, REPOSITORY_KEYS) {
@@ -415,12 +424,19 @@ pub fn check_config(repository_file: &Path) -> Result<CheckConfig, CheckConfigEr
         .map(LayerMap::from_value)
         .transpose()
         .map_err(error)?;
+    let thresholds = table
+        .get(THRESHOLDS_KEY)
+        .map(Thresholds::from_value)
+        .transpose()
+        .map_err(error)?
+        .unwrap_or_default();
     Ok(CheckConfig {
         named,
         packs,
         exclude,
         test_paths,
         layers,
+        thresholds,
     })
 }
 

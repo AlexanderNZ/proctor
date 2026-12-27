@@ -459,6 +459,10 @@ pub struct Measure {
     /// The largest count that passes when the repository sets no other. It is a fact of the
     /// rule, and it never changes (docs/design/size-limits.md, "A repository can set it").
     pub default_threshold: u32,
+    /// What the threshold is, in the words that finish "must be a whole number from 1 to 14,":
+    /// `the most parameters a function may take`. The message of a threshold out of its range
+    /// says it.
+    pub limit_is: &'static str,
     /// The gap of the rule's words that the count of a finding fills, such as `count`. The
     /// threshold fills [`LIMIT_GAP`].
     pub count_gap: &'static str,
@@ -467,6 +471,20 @@ pub struct Measure {
     /// The count: each place in a source of the language whose count is above the threshold,
     /// in source order.
     pub find: fn(Language, &str, u32) -> Vec<Measured>,
+}
+
+impl Measure {
+    /// The lowest threshold that a repository may set.
+    pub const LOWEST_THRESHOLD: u32 = 1;
+
+    /// The highest threshold that a repository may set: twice the default. This is the one place
+    /// that says "twice": the check of `[thresholds]`, its error messages and `proctor explain`
+    /// all read it, so a typo such as `70` for `7` never switches the rule off
+    /// (docs/design/size-limits.md, "A repository can set it").
+    #[must_use]
+    pub const fn top_threshold(self) -> u32 {
+        self.default_threshold.saturating_mul(2)
+    }
 }
 
 /// One place whose count is above the threshold: where its finding starts, and the count.
