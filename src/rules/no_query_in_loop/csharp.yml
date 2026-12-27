@@ -308,7 +308,7 @@ utils:
                     - kind: verbatim_string_literal
                     - kind: raw_string_literal
                     - kind: interpolated_string_expression
-                  regex: '(?i)\boffset\b|\bfetch\s+next\b|\blimit\s+(?:\?|\$\d|:\w|@\w)'
+                  regex: '(?i)\boffset\b|\bfetch\s+next\b|\blimit\s+(?:\?|\$\w|:\w|@\w)'
 
   # --- The texts. A string literal of C# includes its quotes and its prefix (`@`, `$`, `$@`).
 

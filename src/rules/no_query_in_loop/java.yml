@@ -325,7 +325,7 @@ utils:
           has:
             nthChild: 1
             kind: string_literal
-            regex: '(?i)\boffset\b|\bfetch\s+next\b|\blimit\s+(?:\?|\$\d|:\w|@\w)'
+            regex: '(?i)\boffset\b|\bfetch\s+next\b|\blimit\s+(?:\?|\$\w|:\w|@\w)'
 
   # --- The texts. A string literal of Java includes its quotes, and a text block its `"""`.
 

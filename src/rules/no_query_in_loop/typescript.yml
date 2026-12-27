@@ -342,7 +342,7 @@ utils:
             any:
               - kind: string
               - kind: template_string
-            regex: '(?i)\boffset\b|\bfetch\s+next\b|\blimit\s+(?:\?|\$\d|:\w|@\w)'
+            regex: '(?i)\boffset\b|\bfetch\s+next\b|\blimit\s+(?:\?|\$\w|:\w|@\w)'
 
   # --- The texts. A string literal and a template literal include their quotes.
 

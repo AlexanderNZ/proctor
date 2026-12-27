@@ -34,6 +34,8 @@ const BAD_TS: &str = "src/rules/no_query_in_loop/examples/typescript/bad.ts";
 const GOOD_TS: &str = "src/rules/no_query_in_loop/examples/typescript/good.ts";
 const BAD_TSX: &str = "src/rules/no_query_in_loop/examples/tsx/bad.tsx";
 const GOOD_TSX: &str = "src/rules/no_query_in_loop/examples/tsx/good.tsx";
+const BAD_RS: &str = "src/rules/no_query_in_loop/examples/rust/bad.rs";
+const GOOD_RS: &str = "src/rules/no_query_in_loop/examples/rust/good.rs";
 
 // The line and column of each finding that a copy of a `bad` example gives. Each pair was worked
 // out from the marked lines of the example and the list of its repository fields, not from the
@@ -192,6 +194,48 @@ const BAD_TS_PLACES: [(usize, usize); 78] = [
     (244, 10),
     (249, 51),
     (254, 18),
+];
+
+const BAD_RUST_PLACES: [(usize, usize); 39] = [
+    (13, 45),
+    (14, 45),
+    (15, 45),
+    (16, 60),
+    (17, 36),
+    (23, 16),
+    (24, 16),
+    (25, 16),
+    (26, 16),
+    (32, 14),
+    (33, 14),
+    (34, 14),
+    (40, 23),
+    (41, 49),
+    (42, 49),
+    (43, 49),
+    (49, 15),
+    (50, 15),
+    (51, 15),
+    (58, 45),
+    (62, 45),
+    (66, 45),
+    (69, 45),
+    (75, 53),
+    (84, 61),
+    (85, 81),
+    (86, 73),
+    (87, 82),
+    (88, 83),
+    (95, 14),
+    (104, 14),
+    (111, 16),
+    (112, 16),
+    (113, 16),
+    (114, 16),
+    (115, 16),
+    (116, 15),
+    (117, 15),
+    (124, 53),
 ];
 
 const BAD_TSX_PLACES: [(usize, usize); 3] = [(13, 25), (18, 57), (22, 61)];
@@ -431,12 +475,18 @@ fn a_copy_of_the_tsx_bad_example_reports_every_marked_read_and_exits_1() {
 }
 
 #[test]
+fn a_copy_of_the_rust_bad_example_reports_every_marked_read_and_exits_1() {
+    assert_bad_copy(BAD_RS, "src/orders.rs", &BAD_RUST_PLACES);
+}
+
+#[test]
 fn a_copy_of_each_good_example_gives_no_finding_no_note_and_exits_0() {
     let repo = Repo::with_rules(D1_REQUIRED);
     repo.track("src/main/java/com/example/Good.java", &example(GOOD_JAVA));
     repo.track("src/Orders/Good.cs", &example(GOOD_CS));
     repo.track("src/good.ts", &example(GOOD_TS));
     repo.track("src/good.tsx", &example(GOOD_TSX));
+    repo.track("src/good.rs", &example(GOOD_RS));
 
     let output = repo.check(&[]);
 
@@ -446,7 +496,7 @@ fn a_copy_of_each_good_example_gives_no_finding_no_note_and_exits_0() {
 }
 
 #[test]
-fn a_rust_read_in_a_loop_is_not_a_finding_because_the_rule_has_no_rust_pattern_yet() {
+fn a_rust_git_repository_read_in_a_loop_is_not_a_finding_because_rust_has_no_repository_read() {
     // A git repository read in a walk of history: the strongest Rust use of the word, and not a
     // database (docs/design/data-access.md, "No mark 3 in Rust").
     let repo = Repo::with_rules(D1_REQUIRED);
@@ -618,12 +668,30 @@ fn explain_prints_the_pack_edition_level_and_languages_of_the_rule() {
 
     assert!(
         text.starts_with(
-            "pack: database (edition 1); recommended level: flagged; languages: Java, TypeScript, TSX, C#\n\n# no-query-in-loop (D1)\n"
+            "pack: database (edition 1); recommended level: flagged; languages: Rust, Java, TypeScript, TSX, C#\n\n# no-query-in-loop (D1)\n"
         ),
         "{text}"
     );
     // The facts line is the one place for the level (docs/design/packs.md).
     assert_eq!(text.to_lowercase().matches("recommended level").count(), 1);
+}
+
+#[test]
+fn explain_ends_with_the_shared_section_on_the_import_gates() {
+    let text = explain("no-query-in-loop");
+
+    let (own, shared) = text
+        .split_once("## Which files a database library counts in\n")
+        .unwrap_or_else(|| panic!("no section on the import gates: {text}"));
+    assert!(own.contains("# no-query-in-loop (D1)"), "{own}");
+    assert!(
+        shared.contains("**Prisma's calls** also count, with no import, on a chain that starts at a name `prisma`"),
+        "{shared}"
+    );
+    assert!(
+        shared.trim_end().ends_with("a library's calls are missed in the other files."),
+        "{shared}"
+    );
 }
 
 #[test]
@@ -635,7 +703,7 @@ database (edition 1): code that reads or writes a SQL or graph database
   needs: nothing
 
 rules:
-  D1 no-query-in-loop: recommended level flagged, edition 1; languages: Java, TypeScript, TSX, C#
+  D1 no-query-in-loop: recommended level flagged, edition 1; languages: Rust, Java, TypeScript, TSX, C#
 "
     );
 }

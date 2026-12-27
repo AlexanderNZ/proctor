@@ -37,7 +37,9 @@ pub const RULE: RuleSpec = RuleSpec {
     summary: "a database read inside a loop costs one round trip for each pass, where one query could load every row",
     message: "this database read runs once for each pass of the loop",
     fix: "load the rows for every pass with one query before the loop",
-    explain: include_str!("explain.md"),
+    // The explanation ends with the section on the import gates, which every rule of the pack that
+    // reads a library's calls shares.
+    explain: concat!(include_str!("explain.md"), "\n", include_str!("imports/imports.md")),
     agent: AgentWords {
         message: "this database read runs once for each pass of the loop, so N items cost N round trips",
         fix: "load the rows for every pass with one query before the loop, such as `WHERE id IN (..)`, and look each one up in memory; if this is a page loop, a retry or a loop over a short fixed list, say so in your report",
@@ -51,7 +53,7 @@ pub const RULE: RuleSpec = RuleSpec {
     skips_test_code: false,
     // A finding starts at the name of the read method, and its fingerprint holds the whole call,
     // so two reads of one method in one function have two fingerprints ("One read, one
-    // finding"). Rust has no repository read (mark 3), so it has no pattern in this edition.
+    // finding"). Rust has mark 2 only: it has no repository read (mark 3).
     kind: RuleKind::Pattern(&[
         LanguagePattern {
             language: Language::Java,
@@ -78,6 +80,12 @@ pub const RULE: RuleSpec = RuleSpec {
             yaml: include_str!("csharp.yml"),
             offending_code: OffendingCode::EnclosingCall,
             shared_utils: Some(CSHARP_IMPORTS),
+        },
+        LanguagePattern {
+            language: Language::Rust,
+            yaml: include_str!("rust.yml"),
+            offending_code: OffendingCode::EnclosingCall,
+            shared_utils: Some(RUST_IMPORTS),
         },
     ]),
 };
