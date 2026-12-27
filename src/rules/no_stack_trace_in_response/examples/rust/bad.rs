@@ -89,6 +89,13 @@ fn arm_with_a_json_of_a_string(result: Result<String, anyhow::Error>) -> Respons
     }
 }
 
+fn arm_with_a_raw_string(result: Result<String, anyhow::Error>) -> Response {
+    match result {
+        Ok(body) => body.into_response(),
+        Err(e) => Html(format!(r#"<pre>{e:?}</pre>"#)).into_response(), // proctor: expect
+    }
+}
+
 fn arm_with_a_backtrace(result: Result<String, anyhow::Error>) -> Response {
     match result {
         Ok(body) => body.into_response(),

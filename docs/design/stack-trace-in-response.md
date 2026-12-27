@@ -168,6 +168,16 @@ The coordinator makes these edits when the design is accepted:
 - **[Layers](layers.md).** No edit: the "Out" row of an `api` pack stays as it is.
 - **[Packs](packs.md).** "Not in this design" names the `http` pack, with a pointer here.
 
+## Where the first implementation differs from this text (#126)
+
+The patterns read the syntax tree, so some forms of the tables are narrower or placed differently. Each is a choice of the first implementation, and a change to one is a change to this list.
+
+- **TypeScript and TSX read three files, not one.** `typescript-shared.yml` holds the shape, with no angle-bracket cast. `typescript.yml` adds the cast `(<T>e).stack` and `tsx.yml` adds nothing, so the TSX grammar never meets a node kind that it lacks. The shared file is the `shared_utils` of the two patterns.
+- **Rust: the finding starts at the string, not at the macro.** The stack form is a string literal, or a raw string literal, in the tokens of a macro, that holds a Debug placeholder: `{:?}`, `{:#?}`, `{e:?}`, `{0:>8?}`. A doubled brace (`{{:?}}`) is text and not a placeholder. A string outside a macro is not read. A `.backtrace()` call written inside a `json!` is loose tokens, so it is missed, as the other forms inside a `json!` are. The place of `if let Err(..)` is its block, not its `else`.
+- **C#: a hole is the finding.** `$"{e}"` is found at the hole `{e}`. A hole with a format or an alignment (`{e:N}`, `{e,5}`) is not the bare error and is not found. A chain from `e` reaches `StackTrace` through at most two `InnerException` reads.
+- **Java: the bare `e` has one level of wrapper.** `e` counts when it is the first argument of a JSON call, or any argument of a `Map.of(..)`, `Map.entry(..)`, `List.of(..)` or `Collections.singletonMap(..)` that is the first argument of a JSON call. A wrapper inside a wrapper is missed. `e.getStackTrace()` is the no-argument call: a helper such as `ExceptionUtils.getStackTrace(e)` is its own form, and `ExceptionUtils` and `Throwables` may be written with their package.
+- **TypeScript and TSX: only a plain name is the caught error.** A destructured `catch ({ stack })` and a destructured first parameter are missed. A function with four parameters is a function declaration or expression, an arrow function or a method.
+
 ## Questions for the maintainer
 
 **Ruled, 2026-12-26.** The maintainer took the recommended answer to each question, and named the new packs `database`, `complexity`, `http` and `domain-model`. The questions stay below as the record of what was asked. Nothing in this design is open.

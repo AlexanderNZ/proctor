@@ -115,6 +115,14 @@ class OrderController {
         }
     }
 
+    ResponseEntity<Object> bareErrorAsTheSecondArgument(long id) {
+        try {
+            return ResponseEntity.ok(orders.find(id));
+        } catch (RuntimeException e) {
+            return new ResponseEntity<>("failed", e);
+        }
+    }
+
     // A name that the catch did not bind, and a response outside the catch.
 
     ResponseEntity<Object> anotherName(long id, Throwable other) {

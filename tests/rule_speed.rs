@@ -692,6 +692,9 @@ fn library_read_unit(language: Language, index: usize, flagged: bool) -> String 
     }
 }
 
+/// A function that writes the source of one call that takes a text.
+type TextCall = fn(&str) -> String;
+
 /// Many built query texts, for D2 `no-sql-string-concatenation`: the rule reads the first argument
 /// of each text call, looks for a value among the parts of the text, and reads the text before
 /// each part, so the cost grows with the number of parts of a text, with the length of a chain of
@@ -703,7 +706,7 @@ fn library_read_unit(language: Language, index: usize, flagged: bool) -> String 
 fn text_unit(language: Language, index: usize, flagged: bool) -> String {
     let families = text_families(language);
     // A call on the list that takes the text, and a call that does not.
-    let (call, other): (fn(&str) -> String, fn(&str) -> String) = match language {
+    let (call, other): (TextCall, TextCall) = match language {
         Language::Java => (
             |text| format!("jdbc.query({text});"),
             |text| format!("logger.info({text});"),
@@ -759,61 +762,100 @@ fn text_unit(language: Language, index: usize, flagged: bool) -> String {
 /// `flagged`, the unit also holds a response whose 40 pairs are followed by a stack form, and the
 /// same under 25 levels of blocks.
 fn leak_unit(language: Language, index: usize, flagged: bool) -> String {
-    let pairs = 40;
     let depth = 25;
-    let (open, close, entries, flat, deep_flat) = match language {
+    let (open, close) = leak_blocks(language);
+    let nested = |body: &str| -> String {
+        let mut text = String::new();
+        for level in 0..depth {
+            text.push_str(&open.replace("@K@", &level.to_string()));
+        }
+        text.push_str(body);
+        for _ in 0..depth {
+            text.push_str(close);
+        }
+        text
+    };
+    let mut body = String::new();
+    for miss in leak_near_misses(language) {
+        body.push_str(miss);
+        body.push_str(&nested(miss));
+    }
+    if flagged {
+        let (flat, deep) = leak_flagged(language);
+        body.push_str(flat);
+        body.push_str(&nested(deep));
+    }
+    let body = body.replace("@ENTRIES@", &leak_entries(language));
+    let indented = body.lines().fold(String::new(), |mut text, line| {
+        writeln!(text, "        {line}").unwrap();
+        text
+    });
+    match language {
         Language::Java => {
-            let entries: String = (0..pairs)
-                .map(|number| format!("\"k{number}\", id, "))
-                .collect();
-            (
-                "if (id > @K@) {\n",
-                "}\n",
-                entries,
-                // A leak at the top level of a `catch`, then the same under deep blocks.
-                "try {\n    work();\n} catch (RuntimeException e) {\n    return ResponseEntity.status(500).body(Map.of(@ENTRIES@\"stack\", e.getStackTrace()));\n}\n",
-                "try {\n    work();\n} catch (RuntimeException e) {\n    return ResponseEntity.status(500).body(ExceptionUtils.getStackTrace(e));\n}\n",
+            format!(
+                "class Leaks{index} {{\n    Object run(int id) {{\n{indented}        return null;\n    }}\n}}\n\n"
             )
         }
         Language::CSharp => {
-            let entries: String = (0..pairs)
-                .map(|number| format!("k{number} = id, "))
-                .collect();
-            (
-                "if (id > @K@)\n{\n",
-                "}\n",
-                entries,
-                "try\n{\n    Work();\n}\ncatch (InvalidOperationException e)\n{\n    return Ok(new { @ENTRIES@stack = e.StackTrace });\n}\n",
-                "try\n{\n    Work();\n}\ncatch (InvalidOperationException e)\n{\n    return Problem(e.ToString());\n}\n",
+            format!(
+                "class Leaks{index}\n{{\n    IActionResult Run(int id)\n    {{\n{indented}        return null;\n    }}\n}}\n\n"
             )
         }
         Language::Rust => {
-            let entries: String = (0..pairs)
-                .map(|number| format!("\"k{number}\": id, "))
-                .collect();
-            (
-                "if id > @K@ {\n",
-                "}\n",
-                entries,
-                "match work() {\n    Ok(v) => v.into_response(),\n    Err(e) => Json(json!({ @ENTRIES@\"stack\": format!(\"{e:?}\") })).into_response(),\n}\n",
-                "match work() {\n    Ok(v) => v.into_response(),\n    Err(e) => (StatusCode::BAD_REQUEST, format!(\"{e:?}\")).into_response(),\n}\n",
-            )
+            format!("fn leaks{index}(id: u32) -> Response {{\n{indented}    todo!()\n}}\n\n")
         }
-        Language::TypeScript | Language::Tsx => {
-            let entries: String = (0..pairs)
-                .map(|number| format!("k{number}: id, "))
-                .collect();
-            (
-                "if (id > @K@) {\n",
-                "}\n",
-                entries,
-                "try {\n  work();\n} catch (e) {\n  res.status(500).json({ @ENTRIES@stack: (e as Error).stack });\n}\n",
-                "try {\n  work();\n} catch (e) {\n  res.status(500).send((e as Error).stack);\n}\n",
-            )
-        }
-    };
-    // The near misses of the language, each as a body of statements.
-    let near_misses: [&str; 4] = match language {
+        _ => format!("export function leaks{index}(id: number, res: any) {{\n{indented}}}\n\n"),
+    }
+}
+
+/// The 40 pairs of arguments that make a response long, in the syntax of the language.
+fn leak_entries(language: Language) -> String {
+    (0..40)
+        .map(|number| match language {
+            Language::Java => format!("\"k{number}\", id, "),
+            Language::CSharp => format!("k{number} = id, "),
+            Language::Rust => format!("\"k{number}\": id, "),
+            Language::TypeScript | Language::Tsx => format!("k{number}: id, "),
+        })
+        .collect()
+}
+
+/// The start and the end of one block of [`leak_unit`], which the unit repeats 25 times.
+fn leak_blocks(language: Language) -> (&'static str, &'static str) {
+    match language {
+        Language::Java | Language::TypeScript | Language::Tsx => ("if (id > @K@) {\n", "}\n"),
+        Language::CSharp => ("if (id > @K@)\n{\n", "}\n"),
+        Language::Rust => ("if id > @K@ {\n", "}\n"),
+    }
+}
+
+/// A response with a stack form in a `catch` or an error place, at the top of the unit and as the
+/// body that goes under the deep blocks. Both are findings.
+fn leak_flagged(language: Language) -> (&'static str, &'static str) {
+    match language {
+        Language::Java => (
+            "try {\n    work();\n} catch (RuntimeException e) {\n    return ResponseEntity.status(500).body(Map.of(@ENTRIES@\"stack\", e.getStackTrace()));\n}\n",
+            "try {\n    work();\n} catch (RuntimeException e) {\n    return ResponseEntity.status(500).body(ExceptionUtils.getStackTrace(e));\n}\n",
+        ),
+        Language::CSharp => (
+            "try\n{\n    Work();\n}\ncatch (InvalidOperationException e)\n{\n    return Ok(new { @ENTRIES@stack = e.StackTrace });\n}\n",
+            "try\n{\n    Work();\n}\ncatch (InvalidOperationException e)\n{\n    return Problem(e.ToString());\n}\n",
+        ),
+        Language::Rust => (
+            "match work() {\n    Ok(v) => v.into_response(),\n    Err(e) => Json(json!({ @ENTRIES@\"stack\": format!(\"{e:?}\") })).into_response(),\n}\n",
+            "match work() {\n    Ok(v) => v.into_response(),\n    Err(e) => (StatusCode::BAD_REQUEST, format!(\"{e:?}\")).into_response(),\n}\n",
+        ),
+        Language::TypeScript | Language::Tsx => (
+            "try {\n  work();\n} catch (e) {\n  res.status(500).json({ @ENTRIES@stack: (e as Error).stack });\n}\n",
+            "try {\n  work();\n} catch (e) {\n  res.status(500).send((e as Error).stack);\n}\n",
+        ),
+    }
+}
+
+/// The near misses of [`leak_unit`]: a long response with a message, a stack form in a log call,
+/// a stack form of a name that no `catch` binds, and a stack form outside every `catch`.
+fn leak_near_misses(language: Language) -> [&'static str; 4] {
+    match language {
         Language::Java => [
             "try {\n    work();\n} catch (RuntimeException e) {\n    return ResponseEntity.status(500).body(Map.of(@ENTRIES@\"message\", e.getMessage()));\n}\n",
             "try {\n    work();\n} catch (RuntimeException e) {\n    log.error(ExceptionUtils.getStackTrace(e));\n}\n",
@@ -838,47 +880,6 @@ fn leak_unit(language: Language, index: usize, flagged: bool) -> String {
             "try {\n  work();\n} catch (e) {\n  res.status(500).send((other as Error).stack);\n}\n",
             "res.send(other.stack);\n",
         ],
-    };
-    let nested = |body: &str| -> String {
-        let mut text = String::new();
-        for level in 0..depth {
-            text.push_str(&open.replace("@K@", &level.to_string()));
-        }
-        text.push_str(body);
-        for _ in 0..depth {
-            text.push_str(close);
-        }
-        text
-    };
-    let mut body = String::new();
-    for miss in near_misses {
-        body.push_str(miss);
-        body.push_str(&nested(miss));
-    }
-    if flagged {
-        body.push_str(flat);
-        body.push_str(&nested(deep_flat));
-    }
-    let body = body.replace("@ENTRIES@", &entries);
-    let indented: String = body
-        .lines()
-        .map(|line| format!("        {line}\n"))
-        .collect();
-    match language {
-        Language::Java => {
-            format!(
-                "class Leaks{index} {{\n    Object run(int id) {{\n{indented}        return null;\n    }}\n}}\n\n"
-            )
-        }
-        Language::CSharp => {
-            format!(
-                "class Leaks{index}\n{{\n    IActionResult Run(int id)\n    {{\n{indented}        return null;\n    }}\n}}\n\n"
-            )
-        }
-        Language::Rust => {
-            format!("fn leaks{index}(id: u32) -> Response {{\n{indented}    todo!()\n}}\n\n")
-        }
-        _ => format!("export function leaks{index}(id: number, res: any) {{\n{indented}}}\n\n"),
     }
 }
 
