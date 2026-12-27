@@ -3,7 +3,7 @@
 //! user's repository. F7 once took 66 of 69 seconds on a large monorepo, and no test noticed.
 //!
 //! For each language, the test writes one large generated file. The file holds the shapes that the
-//! rules read: imports, calls, `try` and `catch`, loops, `wait` calls, lazy fields behind `synchronized` blocks, `catch` of an interrupt in long methods, `lock()` statements in a file that imports a lock, classes with many members and an `equals` method, `async` methods with long parameter lists, `lock` statements around long bodies, `throw` statements in nested `catch` clauses, `throw` statements in `Dispose` methods and finalizers, `unsafe` blocks under long runs of comments, names that say secret with a placeholder or a secret as the value, PEM keys and `Bearer` values under any name, methods whose `return null` sits under deep blocks and lambdas, long runs of comparisons with `==` and `!=` beside literals and brackets, assertions with long chains, deep brackets and nested lambdas, reads of repository fields under long chains of lambdas and deep loops, functions with a flag argument and calls
+//! rules read: imports, calls, `try` and `catch`, loops, `wait` calls, lazy fields behind `synchronized` blocks, `catch` of an interrupt in long methods, `lock()` statements in a file that imports a lock, classes with many members and an `equals` method, `async` methods with long parameter lists, `lock` statements around long bodies, `throw` statements in nested `catch` clauses, `throw` statements in `Dispose` methods and finalizers, `unsafe` blocks under long runs of comments, names that say secret with a placeholder or a secret as the value, PEM keys and `Bearer` values under any name, methods whose `return null` sits under deep blocks and lambdas, long runs of comparisons with `==` and `!=` beside literals and brackets, assertions with long chains, deep brackets and nested lambdas, reads of repository fields under long chains of lambdas and deep loops, reads of database libraries under the same shapes and at the end of long chains, functions with a flag argument and calls
 //! that pause. Then it runs `proctor check` with one rule on, for each rule that has a pattern in
 //! that language, and compares the time of each rule with the median time of the rules on the same
 //! file. The rules come from the registry and the languages from the rule's own list, so a rule or
@@ -61,16 +61,16 @@ const FUNCTIONS_PER_FINDING: usize = 40;
 fn header(language: Language) -> &'static str {
     match language {
         Language::Rust => {
-            "use std::fs;\nuse std::thread::sleep;\nuse std::time::Duration;\nuse reqwest::{Client, Url};\n\n"
+            "use std::fs;\nuse std::thread::sleep;\nuse std::time::Duration;\nuse reqwest::{Client, Url};\nuse sqlx::PgPool;\n\n"
         }
         Language::Java => {
-            "import java.io.IOException;\nimport java.net.URI;\nimport java.net.http.HttpClient;\nimport java.net.http.HttpRequest;\nimport java.nio.file.Files;\nimport java.nio.file.Path;\nimport java.util.concurrent.TimeUnit;\nimport java.util.concurrent.locks.Lock;\nimport java.util.concurrent.locks.ReentrantLock;\n\n"
+            "import java.io.IOException;\nimport java.net.URI;\nimport java.net.http.HttpClient;\nimport java.net.http.HttpRequest;\nimport java.nio.file.Files;\nimport java.nio.file.Path;\nimport java.util.concurrent.TimeUnit;\nimport java.util.concurrent.locks.Lock;\nimport java.util.concurrent.locks.ReentrantLock;\nimport jakarta.persistence.EntityManager;\nimport org.springframework.jdbc.core.JdbcTemplate;\n\n"
         }
         Language::TypeScript | Language::Tsx => {
-            "import axios from \"axios\";\nimport { setTimeout as sleep } from \"node:timers/promises\";\n\n"
+            "import axios from \"axios\";\nimport { setTimeout as sleep } from \"node:timers/promises\";\nimport Database from \"better-sqlite3\";\nimport { Pool } from \"pg\";\n\n"
         }
         Language::CSharp => {
-            "using System;\nusing System.IO;\nusing System.Net.Http;\nusing System.Threading;\nusing System.Threading.Tasks;\n\n"
+            "using System;\nusing System.Data;\nusing System.IO;\nusing System.Net.Http;\nusing System.Threading;\nusing System.Threading.Tasks;\nusing Dapper;\nusing Microsoft.EntityFrameworkCore;\n\n"
         }
     }
 }
@@ -92,6 +92,7 @@ fn rust_unit(index: usize, flagged: bool) -> String {
     let mut text = format!(
         "fn step{index}(path: &str, url: Url) -> Result<String, Error> {{\n    let value = compute({index});\n    render(&value, path);\n    log(\"step {index}\");\n    if let Err(error) = fs::remove_file(path) {{\n        handle(error);\n    }}\n    for attempt in 0..3 {{\n        retry(attempt);\n    }}\n    let body = Client::new().get(url).timeout(Duration::from_secs(5)).send().await?;\n    Ok(value)\n}}\n\n"
     );
+    text.push_str(&library_read_unit(Language::Rust, index, flagged));
     if flagged {
         write!(
             text,
@@ -286,6 +287,7 @@ fn java_unit(index: usize, flagged: bool) -> String {
     text.push_str(&float_unit(Language::Java, index, flagged));
     text.push_str(&assertion_unit(Language::Java, index, flagged));
     text.push_str(&repository_unit(Language::Java, index, flagged));
+    text.push_str(&library_read_unit(Language::Java, index, flagged));
     write!(
         text,
         "class Step{index} {{\n    String run(Path path) {{\n        String value = compute({index});\n        render(value, path);\n        log(\"step {index}\");\n        try {{\n            Files.delete(path);\n        }} catch (IOException e) {{\n            handle(e);\n        }}\n        for (int attempt = 0; attempt < 3; attempt++) {{\n            retry(attempt);\n        }}\n        synchronized (this) {{\n            while (!ready({index})) {{\n                wait();\n            }}\n        }}\n        return value;\n    }}\n}}\n\n"
@@ -344,6 +346,15 @@ fn typescript_unit(index: usize, flagged: bool, jsx: bool) -> String {
         flagged,
     ));
     text.push_str(&repository_unit(
+        if jsx {
+            Language::Tsx
+        } else {
+            Language::TypeScript
+        },
+        index,
+        flagged,
+    ));
+    text.push_str(&library_read_unit(
         if jsx {
             Language::Tsx
         } else {
@@ -550,6 +561,100 @@ fn repository_unit(language: Language, index: usize, flagged: bool) -> String {
         ),
         _ => format!(
             "export class Repositories{index} {{\n{field}  walk(ids: number[]) {{\n{lines}  }}\n}}\n\n"
+        ),
+    }
+}
+
+/// Many reads of the database libraries, for D1 `no-query-in-loop`: the rule reads each call of a
+/// read name, looks for the import of its library, reads the texts of its chain, and searches up
+/// for a loop body or an iterating function, so the cost grows with the number of calls, with the
+/// length of a chain and with the depth of the code around them. Each near miss is a read in the
+/// header of a loop, or a read at the end of a long chain of functions that do not iterate, or a
+/// write in a deep loop, or a read at the end of a chain of thirty calls. No finding comes of it.
+/// When `flagged`, the unit also holds reads in loop bodies, in a function passed to a method that
+/// iterates, and at the end of a long chain in a loop.
+fn library_read_unit(language: Language, index: usize, flagged: bool) -> String {
+    // The text of each part of the unit in the language: a call that wraps a function, a loop, a
+    // read, a write that has the name of a read, the header of a loop with a read, and a chain
+    // (its start, the call that goes on it, and the read that ends it).
+    let (wrap, open_loop, close_loop, read, write, header, chain) = match language {
+        Language::Java => (
+            ("run(() -> ", ")"),
+            "for (Long id : ids) {",
+            "}",
+            "jdbc.queryForList(\"SELECT 1\")",
+            "jdbc.queryForList(\"DELETE FROM t\")",
+            "for (Row row : jdbc.queryForList(\"SELECT 1\")) { handle(row); }",
+            (
+                "em.createQuery(\"SELECT 1\")",
+                ".setParameter(\"a\", 1)",
+                ".getResultList()",
+            ),
+        ),
+        Language::CSharp => (
+            ("Run(() => ", ")"),
+            "foreach (var id in ids) {",
+            "}",
+            "conn.Query(\"SELECT 1\")",
+            "conn.Query(\"DELETE FROM t\")",
+            "foreach (var row in conn.Query(\"SELECT 1\")) { Handle(row); }",
+            ("db.Orders", ".Where(o => o.Open)", ".ToListAsync()"),
+        ),
+        Language::TypeScript | Language::Tsx => (
+            ("run(() => ", ")"),
+            "for (const id of ids) {",
+            "}",
+            "pool.query(\"SELECT 1\")",
+            "pool.query(\"DELETE FROM t\")",
+            "for (const row of pool.query(\"SELECT 1\")) { handle(row); }",
+            ("db.prepare(\"SELECT 1\")", ".bind(1)", ".all()"),
+        ),
+        Language::Rust => (
+            ("run(|| ", ")"),
+            "for id in ids {",
+            "}",
+            "sqlx::query(\"SELECT 1\").fetch_one(&pool)",
+            "sqlx::query(\"DELETE FROM t\").fetch_one(&pool)",
+            "for row in sqlx::query(\"SELECT 1\").fetch_all(&pool) { handle(row); }",
+            ("sqlx::query(\"SELECT 1\")", ".bind(1)", ".fetch_all(&pool)"),
+        ),
+    };
+    let deep_functions = format!("{}{read};{}", wrap.0.repeat(12), wrap.1.repeat(12));
+    let deep_loops = format!("{}{write};{}", open_loop.repeat(12), close_loop.repeat(12));
+    let long_chain = format!("{}{}{};", chain.0, chain.1.repeat(30), chain.2);
+    let mut lines = String::new();
+    for _ in 0..10 {
+        for line in [&deep_functions, &deep_loops, header, &long_chain] {
+            writeln!(lines, "        {line}").unwrap();
+        }
+    }
+    if flagged {
+        let iterating = match language {
+            Language::Java => "ids.forEach(id -> jdbc.queryForList(\"SELECT 1\"));",
+            Language::CSharp => "ids.ForEach(id => conn.Query(\"SELECT 1\"));",
+            Language::Rust => {
+                "ids.iter().for_each(|id| { sqlx::query(\"SELECT 1\").fetch_one(&pool); });"
+            }
+            _ => "ids.forEach((id) => pool.query(\"SELECT 1\"));",
+        };
+        for _ in 0..5 {
+            writeln!(lines, "        {open_loop} {read}; {close_loop}").unwrap();
+            writeln!(lines, "        {open_loop} {long_chain} {close_loop}").unwrap();
+            writeln!(lines, "        {iterating}").unwrap();
+        }
+    }
+    match language {
+        Language::Java => format!(
+            "class Libraries{index} {{\n    private final JdbcTemplate jdbc;\n    private final EntityManager em;\n    void walk(List<Long> ids) {{\n{lines}    }}\n}}\n\n"
+        ),
+        Language::CSharp => format!(
+            "class Libraries{index}(AppDbContext db)\n{{\n    void Walk(List<int> ids, IDbConnection conn)\n    {{\n{lines}    }}\n}}\n\n"
+        ),
+        Language::Rust => {
+            format!("fn libraries{index}(ids: &[i64], pool: &PgPool) {{\n{lines}}}\n\n")
+        }
+        _ => format!(
+            "export class Libraries{index} {{\n  walk(ids: number[], pool: Pool, db: Database) {{\n{lines}  }}\n}}\n\n"
         ),
     }
 }
@@ -944,6 +1049,7 @@ fn csharp_unit(index: usize, flagged: bool) -> String {
     text.push_str(&float_unit(Language::CSharp, index, flagged));
     text.push_str(&assertion_unit(Language::CSharp, index, flagged));
     text.push_str(&repository_unit(Language::CSharp, index, flagged));
+    text.push_str(&library_read_unit(Language::CSharp, index, flagged));
     write!(
         text,
         "class Step{index}\n{{\n    string Run(string path)\n    {{\n        var value = Compute({index});\n        Render(value, path);\n        Log(\"step {index}\");\n        try\n        {{\n            File.Delete(path);\n        }}\n        catch (IOException e)\n        {{\n            Handle(e);\n        }}\n        for (var attempt = 0; attempt < 3; attempt++)\n        {{\n            Retry(attempt);\n        }}\n        return value;\n    }}\n}}\n\n"

@@ -16,12 +16,20 @@
 # reference and its fingerprint is the reference.
 rule:
   all:
+    # The cheap checks come first, and the import gate of each library last: a gate looks at the
+    # whole file, and most calls in a file are not reads. A name that is not a read of any library
+    # stops at the shape, before the search for a loop.
     - kind: identifier
+    - inside:
+        field: name
+        kind: method_invocation
+    - matches: read-name
     - any:
-        - matches: jdbc-read
-        - matches: spring-jdbc-read
-        - matches: jpa-read
-        - matches: neo4j-read
+        - matches: jdbc-shape
+        - matches: spring-jdbc-shape
+        - matches: jpa-shape
+        - matches: neo4j-shape
+    - matches: in-a-loop
     - not:
         inside:
           field: name
@@ -29,7 +37,11 @@ rule:
           any:
             - matches: stub
             - matches: library-page-read
-    - matches: in-a-loop
+    - any:
+        - matches: jdbc-read
+        - matches: spring-jdbc-read
+        - matches: jpa-read
+        - matches: neo4j-read
 
 imported:
   # The name of a field whose type is named like a repository: `private final OrderRepository
@@ -194,12 +206,16 @@ utils:
   # --- Mark 2: the read calls of the database libraries. Each entry matches the name of a call,
   # which is the node a finding starts at, and looks at the call that holds it.
 
+  # The names of the read calls of every library: a check that is cheap, so that the checks that
+  # are not cheap run only on a call that could be a read.
+  read-name:
+    regex: '^(?:executeQuery|execute|query|queryForObject|queryForList|queryForMap|queryForRowSet|queryForStream|getResultList|getSingleResult|getSingleResultOrNull|getResultStream|find|run)$'
+
   # JDBC: `executeQuery`, and `execute` with a read text.
-  jdbc-read:
+  jdbc-shape:
     inside:
       field: name
       kind: method_invocation
-      matches: gate-jdbc
       any:
         - all:
             - has:
@@ -213,12 +229,16 @@ utils:
                 regex: '^execute$'
             - matches: first-argument-is-read-text
 
+  jdbc-read:
+    all:
+      - matches: jdbc-shape
+      - matches: gate-jdbc
+
   # Spring JDBC: the `query…` calls of a template or a client.
-  spring-jdbc-read:
+  spring-jdbc-shape:
     inside:
       field: name
       kind: method_invocation
-      matches: gate-spring-jdbc
       all:
         - has:
             field: name
@@ -226,12 +246,16 @@ utils:
         - not:
             matches: chain-has-write-text
 
+  spring-jdbc-read:
+    all:
+      - matches: spring-jdbc-shape
+      - matches: gate-spring-jdbc
+
   # JPA and Hibernate: the calls that run a query and bring rows back, and `find(<Type>.class, ..)`.
-  jpa-read:
+  jpa-shape:
     inside:
       field: name
       kind: method_invocation
-      matches: gate-jpa
       any:
         - all:
             - has:
@@ -249,13 +273,17 @@ utils:
                   nthChild: 1
                   kind: class_literal
 
+  jpa-read:
+    all:
+      - matches: jpa-shape
+      - matches: gate-jpa
+
   # The Neo4j driver: `run` with a read text, and `execute` on an `executableQuery(..)` chain with
   # a read text.
-  neo4j-read:
+  neo4j-shape:
     inside:
       field: name
       kind: method_invocation
-      matches: gate-neo4j-driver
       any:
         - all:
             - has:
@@ -275,6 +303,11 @@ utils:
                       field: name
                       regex: '^executableQuery$'
                   - matches: first-argument-is-read-text
+
+  neo4j-read:
+    all:
+      - matches: neo4j-shape
+      - matches: gate-neo4j-driver
 
   # A call whose first argument is a read text.
   first-argument-is-read-text:
@@ -325,7 +358,7 @@ utils:
           has:
             nthChild: 1
             kind: string_literal
-            regex: '(?i)\boffset\b|\bfetch\s+next\b|\blimit\s+(?:\?|\$\w|:\w|@\w)'
+            regex: '(?i-u)\boffset\b|\bfetch\s+next\b|\blimit\s+(?:\?|\$\w|:\w|@\w)'
 
   # --- The texts. A string literal of Java includes its quotes, and a text block its `"""`.
 
@@ -335,7 +368,7 @@ utils:
   # the end of the text.
   statement-text:
     kind: string_literal
-    regex: '^"+\s*\(?\s*(?i:select|with|insert|update|delete|merge|exec|execute|call|match|optional\s+match|create|unwind|return)(?:[\s(*\\"]|$)'
+    regex: '(?-u)^"+\s*\(?\s*(?i:select|with|insert|update|delete|merge|exec|execute|call|match|optional\s+match|create|unwind|return)(?:[\s(*\\"]|$)'
 
   # A read text starts with `SELECT`, `WITH`, `MATCH` or `OPTIONAL MATCH`, and holds none of the
   # write words `INSERT`, `UPDATE`, `DELETE`, `MERGE`, `CREATE`, `SET`, `REMOVE` or `DETACH` as
@@ -344,14 +377,14 @@ utils:
   read-text:
     kind: string_literal
     all:
-      - regex: '^"+\s*\(?\s*(?i:select|with|match|optional\s+match)(?:[\s(*\\"]|$)'
+      - regex: '(?-u)^"+\s*\(?\s*(?i:select|with|match|optional\s+match)(?:[\s(*\\"]|$)'
       - not:
-          regex: '(?i)\b(?:insert|delete|merge|create|set|remove|detach)\b'
+          regex: '(?i-u)\b(?:insert|delete|merge|create|set|remove|detach)\b'
       - not:
           all:
-            - regex: '(?i)\bupdate\b'
+            - regex: '(?i-u)\bupdate\b'
             - not:
-                regex: '(?i)\bfor\s+(?:no\s+key\s+)?update\b'
+                regex: '(?i-u)\bfor\s+(?:no\s+key\s+)?update\b'
 
   # A literal that holds a statement and is not a read text.
   write-text:

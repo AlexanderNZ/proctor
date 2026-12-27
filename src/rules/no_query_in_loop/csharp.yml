@@ -18,14 +18,25 @@
 # `Query<Order>`, is a `generic_name` node, and the finding starts at it.
 rule:
   all:
+    # The cheap checks come first, and the import gate of each library last: a gate looks at the
+    # whole file, and most calls in a file are not reads. A name that is not a read of any library
+    # stops at the shape, before the search for a loop.
     - any:
         - kind: identifier
         - kind: generic_name
+    - inside:
+        field: name
+        kind: member_access_expression
+        inside:
+          field: function
+          kind: invocation_expression
+    - matches: read-name
     - any:
-        - matches: ado-net-read
-        - matches: dapper-read
-        - matches: ef-core-read
-        - matches: neo4j-read
+        - matches: ado-net-shape
+        - matches: dapper-shape
+        - matches: ef-core-shape
+        - matches: neo4j-shape
+    - matches: in-a-loop
     - not:
         inside:
           field: name
@@ -34,7 +45,11 @@ rule:
             field: function
             kind: invocation_expression
             matches: library-page-read
-    - matches: in-a-loop
+    - any:
+        - matches: ado-net-read
+        - matches: dapper-read
+        - matches: ef-core-read
+        - matches: neo4j-read
 
 imported:
   names:
@@ -165,52 +180,69 @@ utils:
             regex: '^(ForEach|Select|SelectMany)$'
 
   # --- Mark 2: the read calls of the database libraries. Each entry matches the name of a method,
-  # which is the node a finding starts at, and looks at the call that holds it.
+  # which is the node a finding starts at, and looks at the call that holds it. The shape of a
+  # library's read is checked first, and its import gate after it.
+
+  # The names of the read calls of every library: a check that is cheap, so that the checks that
+  # are not cheap run only on a call that could be a read.
+  read-name:
+    regex: '^(?:Execute(?:Reader|Scalar)(?:Async)?|(?:Query|QueryFirst|QueryFirstOrDefault|QuerySingle|QuerySingleOrDefault|QueryMultiple|ExecuteScalar|ExecuteReader)(?:Async)?|ToListAsync|ToArrayAsync|ToDictionaryAsync|FirstAsync|FirstOrDefaultAsync|SingleAsync|SingleOrDefaultAsync|LastAsync|LastOrDefaultAsync|FindAsync|AnyAsync|AllAsync|CountAsync|LongCountAsync|SumAsync|MinAsync|MaxAsync|AverageAsync|LoadAsync|Run|RunAsync|ExecuteAsync)(?:<[\s\S]*>)?$'
 
   # ADO.NET: the calls that run a command and bring rows back. The text of the command is given
   # when the command is made, so it is in the chain only when the call is chained to `new ..Command(..)`.
+  ado-net-shape:
+    all:
+      - regex: '^Execute(?:Reader|Scalar)(?:Async)?$'
+      - inside:
+          field: name
+          kind: member_access_expression
+          inside:
+            field: function
+            kind: invocation_expression
+            not:
+              matches: chain-has-write-text
   ado-net-read:
-    regex: '^Execute(?:Reader|Scalar)(?:Async)?$'
-    matches: gate-ado-net
-    inside:
-      field: name
-      kind: member_access_expression
-      inside:
-        field: function
-        kind: invocation_expression
-        not:
-          matches: chain-has-write-text
+    all:
+      - matches: ado-net-shape
+      - matches: gate-ado-net
 
   # Dapper: `Query…`, `ExecuteScalar…` and `ExecuteReader…`, with `Async` and with a type argument.
+  dapper-shape:
+    all:
+      - regex: '^(?:Query|QueryFirst|QueryFirstOrDefault|QuerySingle|QuerySingleOrDefault|QueryMultiple|ExecuteScalar|ExecuteReader)(?:Async)?(?:<[\s\S]*>)?$'
+      - inside:
+          field: name
+          kind: member_access_expression
+          inside:
+            field: function
+            kind: invocation_expression
+            not:
+              matches: chain-has-write-text
   dapper-read:
-    regex: '^(?:Query|QueryFirst|QueryFirstOrDefault|QuerySingle|QuerySingleOrDefault|QueryMultiple|ExecuteScalar|ExecuteReader)(?:Async)?(?:<[\s\S]*>)?$'
-    matches: gate-dapper
-    inside:
-      field: name
-      kind: member_access_expression
-      inside:
-        field: function
-        kind: invocation_expression
-        not:
-          matches: chain-has-write-text
+    all:
+      - matches: dapper-shape
+      - matches: gate-dapper
 
   # EF Core: the calls that run a query and bring rows back.
+  ef-core-shape:
+    all:
+      - regex: '^(?:ToListAsync|ToArrayAsync|ToDictionaryAsync|FirstAsync|FirstOrDefaultAsync|SingleAsync|SingleOrDefaultAsync|LastAsync|LastOrDefaultAsync|FindAsync|AnyAsync|AllAsync|CountAsync|LongCountAsync|SumAsync|MinAsync|MaxAsync|AverageAsync|LoadAsync)(?:<[\s\S]*>)?$'
+      - inside:
+          field: name
+          kind: member_access_expression
+          inside:
+            field: function
+            kind: invocation_expression
+            not:
+              matches: chain-has-write-text
   ef-core-read:
-    regex: '^(?:ToListAsync|ToArrayAsync|ToDictionaryAsync|FirstAsync|FirstOrDefaultAsync|SingleAsync|SingleOrDefaultAsync|LastAsync|LastOrDefaultAsync|FindAsync|AnyAsync|AllAsync|CountAsync|LongCountAsync|SumAsync|MinAsync|MaxAsync|AverageAsync|LoadAsync)(?:<[\s\S]*>)?$'
-    matches: gate-ef-core
-    inside:
-      field: name
-      kind: member_access_expression
-      inside:
-        field: function
-        kind: invocation_expression
-        not:
-          matches: chain-has-write-text
+    all:
+      - matches: ef-core-shape
+      - matches: gate-ef-core
 
   # The Neo4j driver: `Run` and `RunAsync` with a read text, and `ExecuteAsync` on an
   # `ExecutableQuery(..)` chain with a read text.
-  neo4j-read:
-    matches: gate-neo4j-driver
+  neo4j-shape:
     inside:
       field: name
       kind: member_access_expression
@@ -242,6 +274,10 @@ utils:
                           field: name
                           regex: '^ExecutableQuery$'
                     - matches: first-argument-is-read-text
+  neo4j-read:
+    all:
+      - matches: neo4j-shape
+      - matches: gate-neo4j-driver
 
   # A call whose first argument is a read text.
   first-argument-is-read-text:
@@ -308,7 +344,7 @@ utils:
                     - kind: verbatim_string_literal
                     - kind: raw_string_literal
                     - kind: interpolated_string_expression
-                  regex: '(?i)\boffset\b|\bfetch\s+next\b|\blimit\s+(?:\?|\$\w|:\w|@\w)'
+                  regex: '(?i-u)\boffset\b|\bfetch\s+next\b|\blimit\s+(?:\?|\$\w|:\w|@\w)'
 
   # --- The texts. A string literal of C# includes its quotes and its prefix (`@`, `$`, `$@`).
 
@@ -322,7 +358,7 @@ utils:
       - kind: verbatim_string_literal
       - kind: raw_string_literal
       - kind: interpolated_string_expression
-    regex: '^[$@]{0,2}"+\s*\(?\s*(?i:select|with|insert|update|delete|merge|exec|execute|call|match|optional\s+match|create|unwind|return)(?:[\s(*\\"]|$)'
+    regex: '(?-u)^[$@]{0,2}"+\s*\(?\s*(?i:select|with|insert|update|delete|merge|exec|execute|call|match|optional\s+match|create|unwind|return)(?:[\s(*\\"]|$)'
 
   # A read text starts with `SELECT`, `WITH`, `MATCH` or `OPTIONAL MATCH`, and holds none of the
   # write words `INSERT`, `UPDATE`, `DELETE`, `MERGE`, `CREATE`, `SET`, `REMOVE` or `DETACH` as
@@ -335,14 +371,14 @@ utils:
       - kind: raw_string_literal
       - kind: interpolated_string_expression
     all:
-      - regex: '^[$@]{0,2}"+\s*\(?\s*(?i:select|with|match|optional\s+match)(?:[\s(*\\"]|$)'
+      - regex: '(?-u)^[$@]{0,2}"+\s*\(?\s*(?i:select|with|match|optional\s+match)(?:[\s(*\\"]|$)'
       - not:
-          regex: '(?i)\b(?:insert|delete|merge|create|set|remove|detach)\b'
+          regex: '(?i-u)\b(?:insert|delete|merge|create|set|remove|detach)\b'
       - not:
           all:
-            - regex: '(?i)\bupdate\b'
+            - regex: '(?i-u)\bupdate\b'
             - not:
-                regex: '(?i)\bfor\s+(?:no\s+key\s+)?update\b'
+                regex: '(?i-u)\bfor\s+(?:no\s+key\s+)?update\b'
 
   # A literal that holds a statement and is not a read text.
   write-text:

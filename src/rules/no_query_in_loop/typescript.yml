@@ -16,13 +16,18 @@
 # (`OffendingCode::EnclosingCall`).
 rule:
   all:
+    # The cheap checks come first, and the import gate of each library last: a gate looks at the
+    # whole file, and most calls in a file are not reads. A name that is not a read of any library
+    # stops at the shape, before the search for a loop.
     - kind: property_identifier
+    - matches: read-name
     - any:
-        - matches: text-read
-        - matches: sqlite-read
-        - matches: prisma-model-read
-        - matches: typeorm-read
-        - matches: sequelize-read
+        - matches: text-read-shape
+        - matches: sqlite-shape
+        - matches: prisma-model-shape
+        - matches: typeorm-shape
+        - matches: sequelize-shape
+    - matches: in-a-loop
     - not:
         inside:
           field: property
@@ -34,7 +39,12 @@ rule:
               - matches: stub
               - matches: page-read
               - matches: library-page-read
-    - matches: in-a-loop
+    - any:
+        - matches: text-read
+        - matches: sqlite-read
+        - matches: prisma-model-read
+        - matches: typeorm-read
+        - matches: sequelize-read
 
 imported:
   names:
@@ -181,47 +191,57 @@ utils:
             regex: '^(forEach|map|flatMap)$'
 
   # --- Mark 2: the read calls of the database libraries. Each entry matches the name of a method,
-  # which is the node a finding starts at, and looks at the call that holds it. A gate is used on
-  # the name, so the `prisma` qualifier of its gate reads the call that holds the name.
+  # which is the node a finding starts at, and looks at the call that holds it. The shape of a
+  # library's read is checked first, and its import gate after it. A gate is used on the name, so
+  # the `prisma` qualifier of its gate reads the call that holds the name.
+
+  # The names of the read calls of every library: a check that is cheap, so that the checks that
+  # are not cheap run only on a call that could be a read.
+  read-name:
+    regex: '^(?:query|execute|raw|run|executeQuery|\$queryRawUnsafe|get|all|iterate|findUnique|findUniqueOrThrow|findFirst|findFirstOrThrow|findMany|count|aggregate|groupBy|findOne|findOneBy|findOneOrFail|findOneByOrFail|findBy|findAndCount|findAndCountBy|countBy|getOne|getMany|getRawOne|getRawMany|getManyAndCount|findAll|findByPk|findAndCountAll)$'
 
   # A read with a read text: `pg`, `mysql2`, `knex`, TypeORM, Sequelize, `neo4j-driver` and
   # Prisma's `$queryRawUnsafe`.
+  text-read-shape:
+    all:
+      - regex: '^(?:query|execute|raw|run|executeQuery|\$queryRawUnsafe)$'
+      - inside:
+          field: property
+          kind: member_expression
+          inside:
+            field: function
+            kind: call_expression
+            matches: first-argument-is-read-text
   text-read:
-    inside:
-      field: property
-      kind: member_expression
-      inside:
-        field: function
-        kind: call_expression
-        matches: first-argument-is-read-text
-    any:
-      - all:
-          - regex: '^query$'
-          - matches: gate-pg
-      - all:
-          - regex: '^(query|execute)$'
-          - matches: gate-mysql2
-      - all:
-          - regex: '^raw$'
-          - matches: gate-knex
-      - all:
-          - regex: '^query$'
-          - matches: gate-typeorm
-      - all:
-          - regex: '^query$'
-          - matches: gate-sequelize
-      - all:
-          - regex: '^(run|executeQuery)$'
-          - matches: gate-neo4j-driver
-      - all:
-          - regex: '^\$queryRawUnsafe$'
-          - matches: gate-prisma
+    all:
+      - matches: text-read-shape
+      - any:
+          - all:
+              - regex: '^query$'
+              - matches: gate-pg
+          - all:
+              - regex: '^(query|execute)$'
+              - matches: gate-mysql2
+          - all:
+              - regex: '^raw$'
+              - matches: gate-knex
+          - all:
+              - regex: '^query$'
+              - matches: gate-typeorm
+          - all:
+              - regex: '^query$'
+              - matches: gate-sequelize
+          - all:
+              - regex: '^(run|executeQuery)$'
+              - matches: gate-neo4j-driver
+          - all:
+              - regex: '^\$queryRawUnsafe$'
+              - matches: gate-prisma
 
   # `better-sqlite3`: `get`, `all` and `iterate` on a `prepare(..)` call in the same chain.
-  sqlite-read:
+  sqlite-shape:
     all:
-      - regex: '^(get|all|iterate)$'
-      - matches: gate-better-sqlite3
+      - regex: '^(?:get|all|iterate)$'
       - inside:
           field: property
           kind: member_expression
@@ -235,6 +255,10 @@ utils:
                   matches: prepare-call
               - not:
                   matches: chain-has-write-text
+  sqlite-read:
+    all:
+      - matches: sqlite-shape
+      - matches: gate-better-sqlite3
   prepare-call:
     kind: call_expression
     has:
@@ -246,41 +270,47 @@ utils:
 
   # Prisma: the read methods of a model, `<client>.<model>.<method>(..)`. The object of the method
   # is a member, so `Object.groupBy(..)` and `_.groupBy(..)` are not model reads.
+  prisma-model-shape:
+    all:
+      - regex: '^(?:findUnique|findUniqueOrThrow|findFirst|findFirstOrThrow|findMany|count|aggregate|groupBy)$'
+      - inside:
+          field: property
+          kind: member_expression
+          all:
+            - has:
+                field: object
+                kind: member_expression
+            - inside:
+                field: function
+                kind: call_expression
+                not:
+                  matches: chain-has-write-text
   prisma-model-read:
     all:
-      - regex: '^(findUnique|findUniqueOrThrow|findFirst|findFirstOrThrow|findMany|count|aggregate|groupBy)$'
+      - matches: prisma-model-shape
       - matches: gate-prisma
-      - inside:
-          field: property
-          kind: member_expression
-          has:
-            field: object
-            kind: member_expression
-          inside:
-            field: function
-            kind: call_expression
-            not:
-              matches: chain-has-write-text
 
   # TypeORM: the finders and the query builder's getters.
+  typeorm-shape:
+    all:
+      - regex: '^(?:findOne|findOneBy|findOneOrFail|findOneByOrFail|findBy|findAndCount|findAndCountBy|countBy|getOne|getMany|getRawOne|getRawMany|getManyAndCount)$'
+      - inside:
+          field: property
+          kind: member_expression
+          inside:
+            field: function
+            kind: call_expression
+            not:
+              matches: chain-has-write-text
   typeorm-read:
     all:
-      - regex: '^(findOne|findOneBy|findOneOrFail|findOneByOrFail|findBy|findAndCount|findAndCountBy|countBy|getOne|getMany|getRawOne|getRawMany|getManyAndCount)$'
+      - matches: typeorm-shape
       - matches: gate-typeorm
-      - inside:
-          field: property
-          kind: member_expression
-          inside:
-            field: function
-            kind: call_expression
-            not:
-              matches: chain-has-write-text
 
   # Sequelize: the finders of a model.
-  sequelize-read:
+  sequelize-shape:
     all:
-      - regex: '^(findAll|findOne|findByPk|findAndCountAll)$'
-      - matches: gate-sequelize
+      - regex: '^(?:findAll|findOne|findByPk|findAndCountAll)$'
       - inside:
           field: property
           kind: member_expression
@@ -289,6 +319,10 @@ utils:
             kind: call_expression
             not:
               matches: chain-has-write-text
+  sequelize-read:
+    all:
+      - matches: sequelize-shape
+      - matches: gate-sequelize
 
   # A call whose first argument is a read text.
   first-argument-is-read-text:
@@ -342,7 +376,7 @@ utils:
             any:
               - kind: string
               - kind: template_string
-            regex: '(?i)\boffset\b|\bfetch\s+next\b|\blimit\s+(?:\?|\$\w|:\w|@\w)'
+            regex: '(?i-u)\boffset\b|\bfetch\s+next\b|\blimit\s+(?:\?|\$\w|:\w|@\w)'
 
   # --- The texts. A string literal and a template literal include their quotes.
 
@@ -354,7 +388,7 @@ utils:
     any:
       - kind: string
       - kind: template_string
-    regex: '^["''`]\s*\(?\s*(?i:select|with|insert|update|delete|merge|exec|execute|call|match|optional\s+match|create|unwind|return)(?:[\s(*\\"''`]|$)'
+    regex: '(?-u)^["''`]\s*\(?\s*(?i:select|with|insert|update|delete|merge|exec|execute|call|match|optional\s+match|create|unwind|return)(?:[\s(*\\"''`]|$)'
 
   # A read text starts with `SELECT`, `WITH`, `MATCH` or `OPTIONAL MATCH`, and holds none of the
   # write words `INSERT`, `UPDATE`, `DELETE`, `MERGE`, `CREATE`, `SET`, `REMOVE` or `DETACH` as
@@ -365,14 +399,14 @@ utils:
       - kind: string
       - kind: template_string
     all:
-      - regex: '^["''`]\s*\(?\s*(?i:select|with|match|optional\s+match)(?:[\s(*\\"''`]|$)'
+      - regex: '(?-u)^["''`]\s*\(?\s*(?i:select|with|match|optional\s+match)(?:[\s(*\\"''`]|$)'
       - not:
-          regex: '(?i)\b(?:insert|delete|merge|create|set|remove|detach)\b'
+          regex: '(?i-u)\b(?:insert|delete|merge|create|set|remove|detach)\b'
       - not:
           all:
-            - regex: '(?i)\bupdate\b'
+            - regex: '(?i-u)\bupdate\b'
             - not:
-                regex: '(?i)\bfor\s+(?:no\s+key\s+)?update\b'
+                regex: '(?i-u)\bfor\s+(?:no\s+key\s+)?update\b'
 
   # A literal that holds a statement and is not a read text.
   write-text:

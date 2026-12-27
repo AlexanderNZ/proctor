@@ -15,7 +15,11 @@
 # fingerprint holds the whole call (`OffendingCode::EnclosingCall`).
 rule:
   all:
+    # The cheap checks come first, and the import gate of each library last: a gate looks at the
+    # whole file, and most calls in a file are not reads. A name that is not a read of any library
+    # stops at the shape, before the search for a loop.
     - kind: field_identifier
+    - matches: read-name
     # `pool.fetch_one(..)`
     - inside:
         field: field
@@ -23,61 +27,96 @@ rule:
         inside:
           field: function
           kind: call_expression
-          matches: read-call
+          matches: read-shape
     - matches: in-a-loop
+    - inside:
+        field: field
+        kind: field_expression
+        inside:
+          field: function
+          kind: call_expression
+          matches: read-call
 
 utils:
   # --- The read calls of the database libraries. Each entry is a call that holds the read.
 
+  # The names of the read calls of every library: a check that is cheap, so that the checks that
+  # are not cheap run only on a call that could be a read.
+  read-name:
+    regex: '^(?:fetch_one|fetch_all|fetch_optional|fetch|query|query_one|query_opt|query_raw|query_row|query_map|query_and_then|load|get_result|get_results|first|execute|run)$'
+
+  # The call that holds a read, by its shape: the name and the text of the chain, with no import.
+  read-shape:
+    all:
+      - any:
+          - matches: sqlx-shape
+          - matches: postgres-shape
+          - matches: rusqlite-shape
+          - matches: diesel-shape
+          - matches: neo4rs-shape
+      - not:
+          matches: library-page-read
+
+  # The call that holds a read: its shape, and the import of its library.
   read-call:
     all:
+      - matches: read-shape
       - any:
           - matches: sqlx-read
           - matches: postgres-read
           - matches: rusqlite-read
           - matches: diesel-read
           - matches: neo4rs-read
-      - not:
-          matches: library-page-read
 
   # sqlx: the calls that run a query and bring rows back.
+  sqlx-shape:
+    all:
+      - has:
+          field: function
+          regex: '(?-u)(?:^|[.:])\s*(?:fetch_one|fetch_all|fetch_optional|fetch)$'
+      - not:
+          matches: chain-has-write-text
+
   sqlx-read:
     all:
-      - has:
-          field: function
-          regex: '(?:^|[.:])\s*(?:fetch_one|fetch_all|fetch_optional|fetch)$'
+      - matches: sqlx-shape
       - matches: gate-sqlx
-      - not:
-          matches: chain-has-write-text
 
   # `postgres` and `tokio_postgres`: the `query…` calls of a client.
-  postgres-read:
+  postgres-shape:
     all:
       - has:
           field: function
-          regex: '(?:^|[.:])\s*(?:query|query_one|query_opt|query_raw)$'
-      - matches: gate-postgres
+          regex: '(?-u)(?:^|[.:])\s*(?:query|query_one|query_opt|query_raw)$'
       - not:
           matches: chain-has-write-text
 
+  postgres-read:
+    all:
+      - matches: postgres-shape
+      - matches: gate-postgres
+
   # rusqlite: the calls that run a statement and bring rows back.
-  rusqlite-read:
+  rusqlite-shape:
     all:
       - has:
           field: function
-          regex: '(?:^|[.:])\s*(?:query_row|query_map|query_and_then)$'
-      - matches: gate-rusqlite
+          regex: '(?-u)(?:^|[.:])\s*(?:query_row|query_map|query_and_then)$'
       - not:
           matches: chain-has-write-text
+
+  rusqlite-read:
+    all:
+      - matches: rusqlite-shape
+      - matches: gate-rusqlite
 
   # Diesel: `load`, `get_result`, `get_results` and `first`, each with one argument that is not an
   # `Ordering::…` path, so `AtomicUsize::load(Ordering::SeqCst)` is not a read.
-  diesel-read:
+  diesel-shape:
     all:
       - has:
           field: function
-          regex: '(?:^|[.:])\s*(?:load|get_result|get_results|first)$'
-      - matches: gate-diesel
+          regex: '(?-u)(?:^|[.:])\s*(?:load|get_result|get_results|first)$'
       - has:
           field: arguments
           all:
@@ -93,13 +132,17 @@ utils:
       - not:
           matches: chain-has-write-text
 
+  diesel-read:
+    all:
+      - matches: diesel-shape
+      - matches: gate-diesel
+
   # neo4rs: `execute` and `run` whose argument is a `query(..)` call with a read text.
-  neo4rs-read:
+  neo4rs-shape:
     all:
       - has:
           field: function
-          regex: '(?:^|[.:])\s*(?:execute|run)$'
-      - matches: gate-neo4rs
+          regex: '(?-u)(?:^|[.:])\s*(?:execute|run)$'
       - has:
           field: arguments
           has:
@@ -120,6 +163,11 @@ utils:
           field: function
           regex: '(?:^|::)query$'
       - matches: first-argument-is-read-text
+
+  neo4rs-read:
+    all:
+      - matches: neo4rs-shape
+      - matches: gate-neo4rs
 
   # A call whose first argument is a read text.
   first-argument-is-read-text:
@@ -173,7 +221,7 @@ utils:
             any:
               - kind: string_literal
               - kind: raw_string_literal
-            regex: '(?i)\boffset\b|\bfetch\s+next\b|\blimit\s+(?:\?|\$\w|:\w|@\w)'
+            regex: '(?i-u)\boffset\b|\bfetch\s+next\b|\blimit\s+(?:\?|\$\w|:\w|@\w)'
 
   # --- The texts. A string literal of Rust includes its quotes, and a raw string its `r#"`.
 
@@ -185,7 +233,7 @@ utils:
     any:
       - kind: string_literal
       - kind: raw_string_literal
-    regex: '^(?:r#*)?"\s*\(?\s*(?i:select|with|insert|update|delete|merge|exec|execute|call|match|optional\s+match|create|unwind|return)(?:[\s(*\\"]|$)'
+    regex: '(?-u)^(?:r#*)?"\s*\(?\s*(?i:select|with|insert|update|delete|merge|exec|execute|call|match|optional\s+match|create|unwind|return)(?:[\s(*\\"]|$)'
 
   # A read text starts with `SELECT`, `WITH`, `MATCH` or `OPTIONAL MATCH`, and holds none of the
   # write words `INSERT`, `UPDATE`, `DELETE`, `MERGE`, `CREATE`, `SET`, `REMOVE` or `DETACH` as
@@ -196,14 +244,14 @@ utils:
       - kind: string_literal
       - kind: raw_string_literal
     all:
-      - regex: '^(?:r#*)?"\s*\(?\s*(?i:select|with|match|optional\s+match)(?:[\s(*\\"]|$)'
+      - regex: '(?-u)^(?:r#*)?"\s*\(?\s*(?i:select|with|match|optional\s+match)(?:[\s(*\\"]|$)'
       - not:
-          regex: '(?i)\b(?:insert|delete|merge|create|set|remove|detach)\b'
+          regex: '(?i-u)\b(?:insert|delete|merge|create|set|remove|detach)\b'
       - not:
           all:
-            - regex: '(?i)\bupdate\b'
+            - regex: '(?i-u)\bupdate\b'
             - not:
-                regex: '(?i)\bfor\s+(?:no\s+key\s+)?update\b'
+                regex: '(?i-u)\bfor\s+(?:no\s+key\s+)?update\b'
 
   # A literal that holds a statement and is not a read text.
   write-text:
