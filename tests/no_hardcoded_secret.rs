@@ -611,7 +611,7 @@ fn the_log_jsonl_and_sarif_hold_a_hash_of_the_value_and_never_the_value() {
     let repo = Repo::with_core_reviewed(15, "");
     repo.track(
         "src/lib.rs",
-        "const DB_PASSWORD: &str = \"kx4m9vpw2ztq\";\n",
+        "const DB_PASSWORD: &str = \"cccc3333dddd4444\";\n",
     );
 
     let printed = repo.check(&[]);
@@ -622,22 +622,22 @@ fn the_log_jsonl_and_sarif_hold_a_hash_of_the_value_and_never_the_value() {
     assert_eq!(printed.status.code(), Some(0));
     assert_eq!(stdout(&jsonl).lines().count(), 1, "{}", stdout(&jsonl));
     assert!(
-        !stdout(&jsonl).contains("kx4m9vpw2ztq"),
+        !stdout(&jsonl).contains("cccc3333dddd4444"),
         "{}",
         stdout(&jsonl)
     );
     assert!(
-        !stdout(&sarif).contains("kx4m9vpw2ztq"),
+        !stdout(&sarif).contains("cccc3333dddd4444"),
         "{}",
         stdout(&sarif)
     );
     let logged = repo.logged_findings();
     assert_ne!(logged.len(), 0);
     for finding in &logged {
-        assert!(!finding.to_string().contains("kx4m9vpw2ztq"), "{finding}");
+        assert!(!finding.to_string().contains("cccc3333dddd4444"), "{finding}");
     }
     // `full` quotes the line, as for every rule, so it shows the value.
-    assert!(stdout(&full).contains("kx4m9vpw2ztq"), "{}", stdout(&full));
+    assert!(stdout(&full).contains("cccc3333dddd4444"), "{}", stdout(&full));
 }
 
 #[test]
@@ -941,7 +941,7 @@ fn the_log_jsonl_and_sarif_hold_a_hash_of_a_pem_or_a_header_and_never_the_value(
     let repo = Repo::with_core_reviewed(15, "");
     repo.track(
         "src/lib.rs",
-        "const PEM: &str = \"-----BEGIN PRIVATE KEY-----\\nkx4m9vpw2ztq\\n-----END PRIVATE KEY-----\\n\";\nconst HEADER: &str = \"Bearer kx4m9vpw2ztq8dj3\";\n",
+        "const PEM: &str = \"-----BEGIN PRIVATE KEY-----\\ncccc3333dddd4444\\n-----END PRIVATE KEY-----\\n\";\nconst HEADER: &str = \"Bearer cccc3333dddd4444\";\n",
     );
 
     let jsonl = repo.check(&["--include-report-only", "--format", "jsonl"]);
@@ -949,13 +949,13 @@ fn the_log_jsonl_and_sarif_hold_a_hash_of_a_pem_or_a_header_and_never_the_value(
 
     assert_eq!(stdout(&jsonl).lines().count(), 2, "{}", stdout(&jsonl));
     for output in [stdout(&jsonl), stdout(&sarif)] {
-        assert!(!output.contains("kx4m9vpw2ztq"), "{output}");
+        assert!(!output.contains("cccc3333dddd4444"), "{output}");
     }
     let logged = repo.logged_findings();
     // Two findings in each of the two runs.
     assert_eq!(logged.len(), 4);
     for finding in &logged {
-        assert!(!finding.to_string().contains("kx4m9vpw2ztq"), "{finding}");
+        assert!(!finding.to_string().contains("cccc3333dddd4444"), "{finding}");
     }
 }
 

@@ -236,7 +236,7 @@ fn documented() -> Header {
 }
 
 fn documented_many() -> Header {
-    Header { name: "Authorization", examples: "Basic dXNlcjpwYXNzMTIzNDU2Nzg=" }
+    Header { name: "Authorization", examples: "Basic aaaa1111bbbb2222==" }
 }
 
 // The attribute of an API documentation macro, with `example = ".."`.

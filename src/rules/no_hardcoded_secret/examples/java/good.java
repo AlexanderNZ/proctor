@@ -168,7 +168,7 @@ public class Good {
     void documented() {
     }
 
-    @Parameter(name = "Authorization", examples = {"Bearer aaaa1111bbbb2222", "Basic dXNlcjpwYXNzMTIzNDU2Nzg="})
+    @Parameter(name = "Authorization", examples = {"Bearer aaaa1111bbbb2222", "Basic aaaa1111bbbb2222=="})
     void documentedMany() {
     }
 }

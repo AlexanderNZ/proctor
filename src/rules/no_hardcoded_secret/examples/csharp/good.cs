@@ -175,6 +175,6 @@ public class Good
     void Documented()
     {
         Describe(example: "Bearer aaaa1111bbbb2222");
-        Describe(examples: "Basic dXNlcjpwYXNzMTIzNDU2Nzg=");
+        Describe(examples: "Basic aaaa1111bbbb2222==");
     }
 }

@@ -86,7 +86,7 @@ S1 has three forms, all decided now, because a form added later reaches the rule
 |---|---|
 | Java | a field, a constant or a local (`variable_declarator`); an assignment, also to `this.x` or `config.x`; an annotation element (`@DataSourceDefinition(password = "…")`); a setter `setX("…")` with one argument |
 | C# | a field, a constant or a local (`variable_declarator`); a property initialiser (`{ get; set; } = "…"`); an assignment, also inside an object initialiser (`new Options { ApiKey = "…" }`); a named argument (`password: "…"`); an attribute argument (`Password = "…"`); a parameter default; a setter `SetX("…")` with one argument |
-| TypeScript and TSX | a `const`, `let` or `var`; a class field; an assignment, also to a member; an object literal key, a name or a string (`{ apiKey: "…" }`, `{ "api-key": "…" }`); a parameter default; a JSX attribute (`<Map apiKey="…" />`); a setter `setX("…")` with one argument |
+| TypeScript and TSX | a `const`, `let` or `var`; a class field; an assignment, also to a member, and `\|\|=` and `??=` (ticket 2a); an object literal key, a name or a string (`{ apiKey: "…" }`, `{ "api-key": "…" }`); a parameter default, and a default in a destructuring pattern (`reconnect({ secret = "…" } = {})`, ticket 2a); a JSX attribute (`<Map apiKey="…" />`, and `apiKey={"…"}`, ticket 2a); a setter `setX("…")` with one argument |
 | Rust | a `let`, a `const` or a `static`; a struct field in a struct expression (`Config { password: "…".into() }`); an assignment, also to a field; a setter `set_x("…")` with one argument |
 
 For a member (`this.password`, `config.db.password`), the name is the last part.
@@ -347,6 +347,7 @@ The book names none. It keeps assertions for conditions that should never happen
 **False alarms, named:**
 
 - **An assignment to a local that only the same assertion reads,** such as `assert (n = parts.length) > 0 : n;`. Removing it changes nothing. The answer is the book's fix anyway: it costs one line, and the next person can't make it matter.
+- **An assignment in a C# object initializer,** such as `Debug.Assert(new Order { Id = 1 }.Id == 1)` (ticket 5). The C# grammar gives `Id = 1` as an `assignment_expression`, so the pattern reads it as one. It sets a new object, so it changes no state that the program keeps, but a setter can do work. The answer is the book's fix: build the object on its own line.
 
 **Missed, by design:**
 

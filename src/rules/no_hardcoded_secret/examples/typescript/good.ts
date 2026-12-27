@@ -161,5 +161,5 @@ const basicWord = "Basically aaaa1111bbbb2222";
 // An `example` or `examples` key documents a sample header, as in an OpenAPI decorator.
 @ApiHeader({ name: "Authorization", example: 'Bearer aaaa1111bbbb2222' })
 class Documented {}
-const documented = { name: "Authorization", examples: ["Bearer aaaa1111bbbb2222", "Basic dXNlcjpwYXNzMTIzNDU2Nzg="] };
+const documented = { name: "Authorization", examples: ["Bearer aaaa1111bbbb2222", "Basic aaaa1111bbbb2222=="] };
 const quotedKey = { "example": "Bearer aaaa1111bbbb2222" };

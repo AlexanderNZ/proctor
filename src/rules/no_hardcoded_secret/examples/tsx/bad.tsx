@@ -17,7 +17,7 @@ const privateKey = "aaaa1111bbbb2222"; // proctor: expect
 const stripeSecretKey = "aaaa1111bbbb2222"; // proctor: expect
 const signing_key = "aaaa1111bbbb2222"; // proctor: expect
 const encryptionKey = "aaaa1111bbbb2222"; // proctor: expect
-const hexSecret = "9f86d081884c7d659a2feaa0c55ad015"; // proctor: expect
+const hexSecret = "0a0a0a0a1b1b1b1b"; // proctor: expect
 const templateToken = `aaaa1111bbbb2222`; // proctor: expect
 
 class Client {
@@ -87,7 +87,7 @@ export const Maps = () => (
 const pem = "-----BEGIN PRIVATE KEY-----\naaaa1111bbbb2222\n-----END PRIVATE KEY-----\n"; // proctor: expect
 const ec = `-----BEGIN EC PRIVATE KEY-----\naaaa1111bbbb2222\n-----END EC PRIVATE KEY-----\n`; // proctor: expect
 const authorization = "Bearer aaaa1111bbbb2222"; // proctor: expect
-const basic = 'Basic dXNlcjpwYXNzMTIzNDU2Nzg='; // proctor: expect
+const basic = 'Basic aaaa1111bbbb2222=='; // proctor: expect
 export const Requests = () => (
     <Fetch
         pem="-----BEGIN PRIVATE KEY-----\naaaa1111bbbb2222\n-----END PRIVATE KEY-----\n" // proctor: expect

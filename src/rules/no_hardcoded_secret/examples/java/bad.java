@@ -20,7 +20,7 @@ public class Bad {
     String signing_key = "aaaa1111bbbb2222"; // proctor: expect
     String encryption_key = "aaaa1111bbbb2222"; // proctor: expect
     String signing_key_2 = null, API_KEY = "aaaa1111bbbb2222"; // proctor: expect
-    String hexSecret = "9f86d081884c7d659a2feaa0c55ad015"; // proctor: expect
+    String hexSecret = "0a0a0a0a1b1b1b1b"; // proctor: expect
 
     void declarations() {
         String secret = "aaaa1111bbbb2222"; // proctor: expect
@@ -82,7 +82,7 @@ public class Bad {
     String authorization = "Bearer aaaa1111bbbb2222"; // proctor: expect
     String lowerCase = "bearer aaaa1111bbbb2222"; // proctor: expect
     String upperCase = "BEARER aaaa1111bbbb2222"; // proctor: expect
-    String basic = "Basic dXNlcjpwYXNzMTIzNDU2Nzg="; // proctor: expect
+    String basic = "Basic aaaa1111bbbb2222=="; // proctor: expect
     String dotted = "Bearer aaaa1111.bbbb2222-cccc3333~dddd+eeee/ffff="; // proctor: expect
     String exactly16 = "Bearer aaaaaaaaaaaaaaa1"; // proctor: expect
 

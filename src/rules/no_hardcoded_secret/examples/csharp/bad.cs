@@ -20,7 +20,7 @@ public class Bad
     string stripeSecretKey = "aaaa1111bbbb2222"; // proctor: expect
     string signing_key = "aaaa1111bbbb2222"; // proctor: expect
     string encryptionKey = "aaaa1111bbbb2222"; // proctor: expect
-    string hexSecret = "9f86d081884c7d659a2feaa0c55ad015"; // proctor: expect
+    string hexSecret = "0a0a0a0a1b1b1b1b"; // proctor: expect
 
     // A property initialiser.
     public string ApiKey { get; set; } = "aaaa1111bbbb2222"; // proctor: expect
@@ -104,7 +104,7 @@ public class Bad
     string authorization = "Bearer aaaa1111bbbb2222"; // proctor: expect
     string lowerCase = "bearer aaaa1111bbbb2222"; // proctor: expect
     string upperCase = "BEARER aaaa1111bbbb2222"; // proctor: expect
-    string basic = "Basic dXNlcjpwYXNzMTIzNDU2Nzg="; // proctor: expect
+    string basic = "Basic aaaa1111bbbb2222=="; // proctor: expect
     string dotted = "Bearer aaaa1111.bbbb2222-cccc3333~dddd+eeee/ffff="; // proctor: expect
     string exactly16 = "Bearer aaaaaaaaaaaaaaa1"; // proctor: expect
     string verbatimHeader = @"Bearer aaaa1111bbbb2222"; // proctor: expect

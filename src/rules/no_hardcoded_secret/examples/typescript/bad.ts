@@ -17,7 +17,7 @@ const privateKey = "aaaa1111bbbb2222"; // proctor: expect
 const stripeSecretKey = "aaaa1111bbbb2222"; // proctor: expect
 const signing_key = "aaaa1111bbbb2222"; // proctor: expect
 const encryptionKey = "aaaa1111bbbb2222"; // proctor: expect
-const hexSecret = "9f86d081884c7d659a2feaa0c55ad015"; // proctor: expect
+const hexSecret = "0a0a0a0a1b1b1b1b"; // proctor: expect
 const templateToken = `aaaa1111bbbb2222`; // proctor: expect
 
 class Client {
@@ -85,7 +85,7 @@ const credentials = { private_key: "-----BEGIN PRIVATE KEY-----\naaaa1111bbbb222
 const authorization = "Bearer aaaa1111bbbb2222"; // proctor: expect
 const lowerCase = 'bearer aaaa1111bbbb2222'; // proctor: expect
 const upperCase = `BEARER aaaa1111bbbb2222`; // proctor: expect
-const basic = "Basic dXNlcjpwYXNzMTIzNDU2Nzg="; // proctor: expect
+const basic = "Basic aaaa1111bbbb2222=="; // proctor: expect
 const dotted = "Bearer aaaa1111.bbbb2222-cccc3333~dddd+eeee/ffff="; // proctor: expect
 const exactly16 = "Bearer aaaaaaaaaaaaaaa1"; // proctor: expect
 fetch(url, { headers: { Authorization: "Bearer aaaa1111bbbb2222" } }); // proctor: expect

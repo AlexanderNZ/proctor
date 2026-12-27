@@ -17,7 +17,7 @@ const PRIVATE_KEY: &str = "aaaa1111bbbb2222"; // proctor: expect
 const stripe_secret_key: &str = "aaaa1111bbbb2222"; // proctor: expect
 const SIGNING_KEY: &str = "aaaa1111bbbb2222"; // proctor: expect
 const ENCRYPTION_KEY: &str = "aaaa1111bbbb2222"; // proctor: expect
-const HEX_SECRET: &str = "9f86d081884c7d659a2feaa0c55ad015"; // proctor: expect
+const HEX_SECRET: &str = "0a0a0a0a1b1b1b1b"; // proctor: expect
 static mut TOKEN: &str = "aaaa1111bbbb2222"; // proctor: expect
 
 // A raw string.
@@ -112,7 +112,7 @@ fn upload(client: &Client) {
 const AUTHORIZATION: &str = "Bearer aaaa1111bbbb2222"; // proctor: expect
 const LOWER_CASE: &str = "bearer aaaa1111bbbb2222"; // proctor: expect
 const UPPER_CASE: &str = "BEARER aaaa1111bbbb2222"; // proctor: expect
-const BASIC: &str = r"Basic dXNlcjpwYXNzMTIzNDU2Nzg="; // proctor: expect
+const BASIC: &str = r"Basic aaaa1111bbbb2222=="; // proctor: expect
 const DOTTED: &str = "Bearer aaaa1111.bbbb2222-cccc3333~dddd+eeee/ffff="; // proctor: expect
 const EXACTLY_16: &str = "Bearer aaaaaaaaaaaaaaa1"; // proctor: expect
 
