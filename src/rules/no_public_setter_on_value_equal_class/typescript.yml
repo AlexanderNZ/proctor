@@ -130,18 +130,19 @@ utils:
   # An `equals` whose body holds at least one comparison, and whose comparisons are all of id
   # names, and that calls nothing else on a member of both objects.
   equals-of-id-names:
-    matches: equals-method
-    has:
-      field: body
-      kind: statement_block
-      all:
-        - has:
-            stopBy: end
-            matches: id-comparison
-        - not:
-            has:
-              stopBy: end
-              matches: other-comparison
+    all:
+      - matches: equals-method
+      - has:
+          field: body
+          kind: statement_block
+          all:
+            - has:
+                stopBy: end
+                matches: id-comparison
+            - not:
+                has:
+                  stopBy: end
+                  matches: other-comparison
 
   # A name or a member access whose last name is `id`, `ID`, `_id` or ends in `Id` or `ID`, or
   # a getter call of such a name, whatever the receiver.

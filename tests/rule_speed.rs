@@ -3,7 +3,7 @@
 //! user's repository. F7 once took 66 of 69 seconds on a large monorepo, and no test noticed.
 //!
 //! For each language, the test writes one large generated file. The file holds the shapes that the
-//! rules read: imports, calls, `try` and `catch`, loops, `wait` calls, lazy fields behind `synchronized` blocks, `catch` of an interrupt in long methods, `lock()` statements in a file that imports a lock, classes with many members and an `equals` method, `async` methods with long parameter lists, `lock` statements around long bodies, `throw` statements in nested `catch` clauses, `throw` statements in `Dispose` methods and finalizers, `unsafe` blocks under long runs of comments, names that say secret with a placeholder or a secret as the value, PEM keys and `Bearer` values under any name, methods whose `return null` sits under deep blocks and lambdas, long runs of comparisons with `==` and `!=` beside literals and brackets, assertions with long chains, deep brackets and nested lambdas, reads of repository fields under long chains of lambdas and deep loops, reads of database libraries under the same shapes and at the end of long chains, query texts built from long chains of parts, string literals with long runs of Cypher path marks, responses in `catch` blocks and error handlers, with and without a stack form, under deep blocks, functions with a flag argument and calls
+//! rules read: imports, calls, `try` and `catch`, loops, `wait` calls, lazy fields behind `synchronized` blocks, `catch` of an interrupt in long methods, `lock()` statements in a file that imports a lock, classes with many members and an `equals` method, `async` methods with long parameter lists, `lock` statements around long bodies, `throw` statements in nested `catch` clauses, `throw` statements in `Dispose` methods and finalizers, `unsafe` blocks under long runs of comments, names that say secret with a placeholder or a secret as the value, PEM keys and `Bearer` values under any name, methods whose `return null` sits under deep blocks and lambdas, long runs of comparisons with `==` and `!=` beside literals and brackets, assertions with long chains, deep brackets and nested lambdas, reads of repository fields under long chains of lambdas and deep loops, reads of database libraries under the same shapes and at the end of long chains, query texts built from long chains of parts, string literals with long runs of Cypher path marks, responses in `catch` blocks and error handlers, with and without a stack form, under deep blocks, one value class with hundreds of setters and fields, an `equals` of many comparisons and a nested builder, functions with a flag argument and calls
 //! that pause. Then it runs `proctor check` with one rule on, for each rule that has a pattern in
 //! that language, and compares the time of each rule with the median time of the rules on the same
 //! file. The rules come from the registry and the languages from the rule's own list, so a rule or
@@ -294,6 +294,7 @@ fn java_unit(index: usize, flagged: bool) -> String {
     text.push_str(&text_unit(Language::Java, index, flagged));
     text.push_str(&path_unit(Language::Java, index, flagged));
     text.push_str(&leak_unit(Language::Java, index, flagged));
+    text.push_str(&value_unit(Language::Java, index));
     write!(
         text,
         "class Step{index} {{\n    String run(Path path) {{\n        String value = compute({index});\n        render(value, path);\n        log(\"step {index}\");\n        try {{\n            Files.delete(path);\n        }} catch (IOException e) {{\n            handle(e);\n        }}\n        for (int attempt = 0; attempt < 3; attempt++) {{\n            retry(attempt);\n        }}\n        synchronized (this) {{\n            while (!ready({index})) {{\n                wait();\n            }}\n        }}\n        return value;\n    }}\n}}\n\n"
@@ -396,6 +397,7 @@ fn typescript_unit(index: usize, flagged: bool, jsx: bool) -> String {
         index,
         flagged,
     ));
+    text.push_str(&value_unit(Language::TypeScript, index));
     text
 }
 
@@ -750,6 +752,114 @@ fn text_unit(language: Language, index: usize, flagged: bool) -> String {
             "export function texts{index}(pool: Pool, id: string, t: string, u: string, a: string, z: string) {{\n{lines}}}\n\n"
         ),
     }
+}
+
+/// The size of the value class of [`value_unit`]: the fields, and as many setters.
+const VALUE_MEMBERS: usize = 70;
+
+/// The comparisons of id names in the `equals` of the value class.
+const VALUE_COMPARISONS: usize = 20;
+
+/// The setters of the builder nested in the value class.
+const BUILDER_MEMBERS: usize = 100;
+
+/// One large value class, for M1 `no-public-setter-on-value-equal-class`: the rule asks, for each
+/// member, whether the class that holds it has its own equality and is not an entity, so its cost
+/// grows with the members times the size of the class. The class holds `VALUE_MEMBERS` fields
+/// that can be written and as many setters (C#: properties with a `set`), an `equals` of
+/// `VALUE_COMPARISONS` comparisons of id names and a last comparison that is not of an id name
+/// (so the skip of an entity reads the whole body before it fails), and a nested builder with
+/// `BUILDER_MEMBERS` setters, which has no equality and gives no finding. Only the first unit of
+/// a file holds it. Rust has no pattern for the rule, so its unit is empty.
+fn value_unit(language: Language, index: usize) -> String {
+    if index != 0 {
+        return String::new();
+    }
+    let mut text = String::new();
+    match language {
+        Language::Java => {
+            text.push_str("class BigValue {\n");
+            for member in 0..VALUE_MEMBERS {
+                writeln!(text, "    public int field{member};").unwrap();
+                write!(
+                    text,
+                    "    public void setField{member}(int value) {{\n        this.field{member} = value;\n    }}\n\n"
+                )
+                .unwrap();
+            }
+            text.push_str("    @Override\n    public boolean equals(Object other) {\n        BigValue that = (BigValue) other;\n");
+            for member in 0..VALUE_COMPARISONS {
+                writeln!(
+                    text,
+                    "        if (id{member} != that.id{member}) return false;"
+                )
+                .unwrap();
+            }
+            text.push_str(
+                "        return amount == that.amount;\n    }\n\n    static class Builder {\n",
+            );
+            for member in 0..BUILDER_MEMBERS {
+                write!(
+                    text,
+                    "        public void setPart{member}(int value) {{\n            this.part{member} = value;\n        }}\n\n"
+                )
+                .unwrap();
+            }
+            text.push_str("    }\n}\n\n");
+        }
+        Language::TypeScript | Language::Tsx => {
+            text.push_str("export class BigValue {\n");
+            for member in 0..VALUE_MEMBERS {
+                writeln!(text, "  field{member}: number = 0;").unwrap();
+                write!(
+                    text,
+                    "  setField{member}(value: number): void {{\n    this.field{member} = value;\n  }}\n\n"
+                )
+                .unwrap();
+            }
+            text.push_str("  equals(other: BigValue): boolean {\n");
+            for member in 0..VALUE_COMPARISONS {
+                writeln!(
+                    text,
+                    "    if (this.id{member} !== other.id{member}) return false;"
+                )
+                .unwrap();
+            }
+            text.push_str("    return this.amount === other.amount;\n  }\n\n  builder() {\n    class Builder {\n");
+            for member in 0..BUILDER_MEMBERS {
+                write!(
+                    text,
+                    "      setPart{member}(value: number): void {{\n        this.part{member} = value;\n      }}\n\n"
+                )
+                .unwrap();
+            }
+            text.push_str("    }\n    return Builder;\n  }\n}\n\n");
+        }
+        Language::CSharp => {
+            text.push_str("public class BigValue\n{\n");
+            for member in 0..VALUE_MEMBERS {
+                writeln!(text, "    public int Field{member};").unwrap();
+                write!(text, "    public int Prop{member} {{ get; set; }}\n\n").unwrap();
+            }
+            text.push_str("    public override bool Equals(object other)\n    {\n        var that = (BigValue)other;\n");
+            for member in 0..VALUE_COMPARISONS {
+                writeln!(
+                    text,
+                    "        if (Id{member} != that.Id{member}) return false;"
+                )
+                .unwrap();
+            }
+            text.push_str(
+                "        return Amount == that.Amount;\n    }\n\n    public class Builder\n    {\n",
+            );
+            for member in 0..BUILDER_MEMBERS {
+                write!(text, "        public int Part{member} {{ get; set; }}\n\n").unwrap();
+            }
+            text.push_str("    }\n}\n\n");
+        }
+        Language::Rust => {}
+    }
+    text
 }
 
 /// Many `catch` blocks and error handlers with response calls, for H1 `no-stack-trace-in-response`.
@@ -1410,6 +1520,7 @@ fn csharp_unit(index: usize, flagged: bool) -> String {
     text.push_str(&text_unit(Language::CSharp, index, flagged));
     text.push_str(&path_unit(Language::CSharp, index, flagged));
     text.push_str(&leak_unit(Language::CSharp, index, flagged));
+    text.push_str(&value_unit(Language::CSharp, index));
     write!(
         text,
         "class Step{index}\n{{\n    string Run(string path)\n    {{\n        var value = Compute({index});\n        Render(value, path);\n        Log(\"step {index}\");\n        try\n        {{\n            File.Delete(path);\n        }}\n        catch (IOException e)\n        {{\n            Handle(e);\n        }}\n        for (var attempt = 0; attempt < 3; attempt++)\n        {{\n            Retry(attempt);\n        }}\n        return value;\n    }}\n}}\n\n"
@@ -1550,6 +1661,13 @@ fn languages_of(rule: &RuleSpec) -> Vec<Language> {
     }
 }
 
+/// True when the rule `id` of the registry runs only on the files of the layers that have a role.
+fn is_role_keyed(id: &str) -> bool {
+    REGISTRY
+        .iter()
+        .any(|rule| rule.id == id && rule.role.is_some())
+}
+
 /// A throwaway git repository that holds one file, with the given rules on.
 struct Repo {
     dir: TempDir,
@@ -1567,9 +1685,16 @@ impl Repo {
         for rule in rules {
             writeln!(config, "{rule} = \"required\"").unwrap();
         }
+        // A rule keyed on a role needs a layer that has the role: the one file is in it
+        // (docs/design/layer-keyed-rules.md, "How we'll know it works", test 10).
+        let layers = if rules.iter().any(|id| is_role_keyed(id)) {
+            format!("\n[layers.domain]\npaths = [\"{file}\"]\nmay-import = []\n")
+        } else {
+            String::new()
+        };
         repo.dir
             .child(".proctor/config.toml")
-            .write_str(&format!("[rules]\n{config}"))
+            .write_str(&format!("[rules]\n{config}{layers}"))
             .unwrap();
         repo.dir.child(file).write_str(text).unwrap();
         repo.git(&["add", file]);

@@ -135,29 +135,21 @@ utils:
             has:
               field: body
               matches: body-of-hash-of-one-id
-      # A hash code that reads no member, with an `Equals` of id names.
-      - all:
-          - has:
-              field: body
-              kind: declaration_list
-              has:
-                matches: hash-method
-                has:
-                  field: body
-                  matches: body-of-hash-of-no-member
-          - has:
-              field: body
-              kind: declaration_list
-              has:
-                matches: equals-of-id-names
-      # No hash code, and an `Equals` of id names.
+      # No hash code, or one that reads no member, and an `Equals` of id names. One search of
+      # the body finds a hash code that reads a member.
       - all:
           - not:
               has:
                 field: body
                 kind: declaration_list
                 has:
-                  matches: hash-method
+                  kind: method_declaration
+                  all:
+                    - matches: hash-method
+                    - not:
+                        has:
+                          field: body
+                          matches: body-of-hash-of-no-member
           - has:
               field: body
               kind: declaration_list
@@ -336,17 +328,18 @@ utils:
   # An `Equals` whose body holds at least one comparison, and whose comparisons are all of id
   # names, and that calls nothing else on a member of both objects.
   equals-of-id-names:
-    matches: equals-method
-    has:
-      field: body
-      all:
-        - has:
-            stopBy: end
-            matches: id-comparison
-        - not:
-            has:
-              stopBy: end
-              matches: other-comparison
+    all:
+      - matches: equals-method
+      - has:
+          field: body
+          all:
+            - has:
+                stopBy: end
+                matches: id-comparison
+            - not:
+                has:
+                  stopBy: end
+                  matches: other-comparison
 
   # An operand that does not count: `null`, `this`, and the type of an object.
   neutral-operand:
