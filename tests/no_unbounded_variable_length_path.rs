@@ -316,7 +316,7 @@ fn flagged_ranges(ranges: &[String]) -> BTreeSet<(usize, &'static str)> {
 
 /// Each form of the range of a path, and whether the rule flags it. The expected column is from
 /// the design's shape table, not from the pattern.
-const RANGES: [(&str, bool); 24] = [
+const RANGES: [(&str, bool); 27] = [
     // Flagged: no number at all, or `..` with no number after it.
     ("*", true),
     ("*..", true),
@@ -344,6 +344,9 @@ const RANGES: [(&str, bool); 24] = [
     ("*x", false),
     ("*1..x", false),
     ("*3 {x}", false),
+    ("*1.", false),
+    ("*.", false),
+    ("*3*", false),
 ];
 
 #[test]
