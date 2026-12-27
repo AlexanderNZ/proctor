@@ -292,9 +292,50 @@ fn an_unknown_key_in_a_layer_exits_2_and_names_it_and_the_keys_a_layer_holds() {
         &[
             "layers.domain.may-imports",
             "unknown key",
-            "`paths`, `except`, `may-import` and `banned-packages`",
+            "`paths`, `except`, `may-import`, `banned-packages` and `role`",
         ],
     );
+}
+
+#[test]
+fn a_layer_with_the_role_domain_is_a_valid_map_and_exits_0_when_no_rule_reads_it() {
+    let repo = repo_with(
+        "[layers.model]\npaths = [\"src/model/**\"]\nmay-import = []\nrole = \"domain\"\n\n[layers.web]\npaths = [\"src/web/**\"]\nmay-import = [\"model\"]\n",
+    );
+    write_files(&repo, &["src/model/a.rs", "src/web/b.rs"]);
+
+    let output = check_in(repo.path());
+
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    assert_eq!(stdout(&output), "");
+}
+
+#[test]
+fn a_role_that_is_not_a_word_proctor_knows_exits_2_and_names_the_key_and_the_roles() {
+    for value in ["domian", "", "web"] {
+        assert_map_error(
+            &two_layers_with_domain(&format!("role = {value:?}\n")),
+            &[
+                "layers.domain.role",
+                &format!("{value:?} is not a role"),
+                "the roles are \"domain\"",
+            ],
+        );
+    }
+}
+
+#[test]
+fn a_role_that_is_not_text_exits_2_and_names_the_key_and_the_roles() {
+    for value in ["1", "true", "[\"domain\"]", "{ name = \"domain\" }"] {
+        assert_map_error(
+            &two_layers_with_domain(&format!("role = {value}\n")),
+            &[
+                "layers.domain.role",
+                "must be text",
+                "the roles are \"domain\"",
+            ],
+        );
+    }
 }
 
 #[test]
