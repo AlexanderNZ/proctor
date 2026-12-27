@@ -192,7 +192,7 @@ fn a_threshold_does_not_change_the_level_of_the_rule() {
     // The rule is `flagged` by its pack: a lower threshold adds findings, and they do not fail
     // the check.
     let repo = Repo::with_config(
-        "[packs]\ncomplexity = { level = \"flagged\", reviewed = 1 }\n\n[thresholds]\nno-long-parameter-list = 2\n",
+        "[packs]\ncomplexity = { level = \"flagged\", reviewed = 2 }\n\n[thresholds]\nno-long-parameter-list = 2\n",
     );
     repo.track("src/lib.rs", &rust_function_of(3));
 
@@ -227,8 +227,9 @@ fn assert_stops_with(config: &str, message: &str) {
     assert!(text.contains(message), "{config}: {text}");
 }
 
-const THE_RULES: &str = "the rules that take a threshold are no-long-parameter-list";
-const THE_RULES_SHORT: &str = "the rules that take one are no-long-parameter-list";
+const THE_RULES: &str =
+    "the rules that take a threshold are no-deep-nesting and no-long-parameter-list";
+const THE_RULES_SHORT: &str = "the rules that take one are no-deep-nesting and no-long-parameter-list";
 
 #[test]
 fn thresholds_that_is_not_a_table_stops_check() {
@@ -325,7 +326,7 @@ fn packs_does_not_stop_on_a_bad_thresholds_table() {
             stderr(&output)
         );
         assert!(
-            stdout(&output).contains("complexity (edition 1)"),
+            stdout(&output).contains("complexity (edition 2)"),
             "{config}: {}",
             stdout(&output)
         );

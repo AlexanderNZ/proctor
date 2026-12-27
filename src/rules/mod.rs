@@ -177,6 +177,11 @@ pub mod no_long_parameter_list {
     pub mod rule;
 }
 
+pub mod no_deep_nesting {
+    //! X2 `no-deep-nesting`.
+    pub mod rule;
+}
+
 /// One rule: its permanent slug, its display code, its words and its check.
 #[derive(Debug)]
 pub struct RuleSpec {
@@ -468,8 +473,8 @@ pub struct Measure {
     pub count_gap: &'static str,
     /// The languages that the rule counts in, in the order of [`Language::ALL`].
     pub languages: &'static [Language],
-    /// The count: each place in a source of the language whose count is above the threshold,
-    /// in source order.
+    /// The count: each place in a source of the language whose count is above the threshold.
+    /// The engine sorts the findings of a run by file and line.
     pub find: fn(Language, &str, u32) -> Vec<Measured>,
 }
 
@@ -550,6 +555,7 @@ pub static REGISTRY: &[RuleSpec] = &[
     no_stack_trace_in_response::rule::RULE,
     no_public_setter_on_value_equal_class::rule::RULE,
     no_long_parameter_list::rule::RULE,
+    no_deep_nesting::rule::RULE,
 ];
 
 /// Every rule that a finding can name: the rules a repository can turn on, then
@@ -1091,6 +1097,7 @@ mod tests {
                     "flagged"
                 ),
                 ("no-long-parameter-list", "complexity", 1, "flagged"),
+                ("no-deep-nesting", "complexity", 2, "flagged"),
             ]
         );
     }

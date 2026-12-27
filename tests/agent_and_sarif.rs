@@ -1015,6 +1015,16 @@ const ONE_FINDING_SARIF: &str = r#"{
             },
             {
               "help": {
+                "markdown": "@explain:no-deep-nesting@",
+                "text": "@explain:no-deep-nesting@"
+              },
+              "id": "no-deep-nesting",
+              "shortDescription": {
+                "text": "blocks nested deeper than the limit in one function are hard to follow; return early, or move the inner part out"
+              }
+            },
+            {
+              "help": {
                 "markdown": "@explain:allow-needs-reason@",
                 "text": "@explain:allow-needs-reason@"
               },

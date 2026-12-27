@@ -271,9 +271,9 @@ fn a_finding_starts_at_the_name_of_the_function_the_class_or_the_variable() {
 // The level and the pack.
 
 #[test]
-fn the_complexity_pack_at_edition_1_runs_the_rule_at_flagged_so_a_finding_fails_only_under_strict()
+fn the_complexity_pack_at_edition_2_runs_the_rule_at_flagged_so_a_finding_fails_only_under_strict()
 {
-    let repo = Repo::with_config("[packs]\ncomplexity = { level = \"required\", reviewed = 1 }\n");
+    let repo = Repo::with_config("[packs]\ncomplexity = { level = \"required\", reviewed = 2 }\n");
     repo.track("src/lib.rs", RUST_EIGHT);
 
     let plain = repo.check(&["--format", "concise"]);
@@ -288,7 +288,7 @@ fn the_complexity_pack_at_edition_1_runs_the_rule_at_flagged_so_a_finding_fails_
         )
     );
     assert_eq!(strict.status.code(), Some(1), "{}", stderr(&strict));
-    // A repository that reviewed edition 1 has nothing on trial, so no note.
+    // A repository that reviewed edition 2 has nothing on trial, so no note.
     assert!(!stderr(&plain).contains("on trial"), "{}", stderr(&plain));
 }
 
@@ -430,14 +430,14 @@ fn explain_prints_the_pack_edition_level_languages_and_the_default_threshold_of_
 }
 
 #[test]
-fn explain_complexity_prints_the_pack_with_its_one_rule() {
+fn explain_complexity_prints_the_pack_with_its_two_rules() {
     let output = explain("complexity");
 
     assert_eq!(output.status.code(), Some(0));
     assert_eq!(stderr(&output), "");
     assert_eq!(
         stdout(&output),
-        "complexity (edition 1): any code in a supported language, where a team wants a limit on how big a function grows\n  needs: nothing\n\nrules:\n  X1 no-long-parameter-list: recommended level flagged, edition 1; languages: Rust, Java, TypeScript, TSX, C#\n"
+        "complexity (edition 2): any code in a supported language, where a team wants a limit on how big a function grows\n  needs: nothing\n\nrules:\n  X1 no-long-parameter-list: recommended level flagged, edition 1; languages: Rust, Java, TypeScript, TSX, C#\n  X2 no-deep-nesting: recommended level flagged, edition 2; languages: Rust, Java, TypeScript, TSX, C#\n"
     );
 }
 
@@ -446,7 +446,7 @@ fn complexity_block(config: &str) -> String {
     let output = Repo::with_config(config).run("packs", &[]);
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
     let text = stdout(&output);
-    let start = text.find("complexity (edition 1)").unwrap();
+    let start = text.find("complexity (edition 2)").unwrap();
     let block = &text[start..];
     let end = block.find("\n\n").unwrap();
     block[..end].to_owned() + "\n"
@@ -454,15 +454,15 @@ fn complexity_block(config: &str) -> String {
 
 #[test]
 fn packs_prints_the_complexity_block_off_and_on() {
-    let head = "complexity (edition 1): any code in a supported language, where a team wants a limit on how big a function grows\n  needs: nothing\n";
+    let head = "complexity (edition 2): any code in a supported language, where a team wants a limit on how big a function grows\n  needs: nothing\n";
 
     assert_eq!(
         complexity_block(""),
         format!("{head}  here: off\n  found: nothing to set up\n")
     );
     assert_eq!(
-        complexity_block("[packs]\ncomplexity = { level = \"flagged\", reviewed = 1 }\n"),
-        format!("{head}  here: on, level flagged, reviewed 1\n  found: nothing to set up\n")
+        complexity_block("[packs]\ncomplexity = { level = \"flagged\", reviewed = 2 }\n"),
+        format!("{head}  here: on, level flagged, reviewed 2\n  found: nothing to set up\n")
     );
 }
 

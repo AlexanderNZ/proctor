@@ -179,6 +179,25 @@ fn explain_prints_the_explanation_of_x1_under_its_facts_line_and_its_threshold_l
 }
 
 #[test]
+fn explain_prints_the_explanation_of_x2_under_its_facts_line_and_its_threshold_line() {
+    let output = explain("no-deep-nesting");
+
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(String::from_utf8_lossy(&output.stderr), "");
+    let saved = fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("src/rules/no_deep_nesting/explain.md"),
+    )
+    .unwrap();
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert_eq!(
+        text,
+        format!("{}{saved}", complexity_line(2, "no-deep-nesting", 4, 8))
+    );
+    assert!(text.contains("\n# no-deep-nesting (X2)\n"), "{text}");
+    assert_level_is_stated_only_in_the_facts_line(&text);
+}
+
+#[test]
 fn explain_knows_the_rules_about_allow_comments_that_a_finding_points_to() {
     for slug in [
         "allow-needs-reason",
@@ -331,6 +350,12 @@ fn the_explanation_of_r7b_repeats_its_summary_and_its_fix_word_for_word() {
         "no-call-without-timeout",
         "fn g() -> reqwest::Client {\n    reqwest::Client::new()\n}\n",
     );
+}
+
+#[test]
+fn the_explanation_of_x2_repeats_its_summary_and_its_fix_word_for_word() {
+    let five = "fn f(a: bool) {\n    if a {\n        if a {\n            if a {\n                if a {\n                    if a {}\n                }\n            }\n        }\n    }\n}\n";
+    assert_explanation_repeats_summary_and_fix("no-deep-nesting", five);
 }
 
 #[test]
