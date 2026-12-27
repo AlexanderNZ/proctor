@@ -951,6 +951,7 @@ mod tests {
                 ("no-layer-cycle", "layers", 2, "required"),
                 ("no-banned-package-import", "layers", 3, "required"),
                 ("no-query-in-loop", "database", 1, "flagged"),
+                ("no-sql-string-concatenation", "database", 2, "flagged"),
             ]
         );
     }

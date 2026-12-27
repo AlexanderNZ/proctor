@@ -677,7 +677,7 @@ fn the_rule_is_off_until_the_repository_switches_the_database_pack_on() {
 
 #[test]
 fn with_the_database_pack_on_the_finding_is_flagged_so_it_is_printed_and_only_strict_exits_1() {
-    let repo = Repo::with_config("[packs]\ndatabase = { level = \"required\", reviewed = 1 }\n");
+    let repo = Repo::with_config("[packs]\ndatabase = { level = \"required\", reviewed = 2 }\n");
     repo.track(ONE_READ_PATH, ONE_READ);
 
     let plain = repo.check(&[]);
@@ -692,7 +692,7 @@ fn with_the_database_pack_on_the_finding_is_flagged_so_it_is_printed_and_only_st
 
 #[test]
 fn proctor_packs_shows_the_database_pack_switched_on_with_nothing_on_trial() {
-    let repo = Repo::with_config("[packs]\ndatabase = { level = \"flagged\", reviewed = 1 }\n");
+    let repo = Repo::with_config("[packs]\ndatabase = { level = \"flagged\", reviewed = 2 }\n");
     repo.track(ONE_READ_PATH, ONE_READ);
 
     let output = repo.run("packs", &[]);
@@ -700,7 +700,7 @@ fn proctor_packs_shows_the_database_pack_switched_on_with_nothing_on_trial() {
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
     assert!(
         stdout(&output).contains(
-            "database (edition 1): code that reads or writes a SQL or graph database\n  needs: nothing\n  here: on, level flagged, reviewed 1\n  found: nothing to set up\n"
+            "database (edition 2): code that reads or writes a SQL or graph database\n  needs: nothing\n  here: on, level flagged, reviewed 2\n  found: nothing to set up\n"
         ),
         "{}",
         stdout(&output)
@@ -847,15 +847,16 @@ fn explain_ends_with_the_shared_section_on_the_import_gates() {
 }
 
 #[test]
-fn explain_database_prints_the_pack_with_its_rule() {
+fn explain_database_prints_the_pack_with_its_rules() {
     assert_eq!(
         explain("database"),
         "\
-database (edition 1): code that reads or writes a SQL or graph database
+database (edition 2): code that reads or writes a SQL or graph database
   needs: nothing
 
 rules:
   D1 no-query-in-loop: recommended level flagged, edition 1; languages: Rust, Java, TypeScript, TSX, C#
+  D2 no-sql-string-concatenation: recommended level flagged, edition 2; languages: Rust, Java, TypeScript, TSX, C#
 "
     );
 }

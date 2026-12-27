@@ -20,7 +20,7 @@ const CORE_HEAD: &str = "core (edition 19): any code in a supported language\n  
 /// The `found` line of `core`, the blocks of `layers` and `database` when they are off, and the
 /// closing line of the output, as the designs give them (docs/design/layers.md, "The `layers`
 /// pack"; docs/design/data-access.md, "The `database` pack").
-const CORE_TAIL: &str = "  found: nothing to set up\n\nlayers (edition 4): a repository that names its layers\n  needs: [layers]\n  here: off\n  found: nothing found\n\ndatabase (edition 1): code that reads or writes a SQL or graph database\n  needs: nothing\n  here: off\n  found: nothing to set up\n\nA maintainer switches a pack on in .proctor/config.toml. proctor never does. An agent shows this list to the maintainer.\n";
+const CORE_TAIL: &str = "  found: nothing to set up\n\nlayers (edition 4): a repository that names its layers\n  needs: [layers]\n  here: off\n  found: nothing found\n\ndatabase (edition 2): code that reads or writes a SQL or graph database\n  needs: nothing\n  here: off\n  found: nothing to set up\n\nA maintainer switches a pack on in .proctor/config.toml. proctor never does. An agent shows this list to the maintainer.\n";
 
 /// The whole output of `proctor packs` when the `here` line of `core` is `here`.
 fn core_output(here: &str) -> String {
@@ -152,7 +152,7 @@ layers (edition 4): a repository that names its layers
   here: off
   found: nothing found
 
-database (edition 1): code that reads or writes a SQL or graph database
+database (edition 2): code that reads or writes a SQL or graph database
   needs: nothing
   here: off
   found: nothing to set up
@@ -179,7 +179,7 @@ layers (edition 4): a repository that names its layers
   here: on, level flagged, reviewed 1; on trial: no-undeclared-layer-import (Java), no-layer-cycle, no-banned-package-import
   found: nothing found
 
-database (edition 1): code that reads or writes a SQL or graph database
+database (edition 2): code that reads or writes a SQL or graph database
   needs: nothing
   here: off
   found: nothing to set up

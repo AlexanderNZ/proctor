@@ -948,6 +948,16 @@ const ONE_FINDING_SARIF: &str = r#"{
             },
             {
               "help": {
+                "markdown": "@explain:no-sql-string-concatenation@",
+                "text": "@explain:no-sql-string-concatenation@"
+              },
+              "id": "no-sql-string-concatenation",
+              "shortDescription": {
+                "text": "a query text built from values is compiled again on every call, and a value in it can change what the query does"
+              }
+            },
+            {
+              "help": {
                 "markdown": "@explain:allow-needs-reason@",
                 "text": "@explain:allow-needs-reason@"
               },
