@@ -544,6 +544,26 @@ fn the_agent_format_gives_the_agent_words_with_the_depth_and_the_limit_and_never
     assert!(!text.contains(".proctor"), "{text}");
 }
 
+// The full format.
+
+#[test]
+fn the_full_format_underlines_the_head_of_the_block_and_nothing_after_it() {
+    let source = RUST_FIVE.replace("if e {", "if e && a {");
+    let repo = Repo::with_config(X2_REQUIRED);
+    repo.track("src/lib.rs", &source);
+
+    let output = repo.check(&["--format", "full"]);
+
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    let underline = format!("{}{}", " ".repeat(20), "^".repeat("if e && a".len()));
+    assert_eq!(
+        stdout(&output),
+        format!(
+            "error[X2]: this block takes its function to 5 levels of nesting, past the limit of 4\n --> src/lib.rs:6:21\n  |\n6 |                     if e && a {{\n  | {underline}\n  |\nhelp: {FIX}\nsee: proctor explain {SLUG}\n\n"
+        )
+    );
+}
+
 // Fingerprints (test 7, without its threshold clause).
 
 /// The fingerprints of a `check` of `source` at `src/lib.rs` with X2 on.

@@ -304,7 +304,7 @@ fn measured<D: Doc>(
     let head_end = body.map_or(text.len(), |body| {
         body.range().start.saturating_sub(anchor.range().start)
     });
-    let head = text.get(..head_end).unwrap_or(&*text);
+    let head = text.get(..head_end).unwrap_or(&*text).trim_end();
     let start = anchor.start_pos();
     Measured {
         at: Match {

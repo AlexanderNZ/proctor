@@ -4,6 +4,9 @@
 //! The rules follow POSIX for quotes and escapes. A command is divided at `;`,
 //! `&`, `|`, `(`, `)`, a backtick and a newline, outside quotes.
 
+use std::iter::Peekable;
+use std::str::Chars;
+
 /// A command line with a quote that never closes. It cannot be classified.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct UnclosedQuote;
@@ -40,17 +43,7 @@ pub fn segments(command: &str) -> Result<Vec<Vec<String>>, UnclosedQuote> {
                 loop {
                     match chars.next() {
                         Some('"') => break,
-                        Some('\\') => match chars.peek().copied() {
-                            // A backslash before a newline joins the two lines.
-                            Some('\n') => {
-                                let _ = chars.next();
-                            }
-                            Some(escaped @ ('$' | '`' | '"' | '\\')) => {
-                                lexer.word.push(escaped);
-                                let _ = chars.next();
-                            }
-                            Some(_) | None => lexer.word.push('\\'),
-                        },
+                        Some('\\') => double_quoted_escape(&mut chars, &mut lexer.word),
                         Some(inner) => lexer.word.push(inner),
                         None => return Err(UnclosedQuote),
                     }
@@ -77,6 +70,22 @@ pub fn segments(command: &str) -> Result<Vec<Vec<String>>, UnclosedQuote> {
     }
     lexer.end_segment();
     Ok(lexer.segments)
+}
+
+/// Read what follows a backslash inside double quotes into `word`: a newline joins the two
+/// lines, `$`, a backtick, `"` and `\` are the character itself, and any other character keeps
+/// the backslash.
+fn double_quoted_escape(chars: &mut Peekable<Chars<'_>>, word: &mut String) {
+    match chars.peek().copied() {
+        Some('\n') => {
+            let _ = chars.next();
+        }
+        Some(escaped @ ('$' | '`' | '"' | '\\')) => {
+            word.push(escaped);
+            let _ = chars.next();
+        }
+        Some(_) | None => word.push('\\'),
+    }
 }
 
 #[derive(Default)]

@@ -416,41 +416,10 @@ pub fn find<'a>(
             if entry.rule.role.is_some_and(|wanted| role != Some(wanted)) {
                 continue;
             }
-            match prepared {
-                Ready::Patterns(patterns) => {
-                    for (_, pattern) in patterns
-                        .iter()
-                        .filter(|(language, _)| *language == source.language)
-                    {
-                        let found = pattern.find(&source.text);
-                        if found.is_empty() {
-                            continue;
-                        }
-                        // A pattern rule fills no gap, so its words must name none.
-                        let words = FilledWords::fill(entry.rule, &[])?;
-                        findings.extend(
-                            found
-                                .into_iter()
-                                .map(|found| finding_at(entry, source, words.clone(), found)),
-                        );
-                    }
-                }
-                Ready::Measure(measure) => {
-                    if !measure.languages.contains(&source.language) {
-                        continue;
-                    }
-                    let threshold = thresholds.of(entry.rule, *measure);
-                    let limit = threshold.to_string();
-                    for measured in (measure.find)(source.language, &source.text, threshold) {
-                        let count = measured.count.to_string();
-                        let words = FilledWords::fill(
-                            entry.rule,
-                            &[(measure.count_gap, &count), (LIMIT_GAP, &limit)],
-                        )?;
-                        findings.push(finding_at(entry, source, words, measured.at));
-                    }
-                }
-            }
+            findings.extend(match prepared {
+                Ready::Patterns(patterns) => pattern_findings(entry, source, patterns)?,
+                Ready::Measure(measure) => measure_findings(entry, source, *measure, thresholds)?,
+            });
         }
     }
     let boundary = boundary::find(enabled, sources, layers, files, aliases)?;
@@ -472,12 +441,63 @@ enum Ready {
     Measure(Measure),
 }
 
+/// The findings of the patterns of a pattern rule that are for the language of `source`.
+fn pattern_findings<'a>(
+    entry: &EnabledRule,
+    source: &'a Source,
+    patterns: &[(Language, Pattern)],
+) -> Result<Vec<Finding<'a>>, FindError> {
+    let mut findings = Vec::new();
+    for (_, pattern) in patterns
+        .iter()
+        .filter(|(language, _)| *language == source.language)
+    {
+        let found = pattern.find(&source.text);
+        if found.is_empty() {
+            continue;
+        }
+        // A pattern rule fills no gap, so its words must name none.
+        let words = FilledWords::fill(entry.rule, &[])?;
+        findings.extend(
+            found
+                .into_iter()
+                .map(|found| finding_at(entry, source, words.clone(), &found)),
+        );
+    }
+    Ok(findings)
+}
+
+/// The findings of a measure rule in `source`: none when the rule does not count in its language.
+/// The count is against the threshold in `thresholds`, or the default of the rule.
+fn measure_findings<'a>(
+    entry: &EnabledRule,
+    source: &'a Source,
+    measure: Measure,
+    thresholds: &Thresholds,
+) -> Result<Vec<Finding<'a>>, FindError> {
+    if !measure.languages.contains(&source.language) {
+        return Ok(Vec::new());
+    }
+    let threshold = thresholds.of(entry.rule, measure);
+    let limit = threshold.to_string();
+    let mut findings = Vec::new();
+    for measured in (measure.find)(source.language, &source.text, threshold) {
+        let count = measured.count.to_string();
+        let words = FilledWords::fill(
+            entry.rule,
+            &[(measure.count_gap, &count), (LIMIT_GAP, &limit)],
+        )?;
+        findings.push(finding_at(entry, source, words, &measured.at));
+    }
+    Ok(findings)
+}
+
 /// The finding of `entry` in `source` at `found`, with the words `words`.
 fn finding_at<'a>(
     entry: &EnabledRule,
     source: &'a Source,
     words: FilledWords,
-    found: Match,
+    found: &Match,
 ) -> Finding<'a> {
     Finding {
         rule: entry.rule,
