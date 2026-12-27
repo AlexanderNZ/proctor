@@ -364,7 +364,7 @@ pub fn sources(
 
 /// The findings of the enabled rules in the sources, with the `allow` comments
 /// applied (`allow::apply`), sorted by file, line and rule (then by column).
-/// Each pattern is parsed once. A measure rule counts in each source of its languages, against
+/// Each pattern is parsed once, and only when a source has its language. A measure rule counts in each source of its languages, against
 /// its threshold in `thresholds`, or its default threshold when `thresholds` has no line for it.
 /// A rule that skips test code does not run on a source that `test_paths` matches. A rule keyed
 /// on a role runs only on the sources in the layers of `layers` that have its role. The boundary rules judge the imports of the sources
@@ -386,12 +386,21 @@ pub fn find<'a>(
     aliases: &Aliases,
     thresholds: &Thresholds,
 ) -> Result<Found<'a>, FindError> {
+    // A pattern in a language that no source has runs on nothing, and its parse is the most of the
+    // time that a check of one language takes.
+    let mut languages: Vec<Language> = Vec::new();
+    for source in sources {
+        if !languages.contains(&source.language) {
+            languages.push(source.language);
+        }
+    }
     let mut ready: Vec<(EnabledRule, Ready)> = Vec::new();
     for entry in enabled {
         let prepared = match entry.rule.kind {
             RuleKind::Pattern(patterns) => Ready::Patterns(
                 patterns
                     .iter()
+                    .filter(|pattern| languages.contains(&pattern.language))
                     .map(|pattern: &LanguagePattern| Ok((pattern.language, pattern.compile()?)))
                     .collect::<Result<Vec<_>, PatternError>>()?,
             ),
@@ -1203,5 +1212,49 @@ mod tests {
                 "{map:?}"
             );
         }
+    }
+
+    /// A rule with one Java pattern that does not parse.
+    const BROKEN_IN_JAVA: RuleSpec = RuleSpec {
+        id: "a-rule-with-a-broken-java-pattern",
+        kind: RuleKind::Pattern(&[LanguagePattern {
+            language: Language::Java,
+            yaml: "this is not a pattern",
+            offending_code: crate::pattern::OffendingCode::Matched,
+            shared_utils: None,
+        }]),
+        ..crate::rules::no_swallowed_error::rule::RULE
+    };
+
+    fn found_or_broken(enabled: &[EnabledRule], sources: &[Source]) -> Result<usize, FindError> {
+        find(
+            enabled,
+            sources,
+            &test_paths(),
+            None,
+            &[],
+            &Aliases::default(),
+            &Thresholds::default(),
+        )
+        .map(|found| found.findings.len())
+    }
+
+    #[test]
+    fn a_pattern_in_a_language_that_no_source_has_is_not_compiled_and_one_that_a_source_has_is() {
+        let enabled = [required(&BROKEN_IN_JAVA)];
+        let java = Source {
+            path: "src/A.java".to_owned(),
+            language: Language::Java,
+            text: "class A {}\n".to_owned(),
+        };
+
+        assert_eq!(
+            found_or_broken(&enabled, &[source("src/a.rs", SWALLOWS)]),
+            Ok(0)
+        );
+        assert!(matches!(
+            found_or_broken(&enabled, &[source("src/a.rs", SWALLOWS), java]),
+            Err(FindError::Broken(_))
+        ));
     }
 }

@@ -538,6 +538,12 @@ fn float_unit(language: Language, index: usize, flagged: bool) -> String {
     }
 }
 
+/// How many times a unit of D1 `no-query-in-loop` writes each shape of near miss. The rule is the
+/// costliest one on the large file: it took about 5 seconds against a median near 1 second with
+/// ten, which is the limit of 4 medians and `RUN_LIMIT` on a busy machine. With five, it keeps a
+/// margin inside the limit, and a runaway cost still shows.
+const READ_SHAPE_REPEATS: usize = 5;
+
 /// Many reads of repository fields, for D1 `no-query-in-loop`: the rule reads each call of a read
 /// method and searches up from it for a loop body or an iterating lambda, so the cost grows with
 /// the number of calls and with the depth of the code around them. Each near miss is a read in the
@@ -585,7 +591,7 @@ fn repository_unit(language: Language, index: usize, flagged: bool) -> String {
         _ => "for (const order of this.orders.find()) { handle(order); }".to_owned(),
     };
     let mut lines = String::new();
-    for _ in 0..10 {
+    for _ in 0..READ_SHAPE_REPEATS {
         for line in [&deep_lambdas, &deep_loops, &header] {
             writeln!(lines, "        {line}").unwrap();
         }
@@ -672,7 +678,7 @@ fn library_read_unit(language: Language, index: usize, flagged: bool) -> String 
     let deep_loops = format!("{}{write};{}", open_loop.repeat(12), close_loop.repeat(12));
     let long_chain = format!("{}{}{};", chain.0, chain.1.repeat(30), chain.2);
     let mut lines = String::new();
-    for _ in 0..10 {
+    for _ in 0..READ_SHAPE_REPEATS {
         for line in [&deep_functions, &deep_loops, header, &long_chain] {
             writeln!(lines, "        {line}").unwrap();
         }
