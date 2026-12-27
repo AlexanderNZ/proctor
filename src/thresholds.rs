@@ -7,7 +7,7 @@
 use std::collections::BTreeMap;
 
 use crate::config::word_list;
-use crate::rules::{Measure, REGISTRY, RuleKind, RuleSpec};
+use crate::rules::{self, Measure, REGISTRY, RuleKind, RuleSpec};
 
 /// The top-level key of the table that holds the thresholds.
 pub const THRESHOLDS_KEY: &str = "thresholds";
@@ -36,8 +36,9 @@ impl Thresholds {
         };
         let mut set = BTreeMap::new();
         for (key, value) in table {
-            let rule = REGISTRY
-                .iter()
+            // Every rule that a finding can name, also a rule about `allow` comments, is known:
+            // such a rule takes no threshold.
+            let rule = rules::known()
                 .find(|rule| rule.id == key.as_str())
                 .ok_or_else(|| {
                     format!(

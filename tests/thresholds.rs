@@ -258,6 +258,15 @@ fn a_key_that_names_a_rule_with_no_threshold_stops_check_and_lists_the_rules_tha
 }
 
 #[test]
+fn a_key_that_names_a_rule_about_allow_comments_says_it_takes_no_threshold_not_that_it_is_unknown()
+{
+    assert_stops_with(
+        "[thresholds]\nallow-needs-reason = 5\n",
+        &format!("thresholds.allow-needs-reason: this rule takes no threshold; {THE_RULES_SHORT}"),
+    );
+}
+
+#[test]
 fn a_value_that_is_not_a_whole_number_in_the_range_stops_check_and_shows_what_was_found() {
     for (written, shown) in [
         ("0", "0"),
