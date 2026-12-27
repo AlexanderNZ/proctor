@@ -266,6 +266,7 @@ A literal that holds `shortestPath(` or `allShortestPaths(` isn't flagged at all
 - **Exploration in tests, notebooks and scripts.** Gosnell: "For developmental purposes, the ability to explore and discover makes sense." The answer is an `allow`, or `check.exclude` for a folder of scripts.
 - **A Cypher path written as test data,** in a string of the test code of a tool like proctor itself. The answer is an `allow`, or test data read from a file the repository excludes.
 - **Text that looks like a Cypher path and isn't one,** such as a diagram in a help string. The answer is an `allow`.
+- **A C# or Rust interpolation with a format specifier in the range,** such as `*1..{depth:N}`. The rule can't tell `{depth:N}` from a property map, `{since: 2020}`: both are a brace, a name and a colon. The answer is to format the number before it goes into the text, or an `allow`.
 
 **Missed, by design:**
 
@@ -318,7 +319,7 @@ Through the built binary, as the other rules are tested:
 6. **One finding for one read.** In a loop, `sqlx::query("SELECT …").fetch_one(&pool)`, `em.createQuery("SELECT …").getResultList()` and the two-statement JDBC form each give one D1 finding, at the read.
 7. **The pack.** `proctor explain database` lists D1, D2 and D3 with their recommended levels and editions. `proctor explain no-query-in-loop` prints `pack: database (edition 1); recommended level: flagged`, and ends with the shared section on the import gates, as does `proctor explain no-sql-string-concatenation`. `proctor packs` prints the `database` block in the order the packs were added, and its snapshot changes with the ticket that creates the pack. The editions test passes with `database` at 1, 2 and 3. `registry_problems` passes with the shared files in D1's folder.
 8. **One list** (ticket 4, the second user of the shared file). A test removes one library from the shared file and sees both D1's and D2's examples fail. Ticket 2, which has no user yet, proves the merge with a unit test instead.
-9. **proctor's own code** passes all three. proctor holds no database code, and D1 has no mark 3 in Rust, so its test git repositories (`repo.read(..)` in a loop) aren't reads. D3 reads Rust strings too: a proctor test that needs an unbounded Cypher path as data either reads it from the excluded examples folder or holds an `allow` with the reason, and the D3 ticket says which.
+9. **proctor's own code** passes all three. proctor holds no database code, and D1 has no mark 3 in Rust, so its test git repositories (`repo.read(..)` in a loop) aren't reads. D3 reads Rust strings too: a proctor test that needs an unbounded Cypher path as data either reads it from the excluded examples folder or holds an `allow` with the reason, and the D3 ticket says which. The D3 ticket (#124) took a third way: the tests and the speed guard make each path at run time from two literals, a prefix and a range, so no literal of proctor's own code holds a whole path, and the paths that are written whole are in the examples folder.
 
 The speed guard (`tests/rule_speed.rs`) reads the registry, so it covers the three rules with no edit. D3 runs a regex on every string literal, so the speed guard is the check that it stays cheap.
 

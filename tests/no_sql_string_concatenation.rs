@@ -566,9 +566,12 @@ fn prisma_counts_on_a_chain_that_starts_at_a_client_named_prisma_with_no_import(
 
 // The levels, the trial and the pack (test 7).
 
-/// The note when `database` is reviewed at edition 1 and a file in a language of the rule is
-/// checked: D2 joined the pack at edition 2.
-const TRIAL_NOTE: &str = "proctor: database is at edition 2 and you reviewed edition 1. On trial, running report-only: no-sql-string-concatenation. See its findings with `proctor check --include-report-only`, then set packs.database.reviewed = 2\n";
+/// The note when `database` is reviewed at edition 1 and a file in a language of the rules is
+/// checked: D2 joined the pack at edition 2 and D3 at edition 3, so both are on trial.
+const TRIAL_NOTE: &str = "proctor: database is at edition 3 and you reviewed edition 1. On trial, running report-only: no-sql-string-concatenation, no-unbounded-variable-length-path. See its findings with `proctor check --include-report-only`, then set packs.database.reviewed = 3\n";
+
+/// The note when `database` is reviewed at edition 2: D2 is reviewed, and only D3 is on trial.
+const D3_TRIAL_NOTE: &str = "proctor: database is at edition 3 and you reviewed edition 2. On trial, running report-only: no-unbounded-variable-length-path. See its findings with `proctor check --include-report-only`, then set packs.database.reviewed = 3\n";
 
 #[test]
 fn the_rule_is_off_until_the_repository_switches_the_database_pack_on() {
@@ -609,7 +612,7 @@ fn with_the_database_pack_reviewed_at_2_the_finding_is_flagged_so_it_is_printed_
 
     assert_eq!(plain.status.code(), Some(0), "{}", stderr(&plain));
     assert_eq!(stdout(&plain), d2_line("flagged", ONE_TEXT_PATH, 4, 27));
-    assert_eq!(notes(&plain), "");
+    assert_eq!(notes(&plain), D3_TRIAL_NOTE);
     assert_eq!(strict.status.code(), Some(1), "{}", stderr(&strict));
     assert_eq!(stdout(&strict), d2_line("flagged", ONE_TEXT_PATH, 4, 27));
 }
@@ -624,7 +627,7 @@ fn proctor_packs_shows_the_database_pack_on_trial_for_this_rule_when_a_java_file
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
     assert!(
         stdout(&output).contains(
-            "database (edition 2): code that reads or writes a SQL or graph database\n  needs: nothing\n  here: on, level flagged, reviewed 1; on trial: no-sql-string-concatenation\n  found: nothing to set up\n"
+            "database (edition 3): code that reads or writes a SQL or graph database\n  needs: nothing\n  here: on, level flagged, reviewed 1; on trial: no-sql-string-concatenation, no-unbounded-variable-length-path\n  found: nothing to set up\n"
         ),
         "{}",
         stdout(&output)

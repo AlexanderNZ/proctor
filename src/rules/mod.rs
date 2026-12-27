@@ -153,6 +153,11 @@ pub mod no_sql_string_concatenation {
     pub mod rule;
 }
 
+pub mod no_unbounded_variable_length_path {
+    //! D3 `no-unbounded-variable-length-path`.
+    pub mod rule;
+}
+
 /// One rule: its permanent slug, its display code, its words and its check.
 #[derive(Debug)]
 pub struct RuleSpec {
@@ -425,6 +430,7 @@ pub static REGISTRY: &[RuleSpec] = &[
     no_banned_package_import::rule::RULE,
     no_query_in_loop::rule::RULE,
     no_sql_string_concatenation::rule::RULE,
+    no_unbounded_variable_length_path::rule::RULE,
 ];
 
 /// Every rule that a finding can name: the rules a repository can turn on, then
@@ -952,6 +958,12 @@ mod tests {
                 ("no-banned-package-import", "layers", 3, "required"),
                 ("no-query-in-loop", "database", 1, "flagged"),
                 ("no-sql-string-concatenation", "database", 2, "flagged"),
+                (
+                    "no-unbounded-variable-length-path",
+                    "database",
+                    3,
+                    "flagged"
+                ),
             ]
         );
     }

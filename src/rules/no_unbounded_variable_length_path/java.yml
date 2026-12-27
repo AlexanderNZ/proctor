@@ -1,0 +1,14 @@
+# D3 no-unbounded-variable-length-path, in Java: a string literal or a text block that holds a
+# Cypher variable-length path with no upper bound. The words of a finding are in rule.rs. The
+# examples are the tests (docs/design/data-access.md, "D3 `no-unbounded-variable-length-path`").
+#
+# The rule reads every string literal, because Cypher is often kept in a constant or in an
+# annotation (`@Query("…")`), away from the call that runs it. The shape and the exception for
+# `shortestPath(..)` are in the shared file `path.yml`. A finding starts at the literal, and its
+# fingerprint holds the literal (`OffendingCode::Matched`).
+rule:
+  all:
+    - kind: string_literal
+    - matches: unbounded-path
+    - not:
+        matches: stops-at-first-match

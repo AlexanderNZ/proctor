@@ -3,7 +3,7 @@
 //! user's repository. F7 once took 66 of 69 seconds on a large monorepo, and no test noticed.
 //!
 //! For each language, the test writes one large generated file. The file holds the shapes that the
-//! rules read: imports, calls, `try` and `catch`, loops, `wait` calls, lazy fields behind `synchronized` blocks, `catch` of an interrupt in long methods, `lock()` statements in a file that imports a lock, classes with many members and an `equals` method, `async` methods with long parameter lists, `lock` statements around long bodies, `throw` statements in nested `catch` clauses, `throw` statements in `Dispose` methods and finalizers, `unsafe` blocks under long runs of comments, names that say secret with a placeholder or a secret as the value, PEM keys and `Bearer` values under any name, methods whose `return null` sits under deep blocks and lambdas, long runs of comparisons with `==` and `!=` beside literals and brackets, assertions with long chains, deep brackets and nested lambdas, reads of repository fields under long chains of lambdas and deep loops, reads of database libraries under the same shapes and at the end of long chains, query texts built from long chains of parts, functions with a flag argument and calls
+//! rules read: imports, calls, `try` and `catch`, loops, `wait` calls, lazy fields behind `synchronized` blocks, `catch` of an interrupt in long methods, `lock()` statements in a file that imports a lock, classes with many members and an `equals` method, `async` methods with long parameter lists, `lock` statements around long bodies, `throw` statements in nested `catch` clauses, `throw` statements in `Dispose` methods and finalizers, `unsafe` blocks under long runs of comments, names that say secret with a placeholder or a secret as the value, PEM keys and `Bearer` values under any name, methods whose `return null` sits under deep blocks and lambdas, long runs of comparisons with `==` and `!=` beside literals and brackets, assertions with long chains, deep brackets and nested lambdas, reads of repository fields under long chains of lambdas and deep loops, reads of database libraries under the same shapes and at the end of long chains, query texts built from long chains of parts, string literals with long runs of Cypher path marks, functions with a flag argument and calls
 //! that pause. Then it runs `proctor check` with one rule on, for each rule that has a pattern in
 //! that language, and compares the time of each rule with the median time of the rules on the same
 //! file. The rules come from the registry and the languages from the rule's own list, so a rule or
@@ -94,6 +94,7 @@ fn rust_unit(index: usize, flagged: bool) -> String {
     );
     text.push_str(&library_read_unit(Language::Rust, index, flagged));
     text.push_str(&text_unit(Language::Rust, index, flagged));
+    text.push_str(&path_unit(Language::Rust, index, flagged));
     if flagged {
         write!(
             text,
@@ -290,6 +291,7 @@ fn java_unit(index: usize, flagged: bool) -> String {
     text.push_str(&repository_unit(Language::Java, index, flagged));
     text.push_str(&library_read_unit(Language::Java, index, flagged));
     text.push_str(&text_unit(Language::Java, index, flagged));
+    text.push_str(&path_unit(Language::Java, index, flagged));
     write!(
         text,
         "class Step{index} {{\n    String run(Path path) {{\n        String value = compute({index});\n        render(value, path);\n        log(\"step {index}\");\n        try {{\n            Files.delete(path);\n        }} catch (IOException e) {{\n            handle(e);\n        }}\n        for (int attempt = 0; attempt < 3; attempt++) {{\n            retry(attempt);\n        }}\n        synchronized (this) {{\n            while (!ready({index})) {{\n                wait();\n            }}\n        }}\n        return value;\n    }}\n}}\n\n"
@@ -366,6 +368,15 @@ fn typescript_unit(index: usize, flagged: bool, jsx: bool) -> String {
         flagged,
     ));
     text.push_str(&text_unit(
+        if jsx {
+            Language::Tsx
+        } else {
+            Language::TypeScript
+        },
+        index,
+        flagged,
+    ));
+    text.push_str(&path_unit(
         if jsx {
             Language::Tsx
         } else {
@@ -724,6 +735,68 @@ fn text_unit(language: Language, index: usize, flagged: bool) -> String {
         _ => format!(
             "export function texts{index}(pool: Pool, id: string, t: string, u: string, a: string, z: string) {{\n{lines}}}\n\n"
         ),
+    }
+}
+
+/// Many string literals with the marks of a Cypher path, for D3 `no-unbounded-variable-length-path`:
+/// the rule runs one pattern on the text of every string literal, so the cost grows with the
+/// number of literals and with the length of each one. Each near miss is a long literal that holds
+/// many relationship patterns with a bound, many `)-[` starts that never reach a `*`, many
+/// brackets with a long run of types and no star, a long run of white space and dashes after a
+/// `)`, a long run of stars with no `]`, or a `shortestPath(` call before many unbounded paths;
+/// and many short literals. No finding comes of it. When `flagged`, the unit also holds long
+/// literals that have an unbounded path at the end, after the long runs.
+fn path_unit(language: Language, index: usize, flagged: bool) -> String {
+    let long = 200;
+    // The star is joined to the text at run time, so no literal of this file holds a whole path
+    // (docs/design/data-access.md, "How we'll know it works", test 9).
+    let star = "*";
+    let bounded = "MATCH (a)-[:KNOWS*1..5]->(b) UNION ".repeat(long);
+    let one_step = "MATCH (a)-[:KNOWS]->(b) UNION ".repeat(long);
+    let starts = "(a)-[".repeat(long);
+    let types = format!("MATCH (a)-[:{}]->(b)", "KNOWS|".repeat(long));
+    let space = format!("MATCH (a){}[", " - ".repeat(long));
+    let runs = format!("MATCH (a)-[{}", "*".repeat(long));
+    let paths = format!("(c)-[{star}]->(d) ").repeat(long);
+    let stops = format!("MATCH p = shortestPath((a)-[:KNOWS*]->(b)) {paths}");
+    let at_end = |run: &str| format!("{run}MATCH (a)-[:KNOWS{star}]->(b)");
+    let mut texts = vec![
+        bounded.clone(),
+        one_step.clone(),
+        starts.clone(),
+        types.clone(),
+        space.clone(),
+        runs.clone(),
+        stops,
+    ];
+    texts.extend((0..40).map(|number| format!("MATCH (n{number})-[:R*1..3]->(m) RETURN m")));
+    if flagged {
+        texts.extend([
+            at_end(&bounded),
+            at_end(&one_step),
+            at_end(&starts),
+            at_end(&types),
+        ]);
+    }
+    let lines: String = texts
+        .iter()
+        .enumerate()
+        .map(|(number, text)| match language {
+            Language::Java => format!("        String q{number} = \"{text}\";\n"),
+            Language::CSharp => format!("        var q{number} = \"{text}\";\n"),
+            Language::Rust => format!("    let q{number} = \"{text}\";\n"),
+            _ => format!("  const q{number} = \"{text}\";\n"),
+        })
+        .collect();
+    match language {
+        Language::Java => {
+            format!("class Paths{index} {{\n    void run() {{\n{lines}    }}\n}}\n\n")
+        }
+        Language::CSharp => {
+            format!("class Paths{index}\n{{\n    void Run()\n    {{\n{lines}    }}\n}}\n\n")
+        }
+        Language::Rust => format!("fn paths{index}() {{\n{lines}}}\n\n"),
+        _ => format!("export function paths{index}() {{\n{lines}}}\n\n"),
     }
 }
 
@@ -1190,6 +1263,7 @@ fn csharp_unit(index: usize, flagged: bool) -> String {
     text.push_str(&repository_unit(Language::CSharp, index, flagged));
     text.push_str(&library_read_unit(Language::CSharp, index, flagged));
     text.push_str(&text_unit(Language::CSharp, index, flagged));
+    text.push_str(&path_unit(Language::CSharp, index, flagged));
     write!(
         text,
         "class Step{index}\n{{\n    string Run(string path)\n    {{\n        var value = Compute({index});\n        Render(value, path);\n        Log(\"step {index}\");\n        try\n        {{\n            File.Delete(path);\n        }}\n        catch (IOException e)\n        {{\n            Handle(e);\n        }}\n        for (var attempt = 0; attempt < 3; attempt++)\n        {{\n            Retry(attempt);\n        }}\n        return value;\n    }}\n}}\n\n"

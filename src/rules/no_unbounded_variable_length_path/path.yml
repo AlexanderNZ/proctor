@@ -1,0 +1,23 @@
+# D3 no-unbounded-variable-length-path: the part of the shape that every language shares, as
+# `utils` (docs/design/data-access.md, "D3 `no-unbounded-variable-length-path`"). The YAML of each
+# language names the kinds of its string nodes, and reads the text of a node with these two
+# entries. Neither entry names a node kind, so one text means the same in every language.
+utils:
+  # A Cypher variable-length path with no upper bound, in the text of a literal:
+  #   - `)`, white space, `-` or `<-`, white space and `[`, so the path stands after a node;
+  #   - an optional variable and relationship types (`r`, `:KNOWS`, `r:KNOWS|LIKES`), which hold
+  #     no bracket, star, brace or parenthesis;
+  #   - `*`;
+  #   - an optional range that has no number after its `..` (`*..`, `*2..`, `*0 .. `);
+  #   - `]`, or a property map that starts with a key and a colon (`{since: 2020}`, also with
+  #     doubled braces, as a format string writes them).
+  # So `*3`, `*1..5` and `*..4` are bounded, and a range with an interpolation (`*1..${depth}`,
+  # `*1..{depth}`) has a bound too, because a key and a colon do not follow its brace. Text between
+  # `*` and `]` that is not a range, as in the regex `(\d+)-[*+]`, is not a path.
+  unbounded-path:
+    regex: '\)\s*<?-\s*\[[^\[\]*{}()]*\*\s*(?:\d*\s*\.\.\s*)?(?:\]|\{+\s*\w+\s*:[^}]*\}+\s*\])'
+
+  # A literal with a call that stops at the first match. The rule does not find which path
+  # stands inside the call, so the whole literal is not read.
+  stops-at-first-match:
+    regex: 'shortestPath\(|allShortestPaths\('

@@ -958,6 +958,16 @@ const ONE_FINDING_SARIF: &str = r#"{
             },
             {
               "help": {
+                "markdown": "@explain:no-unbounded-variable-length-path@",
+                "text": "@explain:no-unbounded-variable-length-path@"
+              },
+              "id": "no-unbounded-variable-length-path",
+              "shortDescription": {
+                "text": "a variable-length path with no upper bound can walk the whole graph"
+              }
+            },
+            {
+              "help": {
                 "markdown": "@explain:allow-needs-reason@",
                 "text": "@explain:allow-needs-reason@"
               },
