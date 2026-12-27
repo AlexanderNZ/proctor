@@ -4,7 +4,9 @@
 //!
 //! For each language, the test writes one large generated file. The file holds the shapes that the
 //! rules read: imports, calls, `try` and `catch`, loops, `wait` calls, lazy fields behind `synchronized` blocks, `catch` of an interrupt in long methods, `lock()` statements in a file that imports a lock, classes with many members and an `equals` method, `async` methods with long parameter lists, `lock` statements around long bodies, `throw` statements in nested `catch` clauses, `throw` statements in `Dispose` methods and finalizers, `unsafe` blocks under long runs of comments, names that say secret with a placeholder or a secret as the value, PEM keys and `Bearer` values under any name, methods whose `return null` sits under deep blocks and lambdas, long runs of comparisons with `==` and `!=` beside literals and brackets, assertions with long chains, deep brackets and nested lambdas, reads of repository fields under long chains of lambdas and deep loops, reads of database libraries under the same shapes and at the end of long chains, query texts built from long chains of parts, string literals with long runs of Cypher path marks, responses in `catch` blocks and error handlers, with and without a stack form, under deep blocks, one value class with hundreds of setters and fields, an `equals` of many comparisons and a nested builder, interfaces of many methods with long
-//! parameter lists and functions with more parameters than the limit, functions with a flag
+//! parameter lists and functions with more parameters than the limit, `else if` chains and
+//! `match` or `switch` statements of many arms, functions nested past the limit with a closure or
+//! a lambda in the innermost block, functions with a flag
 //! argument and calls that pause. Then it runs `proctor check` with one rule on, for each rule that has a pattern in
 //! that language, and compares the time of each rule with the median time of the rules on the same
 //! file. The rules come from the registry and the languages from the rule's own list, so a rule or
@@ -106,6 +108,7 @@ fn rust_unit(index: usize, flagged: bool) -> String {
     }
     text.push_str(&rust_unsafe_unit(index, flagged));
     text.push_str(&parameter_unit(Language::Rust, index, flagged));
+    text.push_str(&nesting_unit(Language::Rust, index, flagged));
     text.push_str(&secret_unit(Language::Rust, index, flagged));
     text.push_str(&float_unit(Language::Rust, index, flagged));
     text
@@ -298,6 +301,7 @@ fn java_unit(index: usize, flagged: bool) -> String {
     text.push_str(&leak_unit(Language::Java, index, flagged));
     text.push_str(&value_unit(Language::Java, index));
     text.push_str(&parameter_unit(Language::Java, index, flagged));
+    text.push_str(&nesting_unit(Language::Java, index, flagged));
     write!(
         text,
         "class Step{index} {{\n    String run(Path path) {{\n        String value = compute({index});\n        render(value, path);\n        log(\"step {index}\");\n        try {{\n            Files.delete(path);\n        }} catch (IOException e) {{\n            handle(e);\n        }}\n        for (int attempt = 0; attempt < 3; attempt++) {{\n            retry(attempt);\n        }}\n        synchronized (this) {{\n            while (!ready({index})) {{\n                wait();\n            }}\n        }}\n        return value;\n    }}\n}}\n\n"
@@ -326,6 +330,15 @@ fn typescript_unit(index: usize, flagged: bool, jsx: bool) -> String {
         .unwrap();
     }
     text.push_str(&parameter_unit(
+        if jsx {
+            Language::Tsx
+        } else {
+            Language::TypeScript
+        },
+        index,
+        flagged,
+    ));
+    text.push_str(&nesting_unit(
         if jsx {
             Language::Tsx
         } else {
@@ -1534,6 +1547,7 @@ fn csharp_unit(index: usize, flagged: bool) -> String {
     text.push_str(&leak_unit(Language::CSharp, index, flagged));
     text.push_str(&value_unit(Language::CSharp, index));
     text.push_str(&parameter_unit(Language::CSharp, index, flagged));
+    text.push_str(&nesting_unit(Language::CSharp, index, flagged));
     write!(
         text,
         "class Step{index}\n{{\n    string Run(string path)\n    {{\n        var value = Compute({index});\n        Render(value, path);\n        Log(\"step {index}\");\n        try\n        {{\n            File.Delete(path);\n        }}\n        catch (IOException e)\n        {{\n            Handle(e);\n        }}\n        for (var attempt = 0; attempt < 3; attempt++)\n        {{\n            Retry(attempt);\n        }}\n        return value;\n    }}\n}}\n\n"
@@ -1608,6 +1622,107 @@ fn parameter_unit(language: Language, index: usize, flagged: bool) -> String {
         text.push_str(&long);
     }
     text
+}
+
+/// The arms of the `else if` chain and of the `match` or `switch` of [`nesting_unit`].
+const NESTING_ARMS: usize = 30;
+
+/// The levels of the function of [`nesting_unit`] that goes past the limit of X2: more than twice
+/// its default of four.
+const NESTING_LEVELS: usize = 10;
+
+/// Nested blocks, for X2 `no-deep-nesting`: the rule visits each node of the tree once, with the
+/// levels that hold it, so the cost grows with the size of the tree and with its depth. The near
+/// misses are an `else if` chain of many arms, which the grammars nest one inside another, a
+/// `match` or `switch` of many arms that each hold an `if`, and a function whose blocks stop at
+/// the limit. When `flagged`, the unit also holds a function nested ten levels deep, with a closure
+/// or a lambda in its innermost block that starts the count again.
+fn nesting_unit(language: Language, index: usize, flagged: bool) -> String {
+    let rust = language == Language::Rust;
+    let open = |condition: &str| {
+        if rust {
+            format!("if {condition} {{\n")
+        } else {
+            format!("if ({condition}) {{\n")
+        }
+    };
+
+    let mut chain = String::new();
+    for arm in 0..NESTING_ARMS {
+        let keyword = if arm == 0 { "" } else { "} else " };
+        chain += &format!("{keyword}{}    run();\n", open(&format!("code == {arm}")));
+    }
+    chain += "}\n";
+
+    let mut arms = String::new();
+    for arm in 0..NESTING_ARMS {
+        arms += &match language {
+            Language::Rust => format!(
+                "        {arm} => {{\n            {}                run();\n            }}\n        }}\n",
+                open("flag()")
+            ),
+            Language::Java | Language::CSharp | Language::TypeScript | Language::Tsx => {
+                format!(
+                    "        case {arm}:\n            {}                run();\n            }}\n            break;\n",
+                    open("flag()")
+                )
+            }
+        };
+    }
+
+    let levels = |count: usize, inner: &str| {
+        let mut text = String::new();
+        for level in 0..count {
+            text += &open(&format!("c{level}"));
+        }
+        text += inner;
+        text += &"}\n".repeat(count);
+        text
+    };
+
+    let mut unit = match language {
+        Language::Rust => format!(
+            "fn nest_chain{index}(code: u32) {{\n{chain}}}\n\nfn nest_arms{index}(code: u32) {{\n    match code {{\n{arms}        _ => {{}}\n    }}\n}}\n\nfn nest_limit{index}() {{\n{}}}\n\n",
+            levels(4, "run();\n")
+        ),
+        Language::Java => format!(
+            "class Nest{index} {{\n    void chain(int code) {{\n{chain}    }}\n\n    void arms(int code) {{\n        switch (code) {{\n{arms}            default:\n                break;\n        }}\n    }}\n\n    void limit() {{\n{}    }}\n}}\n\n",
+            levels(4, "run();\n")
+        ),
+        Language::TypeScript | Language::Tsx => format!(
+            "function nestChain{index}(code: number): void {{\n{chain}}}\n\nfunction nestArms{index}(code: number): void {{\n    switch (code) {{\n{arms}        default:\n            break;\n    }}\n}}\n\nfunction nestLimit{index}(): void {{\n{}}}\n\n",
+            levels(4, "run();\n")
+        ),
+        Language::CSharp => format!(
+            "class Nest{index}\n{{\n    void Chain(int code)\n    {{\n{chain}    }}\n\n    void Arms(int code)\n    {{\n        switch (code)\n        {{\n{arms}            default:\n                break;\n        }}\n    }}\n\n    void Limit()\n    {{\n{}    }}\n}}\n\n",
+            levels(4, "run();\n")
+        ),
+    };
+    if flagged {
+        let at_the_limit = levels(4, "run();\n");
+        let restart = match language {
+            Language::Rust => format!("let task = || {{\n{at_the_limit}}};\n"),
+            Language::Java => format!("Runnable task = () -> {{\n{at_the_limit}}};\n"),
+            Language::TypeScript | Language::Tsx => {
+                format!("const task = () => {{\n{at_the_limit}}};\n")
+            }
+            Language::CSharp => format!("Action task = () => {{\n{at_the_limit}}};\n"),
+        };
+        let deep = levels(NESTING_LEVELS, &restart);
+        unit += &match language {
+            Language::Rust => format!("fn nest_deep{index}() {{\n{deep}}}\n\n"),
+            Language::Java => {
+                format!("class NestDeep{index} {{\n    void run() {{\n{deep}    }}\n}}\n\n")
+            }
+            Language::TypeScript | Language::Tsx => {
+                format!("function nestDeep{index}(): void {{\n{deep}}}\n\n")
+            }
+            Language::CSharp => {
+                format!("class NestDeep{index}\n{{\n    void Run()\n    {{\n{deep}    }}\n}}\n\n")
+            }
+        };
+    }
+    unit
 }
 
 /// The values of a secret that pass a filter of C15 `no-hardcoded-secret`, each by another filter.

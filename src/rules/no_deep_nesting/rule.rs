@@ -406,7 +406,11 @@ mod tests {
 
     /// `kinds` without `kind`.
     fn without<'a>(kinds: &[&'a str], kind: &str) -> Vec<&'a str> {
-        kinds.iter().copied().filter(|other| *other != kind).collect()
+        kinds
+            .iter()
+            .copied()
+            .filter(|other| *other != kind)
+            .collect()
     }
 
     #[test]
@@ -439,7 +443,11 @@ mod tests {
     {
         for (language, source, inside_a_function) in GOOD {
             let full = shape(language);
-            assert_eq!(flagged(full, language, source), BTreeSet::new(), "{language:?}");
+            assert_eq!(
+                flagged(full, language, source),
+                BTreeSet::new(),
+                "{language:?}"
+            );
             for kind in inside_a_function {
                 assert!(
                     full.restarts.contains(kind),
@@ -475,8 +483,7 @@ mod tests {
 
     #[test]
     fn the_count_of_a_region_is_the_deepest_level_that_it_reaches() {
-        let source =
-            "fn f(a: bool) { if a { if a { if a { if a { if a { if a { if a { run(); } } } } } } } }\n";
+        let source = "fn f(a: bool) { if a { if a { if a { if a { if a { if a { if a { run(); } } } } } } } }\n";
 
         let found = find(Language::Rust, source, 4);
 

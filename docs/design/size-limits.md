@@ -358,6 +358,17 @@ Ticket 2 built `[thresholds]`. Each point below is a choice of that implementati
 - **The top of the range is one function,** `Measure::top_threshold`, and the bottom is one constant, `Measure::LOWEST_THRESHOLD`. The check, the messages and `proctor explain` read both.
 - **The table is read in `src/thresholds.rs`,** as the layer map is read in `src/layers.rs`. `proctor check` hands it to the count as it hands over the layer map, and a rule with no line counts by its default.
 
+## Where the third implementation differs from this text (#131)
+
+Ticket 3 built X2. Each point below is a choice of that implementation, and a change to one is a change to this list.
+
+- **The `let … else` is the `else` block, not the declaration.** The count treats the `block` in the `alternative` field of a `let_declaration` as the block that adds a level, and starts the finding at the `let` keyword. The result is the one the table gives: the value of the `let` and the code after it are at the level of the `let`, and the code in the `else` is one level below. The `let_declaration` kind is in no table.
+- **A Java `class_body` restarts the count wherever it is,** not only inside a function. Outside a function the count is at 0 already, so the result is the same, and the list has one rule less. The `block` child of a `class_body` (an initializer block) is not a kind of its own: the `class_body` around it restarts the count.
+- **Some restart kinds change no count that an example can show.** A method, a constructor, a destructor, an operator, a property, an indexer and an accessor can stand in no function, and the count is at 0 at each of them already, so no `good` example can show that the count needs them. They stay in the tables as the design lists them. The unit test that takes each kind out of the tables names only the kinds that can stand inside a function (Rust: `fn`, closure, `async` block; Java: lambda, `class_body`; C#: lambda, anonymous method, local function; TypeScript and TSX: each kind of the table).
+- **A C# field initialiser and an expression-bodied property have no `bad` line.** Neither can hold a block that adds a level: a lambda in them restarts the count, and a `switch` expression adds none. The `bad` file holds the other C# cases of test 3: top-level statements, and the body of an accessor, which counts from 0.
+- **The finding covers the head of the block.** Its width is the first line of the head, such as `if order.is_paid()`, so the `full` format underlines the head, and the fingerprint holds the same text.
+- **The walk keeps its own stack.** A source nested a thousand levels deep gives one finding and does not overflow the stack of a thread.
+
 ## Questions for the maintainer
 
 **Ruled, 2026-12-26.** The maintainer took the recommended answer to each question, and named the new packs `database`, `complexity`, `http` and `domain-model`. The questions stay below as the record of what was asked. Nothing in this design is open.

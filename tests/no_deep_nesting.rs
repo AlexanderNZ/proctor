@@ -125,7 +125,10 @@ fn line_of(path: &str, line: usize, column: usize, depth: usize) -> String {
 fn the_fifth_level_is_a_finding_at_its_block_with_the_depth_and_the_limit_and_the_fourth_is_not() {
     let repo = Repo::with_config(X2_REQUIRED);
     repo.track("src/lib.rs", RUST_FIVE);
-    let four = RUST_FIVE.replace("                    if e {\n                        run();\n                    }\n", "                    run();\n");
+    let four = RUST_FIVE.replace(
+        "                    if e {\n                        run();\n                    }\n",
+        "                    run();\n",
+    );
     let clean = Repo::with_config(X2_REQUIRED);
     clean.track("src/lib.rs", &four);
 
@@ -187,11 +190,15 @@ fn assert_bad_copy(example_file: &str, path: &str) {
     assert_eq!(found, marked_lines(&source), "{}", stdout(&output));
     for line in stdout(&output).lines() {
         let words = line
-            .split_once(&format!(": required X2[{SLUG}] this block takes its function to "))
+            .split_once(&format!(
+                ": required X2[{SLUG}] this block takes its function to "
+            ))
             .unwrap_or_else(|| panic!("{line}"))
             .1;
         assert!(
-            words.ends_with(&format!(" levels of nesting, past the limit of 4; fix: {FIX}")),
+            words.ends_with(&format!(
+                " levels of nesting, past the limit of 4; fix: {FIX}"
+            )),
             "{line}"
         );
     }
@@ -477,8 +484,7 @@ fn the_rule_is_off_until_the_repository_switches_the_pack_on_or_names_the_rule()
 // `allow`.
 
 #[test]
-fn an_allow_on_the_line_before_the_block_covers_the_finding_and_one_before_the_function_does_not()
- {
+fn an_allow_on_the_line_before_the_block_covers_the_finding_and_one_before_the_function_does_not() {
     let before_the_block = RUST_FIVE.replace(
         "                    if e {",
         "                    // proctor: allow no-deep-nesting: the nesting is the shape of this parser\n                    if e {",
@@ -501,8 +507,7 @@ fn an_allow_on_the_line_before_the_block_covers_the_finding_and_one_before_the_f
 
     assert_eq!(covered.status.code(), Some(0), "{}", stderr(&covered));
     assert_eq!(stdout(&covered), "");
-    // The `allow` on the function covers its next line only: the finding stays, and the `allow`
-    // is a finding of its own.
+    // The `allow` on the function covers its next line only, so the finding at the block stays.
     assert_eq!(function.status.code(), Some(1), "{}", stderr(&function));
     assert!(
         stdout(&function).contains(&format!("src/lib.rs:7:21: required X2[{SLUG}]")),
@@ -532,7 +537,7 @@ fn the_agent_format_gives_the_agent_words_with_the_depth_and_the_limit_and_never
     assert_eq!(
         text,
         format!(
-            "X2 {SLUG} (required) at src/lib.rs:6:21\nfact: the code from this block on is nested 5 levels deep in its function, and the limit is 4\ncode: if e {\nfix: return early so the rest needs no `else`, or move the inner part into a function whose name says what it does; if the nesting is the shape of the problem, such as a parser or a state machine, say so in your report\n"
+            "X2 {SLUG} (required) at src/lib.rs:6:21\nfact: the code from this block on is nested 5 levels deep in its function, and the limit is 4\ncode: if e {{\nfix: return early so the rest needs no `else`, or move the inner part into a function whose name says what it does; if the nesting is the shape of the problem, such as a parser or a state machine, say so in your report\n"
         )
     );
     assert!(!text.contains("thresholds"), "{text}");

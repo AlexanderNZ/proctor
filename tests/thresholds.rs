@@ -229,7 +229,8 @@ fn assert_stops_with(config: &str, message: &str) {
 
 const THE_RULES: &str =
     "the rules that take a threshold are no-deep-nesting and no-long-parameter-list";
-const THE_RULES_SHORT: &str = "the rules that take one are no-deep-nesting and no-long-parameter-list";
+const THE_RULES_SHORT: &str =
+    "the rules that take one are no-deep-nesting and no-long-parameter-list";
 
 #[test]
 fn thresholds_that_is_not_a_table_stops_check() {
@@ -396,4 +397,197 @@ fn an_x1_finding_keeps_its_fingerprint_when_the_threshold_changes() {
     assert_eq!(at_default.len(), 1);
     assert_eq!(lowered, at_default);
     assert_eq!(raised, at_default);
+}
+
+// X2 `no-deep-nesting`: its part of tests 4 and 7, its range (test 5) and its threshold line.
+
+const X2_SLUG: &str = "no-deep-nesting";
+
+/// X2 at `required`, so a finding exits 1.
+const X2_REQUIRED: &str = "[rules]\nno-deep-nesting = \"required\"\n";
+
+const X2_FIX: &str = "return early, or move the inner part into a function of its own";
+
+/// A Rust function nested `levels` deep, each block an `if` with a condition of its own, so the
+/// head of each block differs. The `if` of level `n` is at line `n + 1` and column `4 * n + 1`.
+fn rust_nested(levels: usize) -> String {
+    let mut text = String::from("fn f() {\n");
+    for level in 1..=levels {
+        text += &format!("{}if c{level} {{\n", "    ".repeat(level));
+    }
+    text += &format!("{}run();\n", "    ".repeat(levels + 1));
+    for level in (1..=levels).rev() {
+        text += &format!("{}}}\n", "    ".repeat(level));
+    }
+    text += "}\n";
+    text
+}
+
+/// What `proctor check --format concise` prints for `source` at `src/lib.rs` with X2 at
+/// `required` and `thresholds` as the text of the `[thresholds]` table.
+fn x2_concise_with(thresholds: &str, source: &str) -> Output {
+    let repo = Repo::with_config(&format!("{X2_REQUIRED}\n{thresholds}"));
+    repo.track("src/lib.rs", source);
+    repo.check(&["--format", "concise"])
+}
+
+/// The concise line of a finding of X2 at `line` and `column` of `src/lib.rs`.
+fn x2_line(line: usize, column: usize, depth: usize, limit: usize) -> String {
+    format!(
+        "src/lib.rs:{line}:{column}: required X2[{X2_SLUG}] this block takes its function to {depth} levels of nesting, past the limit of {limit}; fix: {X2_FIX}\n"
+    )
+}
+
+#[test]
+fn a_threshold_of_3_flags_a_level_4_block_that_the_default_leaves_alone() {
+    let source = rust_nested(4);
+
+    let default = x2_concise_with("", &source);
+    let lowered = x2_concise_with("[thresholds]\nno-deep-nesting = 3\n", &source);
+
+    assert_eq!(default.status.code(), Some(0), "{}", stderr(&default));
+    assert_eq!(stdout(&default), "");
+    assert_eq!(lowered.status.code(), Some(1), "{}", stderr(&lowered));
+    assert_eq!(stdout(&lowered), x2_line(5, 17, 4, 3));
+}
+
+#[test]
+fn a_threshold_of_5_leaves_a_level_5_block_alone_and_a_level_6_block_is_a_finding() {
+    let five = rust_nested(5);
+    let six = rust_nested(6);
+
+    let default = x2_concise_with("", &five);
+    let raised_five = x2_concise_with("[thresholds]\nno-deep-nesting = 5\n", &five);
+    let raised_six = x2_concise_with("[thresholds]\nno-deep-nesting = 5\n", &six);
+
+    assert_eq!(default.status.code(), Some(1), "{}", stderr(&default));
+    assert_eq!(stdout(&default), x2_line(6, 21, 5, 4));
+    assert_eq!(
+        raised_five.status.code(),
+        Some(0),
+        "{}",
+        stderr(&raised_five)
+    );
+    assert_eq!(stdout(&raised_five), "");
+    assert_eq!(raised_six.status.code(), Some(1), "{}", stderr(&raised_six));
+    assert_eq!(stdout(&raised_six), x2_line(7, 25, 6, 5));
+}
+
+#[test]
+fn the_x2_threshold_ends_at_both_edges_of_its_range() {
+    // 1 is the lowest threshold: a block at level 2 is a finding. 8 is the top: level 9 is.
+    let lowest = x2_concise_with("[thresholds]\nno-deep-nesting = 1\n", &rust_nested(2));
+    let top_at = x2_concise_with("[thresholds]\nno-deep-nesting = 8\n", &rust_nested(8));
+    let top_past = x2_concise_with("[thresholds]\nno-deep-nesting = 8\n", &rust_nested(9));
+
+    assert_eq!(stdout(&lowest), x2_line(3, 9, 2, 1));
+    assert_eq!(top_at.status.code(), Some(0), "{}", stderr(&top_at));
+    assert_eq!(stdout(&top_at), "");
+    assert_eq!(stdout(&top_past), x2_line(10, 37, 9, 8));
+}
+
+#[test]
+fn a_threshold_counts_the_depth_of_the_region_and_not_the_block_that_it_flags() {
+    // At 3, the finding is at level 4, and the region goes down to level 6.
+    let output = x2_concise_with("[thresholds]\nno-deep-nesting = 3\n", &rust_nested(6));
+
+    assert_eq!(stdout(&output), x2_line(5, 17, 6, 3));
+}
+
+#[test]
+fn a_rule_on_trial_counts_by_the_threshold_of_the_repository_too() {
+    // X2 joined `complexity` at edition 2, so a repository that reviewed edition 1 has it on trial.
+    let repo = Repo::with_config(
+        "[packs]\ncomplexity = { level = \"required\", reviewed = 1 }\n\n[thresholds]\nno-deep-nesting = 3\n",
+    );
+    repo.track("src/lib.rs", &rust_nested(4));
+
+    let output = repo.check(&["--format", "concise", "--include-report-only"]);
+
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    assert_eq!(
+        stdout(&output),
+        "src/lib.rs:5:17: report-only X2[no-deep-nesting] this block takes its function to 4 levels of nesting, past the limit of 3; fix: return early, or move the inner part into a function of its own\n"
+    );
+}
+
+#[test]
+fn an_x2_value_that_is_not_a_whole_number_in_the_range_stops_check_and_shows_what_was_found() {
+    for (written, shown) in [
+        ("0", "0"),
+        ("9", "9"),
+        ("-1", "-1"),
+        ("\"4\"", "\"4\""),
+        ("4.5", "4.5"),
+    ] {
+        assert_stops_with(
+            &format!("[thresholds]\nno-deep-nesting = {written}\n"),
+            &format!(
+                "thresholds.no-deep-nesting: must be a whole number from 1 to 8, the most levels of nesting a function may have; found {shown}"
+            ),
+        );
+    }
+}
+
+#[test]
+fn explain_gives_the_range_and_where_a_repository_sets_the_x2_threshold() {
+    let output = Command::cargo_bin("proctor")
+        .unwrap()
+        .args(["explain", X2_SLUG])
+        .output()
+        .unwrap();
+
+    assert_eq!(output.status.code(), Some(0));
+    assert!(
+        stdout(&output).contains(
+            "\nthreshold: 4 by default, from 1 to 8; a repository sets it with thresholds.no-deep-nesting\n"
+        ),
+        "{}",
+        stdout(&output)
+    );
+}
+
+/// The fingerprints of a `check` of `source` at `src/lib.rs` with X2 on and `thresholds` as the
+/// text of the `[thresholds]` table.
+fn x2_fingerprints(thresholds: &str, source: &str) -> Vec<String> {
+    let repo = Repo::with_config(&format!("{X2_REQUIRED}\n{thresholds}"));
+    repo.track("src/lib.rs", source);
+    let output = repo.check(&["--format", "jsonl"]);
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    stdout(&output)
+        .lines()
+        .map(|line| {
+            let finding: serde_json::Value = serde_json::from_str(line).unwrap();
+            finding["fingerprint"].as_str().unwrap().to_owned()
+        })
+        .collect()
+}
+
+#[test]
+fn an_x2_finding_moves_to_the_block_around_it_with_another_fingerprint_when_the_threshold_falls() {
+    let source = rust_nested(5);
+
+    let at_default = x2_fingerprints("", &source);
+    let lowered = x2_fingerprints("[thresholds]\nno-deep-nesting = 3\n", &source);
+    let lowered_again = x2_fingerprints("[thresholds]\nno-deep-nesting = 3\n", &source);
+
+    assert_eq!(at_default.len(), 1);
+    assert_eq!(lowered.len(), 1);
+    assert_ne!(lowered, at_default);
+    // The same threshold gives the same fingerprint, so the difference is the move.
+    assert_eq!(lowered_again, lowered);
+}
+
+#[test]
+fn an_x2_finding_keeps_its_fingerprint_when_a_line_inside_its_body_changes_at_any_threshold() {
+    let source = rust_nested(5);
+    let changed = source.replace("run();", "run();\n        stop();");
+
+    for thresholds in ["", "[thresholds]\nno-deep-nesting = 3\n"] {
+        assert_eq!(
+            x2_fingerprints(thresholds, &changed),
+            x2_fingerprints(thresholds, &source),
+            "{thresholds}"
+        );
+    }
 }
