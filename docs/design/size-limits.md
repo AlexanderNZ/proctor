@@ -348,6 +348,8 @@ Ticket 1 built X1 and the measure kind. Each point below is a choice of that imp
 - **A Rust closure counts each pattern between its bars, not each named child.** The wildcard `_` is a token in the grammar, not a named node, so `|a, _|` would count one. The count takes every child of `closure_parameters` except `|`, `,` and comments.
 - **Java's `@Override` is read in its two written forms,** `@Override` and `@java.lang.Override`, as a marker annotation or as an annotation.
 - **The fingerprint holds the name and the list, and also the rule, the file and the function around the name,** as every fingerprint does (check-engine.md, "The fingerprint"). The function around a method's name is the method itself, and around a closure's or a lambda's name, the function that holds the variable.
+- **Two TypeScript forms that the table does not name are not counted:** a function with no name after `export default`, which has no name for the finding to start at, and a generator function expression (`function*`) that is the value of a variable or a field. `explain.md` lists both in "What it misses, by design".
+- **A C# `partial` class or struct is counted at its primary constructor.** Only a `partial` method has a declaration with no body beside one with a body, so only the body of a `partial` method is left out.
 
 ## Where the second implementation differs from this text (#130)
 

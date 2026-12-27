@@ -274,7 +274,11 @@ fn not_counted<D: Doc>(language: Language, node: &Node<'_, D>) -> bool {
             let explicit = node
                 .children()
                 .any(|child| child.kind() == "explicit_interface_specifier");
-            let partial_body = modifier("partial") && node.field("body").is_some();
+            // Only a method has a declaration with no body beside one with a body. A `partial`
+            // class or struct with a body is counted at its primary constructor.
+            let partial_body = node.kind() == "method_declaration"
+                && modifier("partial")
+                && node.field("body").is_some();
             modifier("override") || modifier("extern") || explicit || partial_body
         }
         Language::TypeScript | Language::Tsx => {

@@ -25,7 +25,7 @@ The cases that are easy to argue about:
 - **Varargs is one.** Java's `...`, C#'s `params` and TypeScript's rest parameter each take a list of values that are all treated alike.
 - **A signature that someone else fixed is not counted.** A Rust `impl Trait for Type`, a Java `@Override`, a C# `override` or explicit interface implementation, a TypeScript `override`: the trait or the base type decided the list, and the rule counts it there, once. Code that describes a function written elsewhere is not counted either: a Rust `extern` block or `extern "C" fn`, a Java `native` method, a C# `extern` method, a TypeScript `declare`.
 - **A constructor counts.** A constructor with many injected services is the smell in its commonest form: a class with many reasons to change.
-- **A record's components do not count.** A Java `record` and a positional C# `record` are data, and a record is the fix. A C# primary constructor of a class or a struct counts, because it is a constructor.
+- **A record's components do not count.** A Java `record` and a positional C# `record` are data, and a record is the fix. A C# primary constructor of a class or a struct counts, also of a `partial` one, because it is a constructor.
 - **An overload is counted once.** A TypeScript function, method or constructor with overload signatures is counted at its implementation. An interface or an object type has no implementation, so of its methods of one name only the first is counted. A C# `partial` method is counted at its declaration with no body, not again at its body.
 
 **Where a finding starts.** At the function's name: for a constructor, the class's name in Java and C# and the word `constructor` in TypeScript; for a C# primary constructor, the class's name; for a lambda, the name of its variable or field. An `allow` comment goes on the line before it. The fingerprint holds the name and the parameter list, so the finding keeps it when lines are added above, and a parameter that is added or renamed gives a new one.
@@ -53,6 +53,7 @@ Clippy's `#[allow(clippy::too_many_arguments)]` does not silence this rule. Its 
 
 - A lambda passed as an argument, an object literal's methods, a function type, and a C# indexer's `[…]` list.
 - Generic type parameters: `<A, B, C>` is not a list that a caller writes.
+- In TypeScript and TSX, a function with no name after `export default`, and a generator function expression (`function*`) that is the value of a variable or a field. Neither is in the table above.
 - A group of values that travels through many functions, each under the limit.
 - In Rust, code inside a macro call reaches the syntax tree as plain tokens, so a function that a macro writes is not seen. This holds for every rule.
 

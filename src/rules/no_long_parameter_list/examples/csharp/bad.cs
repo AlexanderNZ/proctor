@@ -57,6 +57,17 @@ public struct Stay(string guest, int room, DateOnly from, DateOnly to, int adult
 {
 }
 
+// The primary constructor of a `partial` class: only the body of a `partial` method is not
+// counted, so a `partial` type with a body is counted.
+public partial class Lobby(string name, int rooms, int floors, string city, string street, int stars, bool open, string phone) // proctor: expect
+{
+}
+
+// The primary constructor of a `partial` struct.
+public partial struct Visit(string guest, int room, DateOnly from, DateOnly to, int adults, int children, bool breakfast, string note) // proctor: expect
+{
+}
+
 public interface IRooms
 {
     // An interface's method.
