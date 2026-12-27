@@ -4071,6 +4071,58 @@ fn a_broken_layer_map_in_the_repository_file_does_not_break_its_gates() {
 }
 
 #[test]
+fn a_layer_with_a_role_in_the_repository_file_does_not_break_its_gates() {
+    let world = World::bare();
+    let repo = world.repo("gated-repo");
+    fs::create_dir_all(repo.join("src")).unwrap();
+    let mut config = String::from(
+        "[layers.model]\npaths = [\"src/model/**\"]\nmay-import = []\nrole = \"domain\"\n\n[layers.web]\npaths = [\"src/web/**\"]\nmay-import = [\"model\"]\n\n",
+    );
+    config.push_str(&gate_toml(
+        "read-glossary-first",
+        "src",
+        &["prepare", "session"],
+        "Run prepare session first.",
+        "deny",
+    ));
+    write(&repo.join(".proctor").join("config.toml"), &config);
+
+    // The gate holds, and no deny names the `role` key.
+    assert_eq!(
+        reason_of(&world.run(&grep_call(&repo))).as_deref(),
+        Some("Run prepare session first.")
+    );
+}
+
+#[test]
+fn a_bad_role_of_a_layer_in_the_repository_file_does_not_break_its_gates() {
+    // A role that proctor does not know, and a role that is not text: each is an error for
+    // `proctor check`, and none is one for a gate.
+    for role in ["\"domian\"", "1"] {
+        let world = World::bare();
+        let repo = world.repo("gated-repo");
+        fs::create_dir_all(repo.join("src")).unwrap();
+        let mut config = format!(
+            "[layers.model]\npaths = [\"src/model/**\"]\nmay-import = []\nrole = {role}\n\n"
+        );
+        config.push_str(&gate_toml(
+            "read-glossary-first",
+            "src",
+            &["prepare", "session"],
+            "Run prepare session first.",
+            "deny",
+        ));
+        write(&repo.join(".proctor").join("config.toml"), &config);
+
+        assert_eq!(
+            reason_of(&world.run(&grep_call(&repo))).as_deref(),
+            Some("Run prepare session first."),
+            "role = {role}"
+        );
+    }
+}
+
+#[test]
 fn a_packs_table_in_the_user_file_denies_because_only_a_repository_switches_a_pack_on() {
     let world = World::new();
     let repo = world.indexed_repo("example-repo");

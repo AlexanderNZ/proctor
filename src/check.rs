@@ -1108,7 +1108,7 @@ mod tests {
 
     #[test]
     fn a_rule_keyed_on_the_domain_on_trial_never_stops_the_run_and_finds_nothing_outside_the_domain()
-    {
+     {
         let sources = [source("src/web/c.rs", SWALLOWS)];
         let no_domain = layer_map("[web]\npaths = [\"src/web/**\"]\nmay-import = \"any\"\n");
         let excluded_domain = layer_map(
