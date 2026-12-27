@@ -44,5 +44,11 @@ pub const RULE: RuleSpec = RuleSpec {
             offending_code: OffendingCode::Matched,
             shared_utils: Some(JAVA_IMPORTS),
         },
+        LanguagePattern {
+            language: Language::CSharp,
+            yaml: include_str!("csharp.yml"),
+            offending_code: OffendingCode::Matched,
+            shared_utils: Some(CSHARP_IMPORTS),
+        },
     ]),
 };
