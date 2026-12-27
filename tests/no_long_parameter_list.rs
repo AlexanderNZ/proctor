@@ -345,8 +345,7 @@ fn the_agent_format_gives_the_agent_words_with_the_count_and_the_limit_and_never
     assert_eq!(
         text,
         format!(
-            "X1 {SLUG} (required) at src/lib.rs:1:4\nfact: this function takes 8 parameters, and the limit is 7\ncode: {}fix: group the parameters that travel together into one type, or split the function; if the signature is fixed by code you can't change, say so in your report\n",
-            RUST_EIGHT
+            "X1 {SLUG} (required) at src/lib.rs:1:4\nfact: this function takes 8 parameters, and the limit is 7\ncode: {RUST_EIGHT}fix: group the parameters that travel together into one type, or split the function; if the signature is fixed by code you can't change, say so in your report\n"
         )
     );
     assert!(!text.contains("thresholds"), "{text}");

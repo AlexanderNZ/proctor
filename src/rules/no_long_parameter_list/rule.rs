@@ -293,12 +293,12 @@ fn parameters<D: Doc>(language: Language, node: &Node<'_, D>) -> Option<(String,
         (Language::CSharp, "class_declaration" | "struct_declaration") => node
             .children()
             .find(|child| child.kind() == "parameter_list")?,
-        (Language::TypeScript | Language::Tsx, "arrow_function") => {
-            match node.field("parameter") {
-                // `x => x`: one bare name.
-                Some(single) => return Some((single.text().into_owned(), 1)),
-                None => node.field("parameters")?,
-            }
+        // `x => x`: one bare name, in the field `parameter`.
+        (Language::TypeScript | Language::Tsx, "arrow_function")
+            if node.field("parameter").is_some() =>
+        {
+            let single = node.field("parameter")?;
+            return Some((single.text().into_owned(), 1));
         }
         _ => node.field("parameters")?,
     };
