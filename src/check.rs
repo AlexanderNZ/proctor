@@ -374,9 +374,10 @@ pub fn sources(
 ///
 /// # Errors
 ///
-/// [`FindError::Broken`] when a rule's pattern does not parse, or when the words of a rule
-/// name a gap that its findings do not fill. [`FindError::Blind`] when a boundary rule, or a
-/// rule keyed on a role, that the repository asked for would see nothing.
+/// [`FindError::Broken`] when a rule's pattern does not parse, in a language that a source has
+/// (a pattern of a language that no source has is not compiled, so it gives no error), or when
+/// the words of a rule name a gap that its findings do not fill. [`FindError::Blind`] when a
+/// boundary rule, or a rule keyed on a role, that the repository asked for would see nothing.
 pub fn find<'a>(
     enabled: &[EnabledRule],
     sources: &'a [Source],

@@ -357,7 +357,7 @@ A record is flagged too. The findings note that records "do not need the pair", 
 
 - Summary: "rethrowing a caught exception by name replaces its stack trace with this line".
 - Message: "this `throw` starts the stack trace again here, so the place the error began is lost". Fix: "rethrow with `throw;`".
-- Agent message: "rethrowing the caught exception by name drops its original stack trace". Agent fix: "rethrow with `throw;`, or wrap it in a new exception that takes it as the inner exception".
+- Agent message: "rethrowing the caught error by name drops its original stack trace". Agent fix: "rethrow with `throw;`, or wrap it in a new error that takes this one as its inner error". The agent text can't hold the word "exception", which is one of the words that offer a way out (`tests/agent_and_sarif.rs`), so the agent words say "error".
 
 **Allowed by the book:** none. The book's further advice, an exception filter in place of catch-and-rethrow, is a style and not a defect, so it's not in the rule.
 

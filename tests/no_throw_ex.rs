@@ -191,7 +191,7 @@ fn example(file: &str) -> String {
     fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(file)).unwrap()
 }
 
-/// One `throw e;` in a `catch`: one C9 finding, at line 10, column 13.
+/// One `throw e;` in a `catch`: one C9 finding, at line 14, column 13.
 const THROW_E: &str = "using System;\n\npublic class Orders\n{\n    public void Add()\n    {\n        try\n        {\n            Save();\n        }\n        catch (IOException e)\n        {\n            Log(e);\n            throw e;\n        }\n    }\n}\n";
 
 /// The line and column of the `throw` in [`THROW_E`].
