@@ -30,6 +30,17 @@ fn core_line(level: &str, languages: &str) -> String {
     format!("pack: core (edition 1); recommended level: {level}; languages: {languages}\n\n")
 }
 
+/// The facts line and the threshold line that `explain` prints above the explanation of a
+/// measure rule in the pack `complexity` at `edition`, with its default threshold `threshold`
+/// (docs/design/size-limits.md, "The `complexity` pack"). The ticket of the `[thresholds]` table
+/// adds the range and where a repository sets it. The words are the spec, not read from the
+/// registry.
+fn complexity_line(edition: u32, threshold: u32) -> String {
+    format!(
+        "pack: complexity (edition {edition}); recommended level: flagged; languages: {EVERY_LANGUAGE}\nthreshold: {threshold} by default\n\n"
+    )
+}
+
 /// The registry is the one place for the recommended level (docs/design/packs.md): the facts
 /// line states it, and the prose of the explanation does not.
 fn assert_level_is_stated_only_in_the_facts_line(text: &str) {
@@ -143,6 +154,25 @@ fn explain_prints_the_explanation_of_f2_with_its_level_its_false_alarms_and_what
     assert_level_is_stated_only_in_the_facts_line(&text);
     assert!(text.contains("## False alarms and what to do"), "{text}");
     assert!(text.contains("## What it misses, by design"), "{text}");
+}
+
+#[test]
+fn explain_prints_the_explanation_of_x1_under_its_facts_line_and_its_threshold_line() {
+    let output = explain("no-long-parameter-list");
+
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(String::from_utf8_lossy(&output.stderr), "");
+    let saved = fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("src/rules/no_long_parameter_list/explain.md"),
+    )
+    .unwrap();
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert_eq!(text, format!("{}{saved}", complexity_line(1, 7)));
+    assert!(
+        text.contains("\n# no-long-parameter-list (X1)\n"),
+        "{text}"
+    );
+    assert_level_is_stated_only_in_the_facts_line(&text);
 }
 
 #[test]
@@ -297,6 +327,14 @@ fn the_explanation_of_r7b_repeats_its_summary_and_its_fix_word_for_word() {
     assert_explanation_repeats_summary_and_fix(
         "no-call-without-timeout",
         "fn g() -> reqwest::Client {\n    reqwest::Client::new()\n}\n",
+    );
+}
+
+#[test]
+fn the_explanation_of_x1_repeats_its_summary_and_its_fix_word_for_word() {
+    assert_explanation_repeats_summary_and_fix(
+        "no-long-parameter-list",
+        "fn f(a: u8, b: u8, c: u8, d: u8, e: u8, f: u8, g: u8, h: u8) {}\n",
     );
 }
 
