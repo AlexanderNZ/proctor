@@ -148,6 +148,11 @@ pub mod no_query_in_loop {
     pub mod rule;
 }
 
+pub mod no_sql_string_concatenation {
+    //! D2 `no-sql-string-concatenation`.
+    pub mod rule;
+}
+
 /// One rule: its permanent slug, its display code, its words and its check.
 #[derive(Debug)]
 pub struct RuleSpec {
@@ -419,6 +424,7 @@ pub static REGISTRY: &[RuleSpec] = &[
     no_layer_cycle::rule::RULE,
     no_banned_package_import::rule::RULE,
     no_query_in_loop::rule::RULE,
+    no_sql_string_concatenation::rule::RULE,
 ];
 
 /// Every rule that a finding can name: the rules a repository can turn on, then
