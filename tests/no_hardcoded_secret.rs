@@ -634,10 +634,17 @@ fn the_log_jsonl_and_sarif_hold_a_hash_of_the_value_and_never_the_value() {
     let logged = repo.logged_findings();
     assert_ne!(logged.len(), 0);
     for finding in &logged {
-        assert!(!finding.to_string().contains("cccc3333dddd4444"), "{finding}");
+        assert!(
+            !finding.to_string().contains("cccc3333dddd4444"),
+            "{finding}"
+        );
     }
     // `full` quotes the line, as for every rule, so it shows the value.
-    assert!(stdout(&full).contains("cccc3333dddd4444"), "{}", stdout(&full));
+    assert!(
+        stdout(&full).contains("cccc3333dddd4444"),
+        "{}",
+        stdout(&full)
+    );
 }
 
 #[test]
@@ -955,7 +962,10 @@ fn the_log_jsonl_and_sarif_hold_a_hash_of_a_pem_or_a_header_and_never_the_value(
     // Two findings in each of the two runs.
     assert_eq!(logged.len(), 4);
     for finding in &logged {
-        assert!(!finding.to_string().contains("cccc3333dddd4444"), "{finding}");
+        assert!(
+            !finding.to_string().contains("cccc3333dddd4444"),
+            "{finding}"
+        );
     }
 }
 
