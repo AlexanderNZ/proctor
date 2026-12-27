@@ -611,8 +611,12 @@ fn shared_with_gate_off(shared: SharedUtils, gate: &str) -> SharedUtils {
 /// shared file of import gates is turned off.
 fn problems_with_gate_off(rule_id: &str, language: Language, gate: &str) -> Vec<String> {
     let rule = REGISTRY.iter().find(|rule| rule.id == rule_id).unwrap();
+    assert!(
+        matches!(rule.kind, RuleKind::Pattern(_)),
+        "{rule_id} is not a pattern rule"
+    );
     let RuleKind::Pattern(patterns) = rule.kind else {
-        panic!("{rule_id} is not a pattern rule");
+        unreachable!("the assertion above holds")
     };
     let own = patterns
         .iter()

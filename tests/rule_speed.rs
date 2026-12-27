@@ -679,11 +679,60 @@ fn library_read_unit(language: Language, index: usize, flagged: bool) -> String 
 /// is not a text call. No finding comes of it. When `flagged`, the unit also holds long texts with
 /// a value at the end.
 fn text_unit(language: Language, index: usize, flagged: bool) -> String {
+    let families = text_families(language);
+    // A call on the list that takes the text, and a call that does not.
+    let (call, other): (fn(&str) -> String, fn(&str) -> String) = match language {
+        Language::Java => (
+            |text| format!("jdbc.query({text});"),
+            |text| format!("logger.info({text});"),
+        ),
+        Language::CSharp => (
+            |text| format!("conn.Query({text});"),
+            |text| format!("logger.Info({text});"),
+        ),
+        Language::TypeScript | Language::Tsx => (
+            |text| format!("pool.query({text});"),
+            |text| format!("logger.info({text});"),
+        ),
+        Language::Rust => (
+            |text| format!("sqlx::query(&{text});"),
+            |text| format!("log_line(&{text});"),
+        ),
+    };
+    let mut lines = String::new();
+    for family in &families {
+        for _ in 0..2 {
+            for text in &family[..3] {
+                writeln!(lines, "        {}", call(text)).unwrap();
+            }
+            writeln!(lines, "        {}", other(&family[3])).unwrap();
+        }
+        if flagged {
+            writeln!(lines, "        {}", call(&family[3])).unwrap();
+        }
+    }
+    match language {
+        Language::Java => format!(
+            "class Texts{index} {{\n    private final JdbcTemplate jdbc;\n    void run(String id, String t, String u, String a, String z) {{\n{lines}    }}\n}}\n\n"
+        ),
+        Language::CSharp => format!(
+            "class Texts{index}\n{{\n    void Run(IDbConnection conn, string id, string t, string u, string a, string z)\n    {{\n{lines}    }}\n}}\n\n"
+        ),
+        Language::Rust => format!(
+            "fn texts{index}(pool: &PgPool, id: i64, t: &str, u: &str, a: &str) {{\n{lines}}}\n\n"
+        ),
+        _ => format!(
+            "export function texts{index}(pool: Pool, id: string, t: string, u: string, a: string, z: string) {{\n{lines}}}\n\n"
+        ),
+    }
+}
+
+/// The long texts of [`text_unit`] in each form of built text that the language has. Each family
+/// holds four texts, as source: every part a constant, every value after `FROM` or `JOIN`, no
+/// statement keyword at the start, and a value at the end.
+fn text_families(language: Language) -> Vec<[String; 4]> {
     let long = 40;
     let pairs = 20;
-    // The text in each form of the language, as source: every part a constant, every value after
-    // `FROM` or `JOIN`, no statement keyword at the start, and a value at the end. A language has
-    // one family of four texts for each form of built text that it has.
     let plus = |value: &str| -> [String; 4] {
         [
             format!("\"SELECT 1\"{}", " + \" AND c = \" + MAX_ROWS".repeat(long)),
@@ -698,7 +747,7 @@ fn text_unit(language: Language, index: usize, flagged: bool) -> String {
             ),
         ]
     };
-    let families: Vec<[String; 4]> = match language {
+    match language {
         Language::Java => vec![plus("id")],
         Language::CSharp => vec![
             plus("id"),
@@ -746,51 +795,6 @@ fn text_unit(language: Language, index: usize, flagged: bool) -> String {
                 ", MAX_ROWS".repeat(long)
             ),
         ]],
-    };
-    // A call on the list that takes the text, and a call that does not.
-    let (call, other): (fn(&str) -> String, fn(&str) -> String) = match language {
-        Language::Java => (
-            |text| format!("jdbc.query({text});"),
-            |text| format!("logger.info({text});"),
-        ),
-        Language::CSharp => (
-            |text| format!("conn.Query({text});"),
-            |text| format!("logger.Info({text});"),
-        ),
-        Language::TypeScript | Language::Tsx => (
-            |text| format!("pool.query({text});"),
-            |text| format!("logger.info({text});"),
-        ),
-        Language::Rust => (
-            |text| format!("sqlx::query(&{text});"),
-            |text| format!("log_line(&{text});"),
-        ),
-    };
-    let mut lines = String::new();
-    for family in &families {
-        for _ in 0..2 {
-            for text in &family[..3] {
-                writeln!(lines, "        {}", call(text)).unwrap();
-            }
-            writeln!(lines, "        {}", other(&family[3])).unwrap();
-        }
-        if flagged {
-            writeln!(lines, "        {}", call(&family[3])).unwrap();
-        }
-    }
-    match language {
-        Language::Java => format!(
-            "class Texts{index} {{\n    private final JdbcTemplate jdbc;\n    void run(String id, String t, String u, String a, String z) {{\n{lines}    }}\n}}\n\n"
-        ),
-        Language::CSharp => format!(
-            "class Texts{index}\n{{\n    void Run(IDbConnection conn, string id, string t, string u, string a, string z)\n    {{\n{lines}    }}\n}}\n\n"
-        ),
-        Language::Rust => format!(
-            "fn texts{index}(pool: &PgPool, id: i64, t: &str, u: &str, a: &str) {{\n{lines}}}\n\n"
-        ),
-        _ => format!(
-            "export function texts{index}(pool: Pool, id: string, t: string, u: string, a: string, z: string) {{\n{lines}}}\n\n"
-        ),
     }
 }
 
