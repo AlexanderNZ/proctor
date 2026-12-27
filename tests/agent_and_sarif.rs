@@ -968,6 +968,16 @@ const ONE_FINDING_SARIF: &str = r#"{
             },
             {
               "help": {
+                "markdown": "@explain:no-stack-trace-in-response@",
+                "text": "@explain:no-stack-trace-in-response@"
+              },
+              "id": "no-stack-trace-in-response",
+              "shortDescription": {
+                "text": "a response carries an error's stack trace or full text, which tells the caller how the server is built"
+              }
+            },
+            {
+              "help": {
                 "markdown": "@explain:allow-needs-reason@",
                 "text": "@explain:allow-needs-reason@"
               },

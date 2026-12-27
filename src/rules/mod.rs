@@ -928,7 +928,7 @@ mod tests {
     }
 
     #[test]
-    fn the_registry_holds_the_rules_of_core_layers_and_database_at_the_editions_and_levels_of_their_designs()
+    fn the_registry_holds_the_rules_of_core_layers_database_and_http_at_the_editions_and_levels_of_their_designs()
      {
         let facts: Vec<(&str, &str, u32, &str)> = REGISTRY
             .iter()
@@ -980,6 +980,7 @@ mod tests {
                     3,
                     "flagged"
                 ),
+                ("no-stack-trace-in-response", "http", 1, "required"),
             ]
         );
     }

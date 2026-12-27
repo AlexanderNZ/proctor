@@ -3,7 +3,7 @@
 //! user's repository. F7 once took 66 of 69 seconds on a large monorepo, and no test noticed.
 //!
 //! For each language, the test writes one large generated file. The file holds the shapes that the
-//! rules read: imports, calls, `try` and `catch`, loops, `wait` calls, lazy fields behind `synchronized` blocks, `catch` of an interrupt in long methods, `lock()` statements in a file that imports a lock, classes with many members and an `equals` method, `async` methods with long parameter lists, `lock` statements around long bodies, `throw` statements in nested `catch` clauses, `throw` statements in `Dispose` methods and finalizers, `unsafe` blocks under long runs of comments, names that say secret with a placeholder or a secret as the value, PEM keys and `Bearer` values under any name, methods whose `return null` sits under deep blocks and lambdas, long runs of comparisons with `==` and `!=` beside literals and brackets, assertions with long chains, deep brackets and nested lambdas, reads of repository fields under long chains of lambdas and deep loops, reads of database libraries under the same shapes and at the end of long chains, query texts built from long chains of parts, string literals with long runs of Cypher path marks, functions with a flag argument and calls
+//! rules read: imports, calls, `try` and `catch`, loops, `wait` calls, lazy fields behind `synchronized` blocks, `catch` of an interrupt in long methods, `lock()` statements in a file that imports a lock, classes with many members and an `equals` method, `async` methods with long parameter lists, `lock` statements around long bodies, `throw` statements in nested `catch` clauses, `throw` statements in `Dispose` methods and finalizers, `unsafe` blocks under long runs of comments, names that say secret with a placeholder or a secret as the value, PEM keys and `Bearer` values under any name, methods whose `return null` sits under deep blocks and lambdas, long runs of comparisons with `==` and `!=` beside literals and brackets, assertions with long chains, deep brackets and nested lambdas, reads of repository fields under long chains of lambdas and deep loops, reads of database libraries under the same shapes and at the end of long chains, query texts built from long chains of parts, string literals with long runs of Cypher path marks, responses in `catch` blocks and error handlers, with and without a stack form, under deep blocks, functions with a flag argument and calls
 //! that pause. Then it runs `proctor check` with one rule on, for each rule that has a pattern in
 //! that language, and compares the time of each rule with the median time of the rules on the same
 //! file. The rules come from the registry and the languages from the rule's own list, so a rule or
@@ -95,6 +95,7 @@ fn rust_unit(index: usize, flagged: bool) -> String {
     text.push_str(&library_read_unit(Language::Rust, index, flagged));
     text.push_str(&text_unit(Language::Rust, index, flagged));
     text.push_str(&path_unit(Language::Rust, index, flagged));
+    text.push_str(&leak_unit(Language::Rust, index, flagged));
     if flagged {
         write!(
             text,
@@ -292,6 +293,7 @@ fn java_unit(index: usize, flagged: bool) -> String {
     text.push_str(&library_read_unit(Language::Java, index, flagged));
     text.push_str(&text_unit(Language::Java, index, flagged));
     text.push_str(&path_unit(Language::Java, index, flagged));
+    text.push_str(&leak_unit(Language::Java, index, flagged));
     write!(
         text,
         "class Step{index} {{\n    String run(Path path) {{\n        String value = compute({index});\n        render(value, path);\n        log(\"step {index}\");\n        try {{\n            Files.delete(path);\n        }} catch (IOException e) {{\n            handle(e);\n        }}\n        for (int attempt = 0; attempt < 3; attempt++) {{\n            retry(attempt);\n        }}\n        synchronized (this) {{\n            while (!ready({index})) {{\n                wait();\n            }}\n        }}\n        return value;\n    }}\n}}\n\n"
@@ -377,6 +379,15 @@ fn typescript_unit(index: usize, flagged: bool, jsx: bool) -> String {
         flagged,
     ));
     text.push_str(&path_unit(
+        if jsx {
+            Language::Tsx
+        } else {
+            Language::TypeScript
+        },
+        index,
+        flagged,
+    ));
+    text.push_str(&leak_unit(
         if jsx {
             Language::Tsx
         } else {
@@ -735,6 +746,139 @@ fn text_unit(language: Language, index: usize, flagged: bool) -> String {
         _ => format!(
             "export function texts{index}(pool: Pool, id: string, t: string, u: string, a: string, z: string) {{\n{lines}}}\n\n"
         ),
+    }
+}
+
+/// Many `catch` blocks and error handlers with response calls, for H1 `no-stack-trace-in-response`.
+/// The rule matches a stack form, then walks up the tree to a response call, and from there up to
+/// the scope that catches the name, so the cost grows with the depth of the code around a stack
+/// form. Each near miss puts a stack form, or a response call with a long list of arguments, where
+/// the walk goes all the way up and finds nothing: the stack form of a name that no `catch` binds
+/// under 25 levels of blocks, a stack form in a log call, a stack form in a response outside every
+/// `catch`, and a response with 40 pairs of arguments and a message. No finding comes of it. When
+/// `flagged`, the unit also holds a response whose 40 pairs are followed by a stack form, and the
+/// same under 25 levels of blocks.
+fn leak_unit(language: Language, index: usize, flagged: bool) -> String {
+    let pairs = 40;
+    let depth = 25;
+    let (open, close, entries, flat, deep_flat) = match language {
+        Language::Java => {
+            let entries: String = (0..pairs)
+                .map(|number| format!("\"k{number}\", id, "))
+                .collect();
+            (
+                "if (id > @K@) {\n",
+                "}\n",
+                entries,
+                // A leak at the top level of a `catch`, then the same under deep blocks.
+                "try {\n    work();\n} catch (RuntimeException e) {\n    return ResponseEntity.status(500).body(Map.of(@ENTRIES@\"stack\", e.getStackTrace()));\n}\n",
+                "try {\n    work();\n} catch (RuntimeException e) {\n    return ResponseEntity.status(500).body(ExceptionUtils.getStackTrace(e));\n}\n",
+            )
+        }
+        Language::CSharp => {
+            let entries: String = (0..pairs)
+                .map(|number| format!("k{number} = id, "))
+                .collect();
+            (
+                "if (id > @K@)\n{\n",
+                "}\n",
+                entries,
+                "try\n{\n    Work();\n}\ncatch (InvalidOperationException e)\n{\n    return Ok(new { @ENTRIES@stack = e.StackTrace });\n}\n",
+                "try\n{\n    Work();\n}\ncatch (InvalidOperationException e)\n{\n    return Problem(e.ToString());\n}\n",
+            )
+        }
+        Language::Rust => {
+            let entries: String = (0..pairs)
+                .map(|number| format!("\"k{number}\": id, "))
+                .collect();
+            (
+                "if id > @K@ {\n",
+                "}\n",
+                entries,
+                "match work() {\n    Ok(v) => v.into_response(),\n    Err(e) => Json(json!({ @ENTRIES@\"stack\": format!(\"{e:?}\") })).into_response(),\n}\n",
+                "match work() {\n    Ok(v) => v.into_response(),\n    Err(e) => (StatusCode::BAD_REQUEST, format!(\"{e:?}\")).into_response(),\n}\n",
+            )
+        }
+        Language::TypeScript | Language::Tsx => {
+            let entries: String = (0..pairs)
+                .map(|number| format!("k{number}: id, "))
+                .collect();
+            (
+                "if (id > @K@) {\n",
+                "}\n",
+                entries,
+                "try {\n  work();\n} catch (e) {\n  res.status(500).json({ @ENTRIES@stack: (e as Error).stack });\n}\n",
+                "try {\n  work();\n} catch (e) {\n  res.status(500).send((e as Error).stack);\n}\n",
+            )
+        }
+    };
+    // The near misses of the language, each as a body of statements.
+    let near_misses: [&str; 4] = match language {
+        Language::Java => [
+            "try {\n    work();\n} catch (RuntimeException e) {\n    return ResponseEntity.status(500).body(Map.of(@ENTRIES@\"message\", e.getMessage()));\n}\n",
+            "try {\n    work();\n} catch (RuntimeException e) {\n    log.error(ExceptionUtils.getStackTrace(e));\n}\n",
+            "try {\n    work();\n} catch (RuntimeException e) {\n    return ResponseEntity.status(500).body(other.getStackTrace());\n}\n",
+            "return ResponseEntity.ok(other.getStackTrace());\n",
+        ],
+        Language::CSharp => [
+            "try\n{\n    Work();\n}\ncatch (InvalidOperationException e)\n{\n    return Ok(new { @ENTRIES@message = e.Message });\n}\n",
+            "try\n{\n    Work();\n}\ncatch (InvalidOperationException e)\n{\n    logger.LogError(e.ToString());\n}\n",
+            "try\n{\n    Work();\n}\ncatch (InvalidOperationException e)\n{\n    return Problem(other.ToString());\n}\n",
+            "return Problem(other.StackTrace);\n",
+        ],
+        Language::Rust => [
+            "match work() {\n    Ok(v) => Json(json!({ @ENTRIES@\"ok\": 1 })).into_response(),\n    Err(e) => (StatusCode::BAD_REQUEST, format!(\"{e}\")).into_response(),\n}\n",
+            "match work() {\n    Ok(v) => v.into_response(),\n    Err(e) => {\n        log::error!(\"{e:?}\");\n        StatusCode::BAD_REQUEST.into_response()\n    }\n}\n",
+            "match work() {\n    Ok(v) => Json(format!(\"{v:?}\")).into_response(),\n    Err(_) => StatusCode::BAD_REQUEST.into_response(),\n}\n",
+            "log::info!(\"{id:?}\");\n",
+        ],
+        Language::TypeScript | Language::Tsx => [
+            "try {\n  work();\n} catch (e) {\n  res.status(500).json({ @ENTRIES@message: (e as Error).message });\n}\n",
+            "try {\n  work();\n} catch (e) {\n  logger.error((e as Error).stack);\n}\n",
+            "try {\n  work();\n} catch (e) {\n  res.status(500).send((other as Error).stack);\n}\n",
+            "res.send(other.stack);\n",
+        ],
+    };
+    let nested = |body: &str| -> String {
+        let mut text = String::new();
+        for level in 0..depth {
+            text.push_str(&open.replace("@K@", &level.to_string()));
+        }
+        text.push_str(body);
+        for _ in 0..depth {
+            text.push_str(close);
+        }
+        text
+    };
+    let mut body = String::new();
+    for miss in near_misses {
+        body.push_str(miss);
+        body.push_str(&nested(miss));
+    }
+    if flagged {
+        body.push_str(flat);
+        body.push_str(&nested(deep_flat));
+    }
+    let body = body.replace("@ENTRIES@", &entries);
+    let indented: String = body
+        .lines()
+        .map(|line| format!("        {line}\n"))
+        .collect();
+    match language {
+        Language::Java => {
+            format!(
+                "class Leaks{index} {{\n    Object run(int id) {{\n{indented}        return null;\n    }}\n}}\n\n"
+            )
+        }
+        Language::CSharp => {
+            format!(
+                "class Leaks{index}\n{{\n    IActionResult Run(int id)\n    {{\n{indented}        return null;\n    }}\n}}\n\n"
+            )
+        }
+        Language::Rust => {
+            format!("fn leaks{index}(id: u32) -> Response {{\n{indented}    todo!()\n}}\n\n")
+        }
+        _ => format!("export function leaks{index}(id: number, res: any) {{\n{indented}}}\n\n"),
     }
 }
 
@@ -1264,6 +1408,7 @@ fn csharp_unit(index: usize, flagged: bool) -> String {
     text.push_str(&library_read_unit(Language::CSharp, index, flagged));
     text.push_str(&text_unit(Language::CSharp, index, flagged));
     text.push_str(&path_unit(Language::CSharp, index, flagged));
+    text.push_str(&leak_unit(Language::CSharp, index, flagged));
     write!(
         text,
         "class Step{index}\n{{\n    string Run(string path)\n    {{\n        var value = Compute({index});\n        Render(value, path);\n        Log(\"step {index}\");\n        try\n        {{\n            File.Delete(path);\n        }}\n        catch (IOException e)\n        {{\n            Handle(e);\n        }}\n        for (var attempt = 0; attempt < 3; attempt++)\n        {{\n            Retry(attempt);\n        }}\n        return value;\n    }}\n}}\n\n"
