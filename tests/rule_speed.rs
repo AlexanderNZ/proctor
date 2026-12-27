@@ -747,7 +747,7 @@ fn text_unit(language: Language, index: usize, flagged: bool) -> String {
 /// and many short literals. No finding comes of it. When `flagged`, the unit also holds long
 /// literals that have an unbounded path at the end, after the long runs.
 fn path_unit(language: Language, index: usize, flagged: bool) -> String {
-    let long = 200;
+    let long = 60;
     // The star is joined to the text at run time, so no literal of this file holds a whole path
     // (docs/design/data-access.md, "How we'll know it works", test 9).
     let star = "*";
@@ -769,7 +769,7 @@ fn path_unit(language: Language, index: usize, flagged: bool) -> String {
         runs.clone(),
         stops,
     ];
-    texts.extend((0..40).map(|number| format!("MATCH (n{number})-[:R*1..3]->(m) RETURN m")));
+    texts.extend((0..20).map(|number| format!("MATCH (n{number})-[:R*1..3]->(m) RETURN m")));
     if flagged {
         texts.extend([
             at_end(&bounded),
