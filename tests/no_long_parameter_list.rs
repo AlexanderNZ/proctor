@@ -189,9 +189,7 @@ fn assert_bad_copy(example_file: &str, path: &str) {
             .unwrap_or_else(|| panic!("{line}"))
             .1;
         assert!(
-            words.ends_with(&format!(
-                " parameters, past the limit of 7; fix: {FIX}"
-            )),
+            words.ends_with(&format!(" parameters, past the limit of 7; fix: {FIX}")),
             "{line}"
         );
     }
@@ -259,10 +257,7 @@ fn a_finding_starts_at_the_name_of_the_function_the_class_or_the_variable() {
     assert_eq!(findings_of("src/Hotel.java", java), [(2, 12, 8)]);
     // C#: a primary constructor starts at the class's name, and a lambda at its variable.
     let csharp = "public class Desk(int a, int b, int c, int d, int e, int f, int g, int h)\n{\n    void Run()\n    {\n        var total = (int a, int b, int c, int d, int e, int f, int g, int h) => a;\n    }\n}\n";
-    assert_eq!(
-        findings_of("src/Desk.cs", csharp),
-        [(1, 14, 8), (5, 13, 8)]
-    );
+    assert_eq!(findings_of("src/Desk.cs", csharp), [(1, 14, 8), (5, 13, 8)]);
     // TypeScript and TSX: a constructor starts at the word `constructor`, and a field's arrow
     // function at the field.
     let ts = "class Hotel {\n  constructor(a: A, b: B, c: C, d: D, e: E, f: F, g: G, h: H) {}\n  total = (a, b, c, d, e, f, g, h) => a;\n}\n";
@@ -377,7 +372,8 @@ fn fingerprints(source: &str) -> Vec<String> {
 
 #[test]
 fn a_finding_keeps_its_fingerprint_when_ten_lines_are_added_above_it_or_its_body_changes() {
-    let source = "fn ship(a: u8, b: u8, c: u8, d: u8, e: u8, f: u8, g: u8, h: u8) {\n    run();\n}\n";
+    let source =
+        "fn ship(a: u8, b: u8, c: u8, d: u8, e: u8, f: u8, g: u8, h: u8) {\n    run();\n}\n";
     let moved = format!("{}{source}", "// a line\n".repeat(10));
     let new_body = source.replace("run();", "run();\n    stop();");
     let new_spacing = source.replace("a: u8, b: u8", "a: u8,\n    b: u8");

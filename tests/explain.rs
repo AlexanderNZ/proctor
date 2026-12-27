@@ -168,10 +168,7 @@ fn explain_prints_the_explanation_of_x1_under_its_facts_line_and_its_threshold_l
     .unwrap();
     let text = String::from_utf8(output.stdout).unwrap();
     assert_eq!(text, format!("{}{saved}", complexity_line(1, 7)));
-    assert!(
-        text.contains("\n# no-long-parameter-list (X1)\n"),
-        "{text}"
-    );
+    assert!(text.contains("\n# no-long-parameter-list (X1)\n"), "{text}");
     assert_level_is_stated_only_in_the_facts_line(&text);
 }
 

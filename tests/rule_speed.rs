@@ -3,8 +3,9 @@
 //! user's repository. F7 once took 66 of 69 seconds on a large monorepo, and no test noticed.
 //!
 //! For each language, the test writes one large generated file. The file holds the shapes that the
-//! rules read: imports, calls, `try` and `catch`, loops, `wait` calls, lazy fields behind `synchronized` blocks, `catch` of an interrupt in long methods, `lock()` statements in a file that imports a lock, classes with many members and an `equals` method, `async` methods with long parameter lists, `lock` statements around long bodies, `throw` statements in nested `catch` clauses, `throw` statements in `Dispose` methods and finalizers, `unsafe` blocks under long runs of comments, names that say secret with a placeholder or a secret as the value, PEM keys and `Bearer` values under any name, methods whose `return null` sits under deep blocks and lambdas, long runs of comparisons with `==` and `!=` beside literals and brackets, assertions with long chains, deep brackets and nested lambdas, reads of repository fields under long chains of lambdas and deep loops, reads of database libraries under the same shapes and at the end of long chains, query texts built from long chains of parts, string literals with long runs of Cypher path marks, responses in `catch` blocks and error handlers, with and without a stack form, under deep blocks, one value class with hundreds of setters and fields, an `equals` of many comparisons and a nested builder, functions with a flag argument and calls
-//! that pause. Then it runs `proctor check` with one rule on, for each rule that has a pattern in
+//! rules read: imports, calls, `try` and `catch`, loops, `wait` calls, lazy fields behind `synchronized` blocks, `catch` of an interrupt in long methods, `lock()` statements in a file that imports a lock, classes with many members and an `equals` method, `async` methods with long parameter lists, `lock` statements around long bodies, `throw` statements in nested `catch` clauses, `throw` statements in `Dispose` methods and finalizers, `unsafe` blocks under long runs of comments, names that say secret with a placeholder or a secret as the value, PEM keys and `Bearer` values under any name, methods whose `return null` sits under deep blocks and lambdas, long runs of comparisons with `==` and `!=` beside literals and brackets, assertions with long chains, deep brackets and nested lambdas, reads of repository fields under long chains of lambdas and deep loops, reads of database libraries under the same shapes and at the end of long chains, query texts built from long chains of parts, string literals with long runs of Cypher path marks, responses in `catch` blocks and error handlers, with and without a stack form, under deep blocks, one value class with hundreds of setters and fields, an `equals` of many comparisons and a nested builder, interfaces of many methods with long
+//! parameter lists and functions with more parameters than the limit, functions with a flag
+//! argument and calls that pause. Then it runs `proctor check` with one rule on, for each rule that has a pattern in
 //! that language, and compares the time of each rule with the median time of the rules on the same
 //! file. The rules come from the registry and the languages from the rule's own list, so a rule or
 //! a language that is added later is covered with no edit here.
@@ -104,6 +105,7 @@ fn rust_unit(index: usize, flagged: bool) -> String {
         .unwrap();
     }
     text.push_str(&rust_unsafe_unit(index, flagged));
+    text.push_str(&parameter_unit(Language::Rust, index, flagged));
     text.push_str(&secret_unit(Language::Rust, index, flagged));
     text.push_str(&float_unit(Language::Rust, index, flagged));
     text
@@ -295,6 +297,7 @@ fn java_unit(index: usize, flagged: bool) -> String {
     text.push_str(&path_unit(Language::Java, index, flagged));
     text.push_str(&leak_unit(Language::Java, index, flagged));
     text.push_str(&value_unit(Language::Java, index));
+    text.push_str(&parameter_unit(Language::Java, index, flagged));
     write!(
         text,
         "class Step{index} {{\n    String run(Path path) {{\n        String value = compute({index});\n        render(value, path);\n        log(\"step {index}\");\n        try {{\n            Files.delete(path);\n        }} catch (IOException e) {{\n            handle(e);\n        }}\n        for (int attempt = 0; attempt < 3; attempt++) {{\n            retry(attempt);\n        }}\n        synchronized (this) {{\n            while (!ready({index})) {{\n                wait();\n            }}\n        }}\n        return value;\n    }}\n}}\n\n"
@@ -322,6 +325,15 @@ fn typescript_unit(index: usize, flagged: bool, jsx: bool) -> String {
         )
         .unwrap();
     }
+    text.push_str(&parameter_unit(
+        if jsx {
+            Language::Tsx
+        } else {
+            Language::TypeScript
+        },
+        index,
+        flagged,
+    ));
     text.push_str(&typescript_wrapper_unit(index, flagged));
     text.push_str(&typescript_return_type_unit(index, flagged));
     text.push_str(&typescript_literal_unit(index, flagged, jsx));
@@ -1521,6 +1533,7 @@ fn csharp_unit(index: usize, flagged: bool) -> String {
     text.push_str(&path_unit(Language::CSharp, index, flagged));
     text.push_str(&leak_unit(Language::CSharp, index, flagged));
     text.push_str(&value_unit(Language::CSharp, index));
+    text.push_str(&parameter_unit(Language::CSharp, index, flagged));
     write!(
         text,
         "class Step{index}\n{{\n    string Run(string path)\n    {{\n        var value = Compute({index});\n        Render(value, path);\n        Log(\"step {index}\");\n        try\n        {{\n            File.Delete(path);\n        }}\n        catch (IOException e)\n        {{\n            Handle(e);\n        }}\n        for (var attempt = 0; attempt < 3; attempt++)\n        {{\n            Retry(attempt);\n        }}\n        return value;\n    }}\n}}\n\n"
@@ -1532,6 +1545,67 @@ fn csharp_unit(index: usize, flagged: bool) -> String {
             "class Flagged{index}\n{{\n    void Run(string path)\n    {{\n        Thread.Sleep(10);\n        try\n        {{\n            File.Delete(path);\n        }}\n        catch (IOException)\n        {{\n        }}\n        try\n        {{\n            File.Delete(path);\n        }}\n        catch (Exception)\n        {{\n            Fallback();\n        }}\n        while (true)\n        {{\n            Poll();\n        }}\n    }}\n\n    public void Save(bool overwrite)\n    {{\n        if (overwrite)\n        {{\n            WriteOver();\n        }}\n        else\n        {{\n            WriteNew();\n        }}\n    }}\n}}\n\n"
         )
         .unwrap();
+    }
+    text
+}
+
+/// The methods of the interface of [`parameter_unit`].
+const PARAMETER_METHODS: usize = 60;
+
+/// Signatures with long parameter lists, for X1 `no-long-parameter-list`: the rule reads the list
+/// of each declaration, and in TypeScript it keeps the name of each method of an interface to
+/// count its overloads once, so the cost grows with the number of declarations and of their
+/// parameters. The near misses are an interface (a trait in Rust) of many methods with seven
+/// parameters each, in overloads of six names. When `flagged`, the unit also holds a function
+/// with twelve parameters, with a lambda of eight in a variable.
+fn parameter_unit(language: Language, index: usize, flagged: bool) -> String {
+    let list = |count: usize| -> String {
+        (0..count)
+            .map(|number| match language {
+                Language::Rust => format!("p{number}: u32"),
+                Language::Java | Language::CSharp => format!("int p{number}"),
+                Language::TypeScript | Language::Tsx => format!("p{number}: number"),
+            })
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let (seven, twelve) = (list(7), list(12));
+    let bare = "a, b, c, d, e, f, g, h";
+    let (open, close) = match language {
+        Language::Rust => (format!("trait Params{index} {{\n"), "}\n\n"),
+        Language::Java | Language::TypeScript | Language::Tsx => {
+            (format!("interface Params{index} {{\n"), "}\n\n")
+        }
+        Language::CSharp => (format!("interface IParams{index}\n{{\n"), "}\n\n"),
+    };
+    let mut text = open;
+    for member in 0..PARAMETER_METHODS {
+        let name = member % 6;
+        let method = match language {
+            Language::Rust => format!("    fn m{name}(&self, {seven});\n"),
+            Language::Java => format!("    void m{name}({seven});\n"),
+            Language::TypeScript | Language::Tsx => format!("  m{name}({seven}): void;\n"),
+            Language::CSharp => format!("    void M{name}({seven});\n"),
+        };
+        text.push_str(&method);
+    }
+    text.push_str(close);
+    if flagged {
+        let long = match language {
+            Language::Rust => {
+                format!("fn long_params{index}({twelve}) {{\n    let sum = |{bare}| a + h;\n}}\n\n")
+            }
+            Language::Java => format!(
+                "class LongParams{index} {{\n    void run({twelve}) {{\n        Octa<Integer> sum = ({bare}) -> a + h;\n    }}\n}}\n\n"
+            ),
+            Language::TypeScript | Language::Tsx => format!(
+                "export function longParams{index}({twelve}) {{\n  const sum = ({bare}) => a + h;\n}}\n\n"
+            ),
+            Language::CSharp => format!(
+                "class LongParams{index}\n{{\n    void Run({twelve})\n    {{\n        Octa sum = ({bare}) => a + h;\n    }}\n}}\n\n"
+            ),
+        };
+        text.push_str(&long);
     }
     text
 }
