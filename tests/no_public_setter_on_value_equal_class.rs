@@ -415,6 +415,15 @@ fn a_domain_layer_of_rust_files_only_gives_nothing_and_is_no_error() {
 
 // The map, with M1 on (test 4).
 
+/// The configuration file as a message prints it: the native path, with `\` between folders on
+/// Windows.
+fn config_file() -> String {
+    Path::new(".proctor")
+        .join("config.toml")
+        .display()
+        .to_string()
+}
+
 /// `proctor check` exits 2 with nothing on stdout, and its message names the configuration file
 /// and each of `fragments`. No message tells the reader to switch a rule off.
 fn assert_map_error(layers: &str, fragments: &[&str]) {
@@ -426,7 +435,7 @@ fn assert_map_error(layers: &str, fragments: &[&str]) {
     assert_eq!(output.status.code(), Some(2), "{}", stderr(&output));
     assert_eq!(stdout(&output), "");
     let message = stderr(&output);
-    assert!(message.contains(".proctor/config.toml"), "{message}");
+    assert!(message.contains(&config_file()), "{message}");
     for fragment in fragments {
         assert!(message.contains(fragment), "{fragment} missing: {message}");
     }
@@ -465,7 +474,7 @@ fn assert_sees_nothing(config: &str, fragments: &[&str]) {
     assert_eq!(output.status.code(), Some(2), "{}", stderr(&output));
     assert_eq!(stdout(&output), "");
     let message = stderr(&output);
-    assert!(message.contains(".proctor/config.toml"), "{message}");
+    assert!(message.contains(&config_file()), "{message}");
     assert!(message.contains(SLUG), "{message}");
     assert!(message.contains("domain"), "{message}");
     for fragment in fragments {
@@ -923,7 +932,7 @@ fn packs_exits_2_over_a_role_that_check_refuses() {
         assert_eq!(output.status.code(), Some(2), "{role}");
         assert_eq!(stdout(&output), "", "{role}");
         let message = stderr(&output);
-        assert!(message.contains(".proctor/config.toml"), "{message}");
+        assert!(message.contains(&config_file()), "{message}");
         assert!(message.contains("layers.domain.role"), "{message}");
     }
 }
