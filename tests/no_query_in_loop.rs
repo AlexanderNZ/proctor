@@ -649,16 +649,27 @@ fn two_library_reads_of_one_method_in_one_function_have_two_fingerprints() {
 
 #[test]
 fn an_allow_on_the_line_above_the_read_of_a_library_chain_over_many_lines_covers_the_finding() {
-    let repo = Repo::with_rules(D1_REQUIRED);
-    repo.track(
-        "src/orders.rs",
-        "use sqlx::PgPool;\nasync fn load(ids: &[i64], pool: &PgPool) {\n    for id in ids {\n        sqlx::query(\"SELECT * FROM orders WHERE id = $1\")\n            .bind(id)\n            // proctor: allow no-query-in-loop: a retry until the row exists\n            .fetch_one(pool)\n            .await;\n    }\n}\n",
+    let chain = |allow: &str| {
+        format!(
+            "use sqlx::PgPool;\nasync fn load(ids: &[i64], pool: &PgPool) {{\n    for id in ids {{\n        sqlx::query(\"SELECT * FROM orders WHERE id = $1\")\n            .bind(id)\n{allow}            .fetch_one(pool)\n            .await;\n    }}\n}}\n"
+        )
+    };
+    let path = "src/orders.rs";
+    let allowed = Repo::with_rules(D1_REQUIRED);
+    allowed.track(
+        path,
+        &chain("            // proctor: allow no-query-in-loop: a retry until the row exists\n"),
     );
+    let control = Repo::with_rules(D1_REQUIRED);
+    control.track(path, &chain(""));
 
-    let output = repo.check(&[]);
+    let with_allow = allowed.check(&[]);
+    let without_allow = control.check(&[]);
 
-    assert_eq!(output.status.code(), Some(0), "{}", stdout(&output));
-    assert_eq!(stdout(&output), "");
+    assert_eq!(with_allow.status.code(), Some(0), "{}", stdout(&with_allow));
+    assert_eq!(stdout(&with_allow), "");
+    assert_eq!(without_allow.status.code(), Some(1), "{}", stderr(&without_allow));
+    assert_eq!(stdout(&without_allow), d1_line("required", path, 6, 14));
 }
 
 // The pack and the level (test 7).
