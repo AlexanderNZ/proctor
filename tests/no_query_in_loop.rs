@@ -711,7 +711,12 @@ fn an_allow_on_the_line_above_the_read_of_a_library_chain_over_many_lines_covers
 
     assert_eq!(with_allow.status.code(), Some(0), "{}", stdout(&with_allow));
     assert_eq!(stdout(&with_allow), "");
-    assert_eq!(without_allow.status.code(), Some(1), "{}", stderr(&without_allow));
+    assert_eq!(
+        without_allow.status.code(),
+        Some(1),
+        "{}",
+        stderr(&without_allow)
+    );
     assert_eq!(stdout(&without_allow), d1_line("required", path, 6, 14));
 }
 
