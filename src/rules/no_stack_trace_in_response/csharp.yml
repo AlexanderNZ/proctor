@@ -1,0 +1,165 @@
+# H1 no-stack-trace-in-response, in C#: a stack form of a caught error inside a response call.
+# The words of a finding are in rule.rs. The examples are the tests.
+#
+# The stack form comes first and binds the name of the error as `$E`. Then the response call has
+# to hold it in an argument or an initializer, and the response call has to be inside the scope
+# where `$E` is caught. The cheap tests of a node come first, so the walk outward runs only for
+# a node that already is a stack form.
+rule:
+  all:
+    - matches: stack-form
+    - any:
+        - inside:
+            field: arguments
+            stopBy: end
+            all:
+              - matches: response-call
+              - inside:
+                  stopBy: end
+                  matches: caught
+        # `new ObjectResult(..) { Value = e.StackTrace }`, `new ProblemDetails { Detail = .. }`.
+        - inside:
+            field: initializer
+            stopBy: end
+            all:
+              - matches: response-object
+              - inside:
+                  stopBy: end
+                  matches: caught
+
+utils:
+  # A scope where `$E` is the caught error: a `catch` that binds it, or a method, local function
+  # or lambda that takes it as a parameter declared as `Exception`.
+  caught:
+    any:
+      - kind: catch_clause
+        has:
+          kind: catch_declaration
+          has:
+            field: name
+            kind: identifier
+            pattern: $E
+      - any:
+          - kind: method_declaration
+          - kind: local_function_statement
+          - kind: lambda_expression
+        has:
+          field: parameters
+          has:
+            kind: parameter
+            all:
+              - has:
+                  field: type
+                  regex: '^(global::)?(System\.)?Exception$'
+              - has:
+                  field: name
+                  kind: identifier
+                  pattern: $E
+  # `e.StackTrace` and `e.InnerException.StackTrace`, `e.ToString()` and the hole `{e}` of an
+  # interpolated string, which calls `ToString()`.
+  stack-form:
+    any:
+      - matches: stack-trace-read
+      - matches: to-string-call
+      - matches: interpolation-hole
+  # The chain from `$E` is the error and up to two `InnerException` reads.
+  stack-trace-read:
+    kind: member_access_expression
+    all:
+      - has:
+          field: name
+          regex: '^StackTrace$'
+      - has:
+          field: expression
+          any:
+            - kind: identifier
+              pattern: $E
+            - kind: member_access_expression
+              all:
+                - has:
+                    field: name
+                    regex: '^InnerException$'
+                - has:
+                    field: expression
+                    any:
+                      - kind: identifier
+                        pattern: $E
+                      - kind: member_access_expression
+                        all:
+                          - has:
+                              field: name
+                              regex: '^InnerException$'
+                          - has:
+                              field: expression
+                              kind: identifier
+                              pattern: $E
+  # `e.ToString()` holds the type, the message, the inner errors and the frames.
+  to-string-call:
+    kind: invocation_expression
+    all:
+      - has:
+          field: arguments
+          regex: '^\(\s*\)$'
+      - has:
+          field: function
+          kind: member_access_expression
+          all:
+            - has:
+                field: name
+                regex: '^ToString$'
+            - has:
+                field: expression
+                kind: identifier
+                pattern: $E
+  # `{e}` and nothing else in the hole, so a format or an alignment makes no finding.
+  interpolation-hole:
+    kind: interpolation
+    regex: '^\{\s*[A-Za-z_@]\w*\s*\}$'
+    has:
+      kind: identifier
+      pattern: $E
+  # The calls that send an answer: the helpers of a controller, `Results` and `TypedResults`
+  # of minimal APIs, and a write to the response of the context.
+  response-call:
+    any:
+      - kind: invocation_expression
+        any:
+          - has:
+              field: function
+              matches: controller-helper
+          - has:
+              field: function
+              kind: member_access_expression
+              has:
+                field: expression
+                regex: '(^|\.)(Results|TypedResults)$'
+          - has:
+              field: function
+              kind: member_access_expression
+              all:
+                - has:
+                    field: name
+                    regex: '^(WriteAsync|WriteAsJsonAsync)$'
+                - has:
+                    field: expression
+                    regex: '(^|\.)Response$'
+      - matches: response-object
+  # `Ok(..)`, `Problem(..)`, also written `this.Ok(..)` or `base.Problem(..)`.
+  controller-helper:
+    any:
+      - kind: identifier
+        regex: '^(Ok|BadRequest|StatusCode|Problem|ValidationProblem|Json|Content|Conflict|NotFound|UnprocessableEntity)$'
+      - kind: member_access_expression
+        all:
+          - has:
+              field: expression
+              regex: '^(this|base)$'
+          - has:
+              field: name
+              regex: '^(Ok|BadRequest|StatusCode|Problem|ValidationProblem|Json|Content|Conflict|NotFound|UnprocessableEntity)$'
+  # `new ObjectResult(..)`, `new ContentResult { .. }`, `new ProblemDetails { .. }`.
+  response-object:
+    kind: object_creation_expression
+    has:
+      field: type
+      regex: '(^|\.)(ObjectResult|ContentResult|JsonResult|ProblemDetails)$'
