@@ -158,6 +158,11 @@ pub mod no_unbounded_variable_length_path {
     pub mod rule;
 }
 
+pub mod no_stack_trace_in_response {
+    //! H1 `no-stack-trace-in-response`.
+    pub mod rule;
+}
+
 /// One rule: its permanent slug, its display code, its words and its check.
 #[derive(Debug)]
 pub struct RuleSpec {
@@ -320,6 +325,10 @@ pub const LAYERS: &str = "layers";
 /// from the repository (docs/design/data-access.md, "The `database` pack").
 pub const DATABASE: &str = "database";
 
+/// The http pack: code that serves HTTP responses, an API or pages, and it needs nothing from the
+/// repository (docs/design/stack-trace-in-response.md, "The `http` pack").
+pub const HTTP: &str = "http";
+
 /// Every pack, in the order that the packs were added to proctor.
 pub static PACKS: &[PackSpec] = &[
     PackSpec {
@@ -337,6 +346,12 @@ pub static PACKS: &[PackSpec] = &[
     PackSpec {
         name: DATABASE,
         purpose: "code that reads or writes a SQL or graph database",
+        needs: "nothing",
+        found: Found::Fixed("nothing to set up"),
+    },
+    PackSpec {
+        name: HTTP,
+        purpose: "code that serves HTTP responses: an API or pages",
         needs: "nothing",
         found: Found::Fixed("nothing to set up"),
     },
@@ -431,6 +446,7 @@ pub static REGISTRY: &[RuleSpec] = &[
     no_query_in_loop::rule::RULE,
     no_sql_string_concatenation::rule::RULE,
     no_unbounded_variable_length_path::rule::RULE,
+    no_stack_trace_in_response::rule::RULE,
 ];
 
 /// Every rule that a finding can name: the rules a repository can turn on, then
