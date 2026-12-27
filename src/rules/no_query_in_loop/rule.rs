@@ -65,13 +65,13 @@ pub const RULE: RuleSpec = RuleSpec {
             language: Language::TypeScript,
             yaml: include_str!("typescript.yml"),
             offending_code: OffendingCode::EnclosingCall,
-            shared_utils: None,
+            shared_utils: Some(TYPESCRIPT_IMPORTS),
         },
         LanguagePattern {
             language: Language::Tsx,
             yaml: include_str!("typescript.yml"),
             offending_code: OffendingCode::EnclosingCall,
-            shared_utils: None,
+            shared_utils: Some(TYPESCRIPT_IMPORTS),
         },
         LanguagePattern {
             language: Language::CSharp,
