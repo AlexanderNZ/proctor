@@ -82,6 +82,7 @@ public class OrderReport
         conn.Execute("create-react-app " + name);
         conn.Query($"Order {name} found");
         conn.Query("SELECT * FROM orders", new { name = "SELECT " + name });
+        conn.Query("SELECT * FROM orders", "SELECT " + name);
         conn.Open("SELECT * FROM orders WHERE id = " + name);
     }
 

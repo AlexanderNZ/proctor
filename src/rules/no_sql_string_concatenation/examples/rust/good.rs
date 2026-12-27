@@ -49,7 +49,7 @@ fn names(pool: &PgPool, table: &str, other: &str) {
 }
 
 // The text does not start with a statement keyword, or the call is not on the list.
-fn not_a_query(pool: &PgPool, name: &str, key: &str) {
+fn not_a_query(pool: &PgPool, client: &mut Client, name: &str, key: &str) {
     log::info!("{}", format!("Select {}", name));
     cache.update(&format!("Updated {}", key));
     sqlx::query(&format!("Selected {}", name));
@@ -58,6 +58,7 @@ fn not_a_query(pool: &PgPool, name: &str, key: &str) {
     sqlx::query(&format!("{} FROM orders", name));
     other.run(&format!("SELECT * FROM orders WHERE id = {}", name));
     sqlx::query("SELECT * FROM orders").bind(format!("SELECT {}", name));
+    client.query("SELECT * FROM orders", &format!("SELECT {}", name));
 }
 
 // Text built in a variable first is missed, by design: the call sees a name.

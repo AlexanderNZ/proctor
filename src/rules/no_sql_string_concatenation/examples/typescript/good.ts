@@ -63,6 +63,7 @@ export class OrderReport {
     await pool.query(`Updated rows of ${name}`);
     await pool.query("Order " + name + " found");
     await pool.query("SELECT * FROM orders", ["SELECT " + name]);
+    await pool.query("SELECT * FROM orders", "SELECT " + name);
     await pool.connect("SELECT * FROM orders WHERE id = " + name);
   }
 
