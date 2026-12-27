@@ -251,6 +251,15 @@ fn the_count_in_the_words_is_the_number_of_parameters_without_the_receiver() {
 }
 
 #[test]
+fn a_java_method_with_an_annotation_other_than_override_is_counted() {
+    let deprecated = "class Hotel {\n    @Deprecated\n    void ship(int a, int b, int c, int d, int e, int f, int g, int h) {}\n}\n";
+    let overriding = deprecated.replace("@Deprecated", "@Override");
+
+    assert_eq!(findings_of("src/Hotel.java", deprecated), [(3, 10, 8)]);
+    assert_eq!(findings_of("src/Hotel.java", &overriding), []);
+}
+
+#[test]
 fn a_finding_starts_at_the_name_of_the_function_the_class_or_the_variable() {
     // Java: a constructor starts at the class's name.
     let java = "class Hotel {\n    public Hotel(int a, int b, int c, int d, int e, int f, int g, int h) {}\n}\n";

@@ -243,7 +243,7 @@ fn role<'r, D: Doc>(language: Language, shape: Shape<'_>, node: &Node<'r, D>) ->
             body: node.field("consequence").or_else(|| node.field("body")),
         };
     }
-    match let_else_declaration(language, node) {
+    match let_else_declaration(node) {
         Some(declaration) => Role::Opens {
             anchor: declaration,
             body: Some(node.clone()),
@@ -277,11 +277,10 @@ fn continues_a_chain<D: Doc>(language: Language, node: &Node<'_, D>) -> bool {
 }
 
 /// The `let` declaration whose `else` block `node` is, in Rust: a `let … else` is a level for the
-/// code in its `else`, and not for the code after it.
-fn let_else_declaration<'r, D: Doc>(language: Language, node: &Node<'r, D>) -> Option<Node<'r, D>> {
-    if language != Language::Rust || node.kind() != "block" {
-        return None;
-    }
+/// code in its `else`, and not for the code after it. Only the Rust grammar has a
+/// `let_declaration` node, and the `alternative` of one is always a block, so a test of the
+/// language or of the kind of `node` could not change the result.
+fn let_else_declaration<'r, D: Doc>(node: &Node<'r, D>) -> Option<Node<'r, D>> {
     node.parent().filter(|declaration| {
         declaration.kind() == "let_declaration"
             && declaration

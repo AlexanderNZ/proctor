@@ -357,6 +357,37 @@ fn a_let_else_starts_its_finding_at_let_and_the_code_after_it_is_not_inside_it()
 }
 
 #[test]
+fn the_value_block_of_a_let_is_no_level_for_the_code_in_it() {
+    // Four `if` levels inside the value block of a `let`: the block is not a level, so the depth
+    // is 4, at the limit, and there is no finding.
+    let source = "fn f(a: bool, b: bool, c: bool, d: bool) {
+    let x = {
+        if a {
+            if b {
+                if c {
+                    if d {
+                        1
+                    } else {
+                        2
+                    }
+                } else {
+                    3
+                }
+            } else {
+                4
+            }
+        } else {
+            5
+        }
+    };
+    run(x);
+}
+";
+
+    assert_eq!(concise_of("src/lib.rs", source), "");
+}
+
+#[test]
 fn a_labelled_rust_loop_starts_its_finding_at_the_keyword_and_its_head_holds_no_label() {
     let labelled = RUST_FIVE.replace("if e {", "'outer: loop {");
     let repo = Repo::with_config(X2_REQUIRED);

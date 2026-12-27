@@ -298,13 +298,8 @@ fn parameters<D: Doc>(language: Language, node: &Node<'_, D>) -> Option<(String,
         (Language::CSharp, "class_declaration" | "struct_declaration") => node
             .children()
             .find(|child| child.kind() == "parameter_list")?,
-        // `x => x`: one bare name, in the field `parameter`.
-        (Language::TypeScript | Language::Tsx, "arrow_function")
-            if node.field("parameter").is_some() =>
-        {
-            let single = node.field("parameter")?;
-            return Some((single.text().into_owned(), 1));
-        }
+        // An arrow function with one bare name, `x => x`, has no field `parameters`, so it gets
+        // no list and no finding: one parameter is never past the lowest threshold, 1.
         _ => node.field("parameters")?,
     };
     let count = match (language, &*list.kind()) {
