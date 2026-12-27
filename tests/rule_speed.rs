@@ -3,7 +3,7 @@
 //! user's repository. F7 once took 66 of 69 seconds on a large monorepo, and no test noticed.
 //!
 //! For each language, the test writes one large generated file. The file holds the shapes that the
-//! rules read: imports, calls, `try` and `catch`, loops, `wait` calls, lazy fields behind `synchronized` blocks, `catch` of an interrupt in long methods, `lock()` statements in a file that imports a lock, classes with many members and an `equals` method, `async` methods with long parameter lists, `lock` statements around long bodies, `throw` statements in nested `catch` clauses, `throw` statements in `Dispose` methods and finalizers, `unsafe` blocks under long runs of comments, names that say secret with a placeholder or a secret as the value, PEM keys and `Bearer` values under any name, methods whose `return null` sits under deep blocks and lambdas, long runs of comparisons with `==` and `!=` beside literals and brackets, assertions with long chains, deep brackets and nested lambdas, reads of repository fields under long chains of lambdas and deep loops, reads of database libraries under the same shapes and at the end of long chains, functions with a flag argument and calls
+//! rules read: imports, calls, `try` and `catch`, loops, `wait` calls, lazy fields behind `synchronized` blocks, `catch` of an interrupt in long methods, `lock()` statements in a file that imports a lock, classes with many members and an `equals` method, `async` methods with long parameter lists, `lock` statements around long bodies, `throw` statements in nested `catch` clauses, `throw` statements in `Dispose` methods and finalizers, `unsafe` blocks under long runs of comments, names that say secret with a placeholder or a secret as the value, PEM keys and `Bearer` values under any name, methods whose `return null` sits under deep blocks and lambdas, long runs of comparisons with `==` and `!=` beside literals and brackets, assertions with long chains, deep brackets and nested lambdas, reads of repository fields under long chains of lambdas and deep loops, reads of database libraries under the same shapes and at the end of long chains, query texts built from long chains of parts, functions with a flag argument and calls
 //! that pause. Then it runs `proctor check` with one rule on, for each rule that has a pattern in
 //! that language, and compares the time of each rule with the median time of the rules on the same
 //! file. The rules come from the registry and the languages from the rule's own list, so a rule or
@@ -93,6 +93,7 @@ fn rust_unit(index: usize, flagged: bool) -> String {
         "fn step{index}(path: &str, url: Url) -> Result<String, Error> {{\n    let value = compute({index});\n    render(&value, path);\n    log(\"step {index}\");\n    if let Err(error) = fs::remove_file(path) {{\n        handle(error);\n    }}\n    for attempt in 0..3 {{\n        retry(attempt);\n    }}\n    let body = Client::new().get(url).timeout(Duration::from_secs(5)).send().await?;\n    Ok(value)\n}}\n\n"
     );
     text.push_str(&library_read_unit(Language::Rust, index, flagged));
+    text.push_str(&text_unit(Language::Rust, index, flagged));
     if flagged {
         write!(
             text,
@@ -288,6 +289,7 @@ fn java_unit(index: usize, flagged: bool) -> String {
     text.push_str(&assertion_unit(Language::Java, index, flagged));
     text.push_str(&repository_unit(Language::Java, index, flagged));
     text.push_str(&library_read_unit(Language::Java, index, flagged));
+    text.push_str(&text_unit(Language::Java, index, flagged));
     write!(
         text,
         "class Step{index} {{\n    String run(Path path) {{\n        String value = compute({index});\n        render(value, path);\n        log(\"step {index}\");\n        try {{\n            Files.delete(path);\n        }} catch (IOException e) {{\n            handle(e);\n        }}\n        for (int attempt = 0; attempt < 3; attempt++) {{\n            retry(attempt);\n        }}\n        synchronized (this) {{\n            while (!ready({index})) {{\n                wait();\n            }}\n        }}\n        return value;\n    }}\n}}\n\n"
@@ -355,6 +357,15 @@ fn typescript_unit(index: usize, flagged: bool, jsx: bool) -> String {
         flagged,
     ));
     text.push_str(&library_read_unit(
+        if jsx {
+            Language::Tsx
+        } else {
+            Language::TypeScript
+        },
+        index,
+        flagged,
+    ));
+    text.push_str(&text_unit(
         if jsx {
             Language::Tsx
         } else {
@@ -655,6 +666,130 @@ fn library_read_unit(language: Language, index: usize, flagged: bool) -> String 
         }
         _ => format!(
             "export class Libraries{index} {{\n  walk(ids: number[], pool: Pool, db: Database) {{\n{lines}  }}\n}}\n\n"
+        ),
+    }
+}
+
+/// Many built query texts, for D2 `no-sql-string-concatenation`: the rule reads the first argument
+/// of each text call, looks for a value among the parts of the text, and reads the text before
+/// each part, so the cost grows with the number of parts of a text, with the length of a chain of
+/// `+` (which holds one node for each part) and with the number of calls. Each near miss is a long
+/// text with no value: every part a constant, or every value straight after `FROM` or `JOIN`, or a
+/// text that does not start with a statement keyword, or a long text with a value in a call that
+/// is not a text call. No finding comes of it. When `flagged`, the unit also holds long texts with
+/// a value at the end.
+fn text_unit(language: Language, index: usize, flagged: bool) -> String {
+    let long = 40;
+    let pairs = 20;
+    // The text in each form of the language, as source: every part a constant, every value after
+    // `FROM` or `JOIN`, no statement keyword at the start, and a value at the end. A language has
+    // one family of four texts for each form of built text that it has.
+    let plus = |value: &str| -> [String; 4] {
+        [
+            format!("\"SELECT 1\"{}", " + \" AND c = \" + MAX_ROWS".repeat(long)),
+            format!(
+                "\"SELECT * FROM \"{} + u",
+                " + t + \" JOIN \"".repeat(pairs)
+            ),
+            format!("\"Hello \"{} + z", " + a + \" and \"".repeat(long)),
+            format!(
+                "\"SELECT 1\"{} + {value}",
+                " + \" AND c = \" + MAX_ROWS".repeat(long)
+            ),
+        ]
+    };
+    let families: Vec<[String; 4]> = match language {
+        Language::Java => vec![plus("id")],
+        Language::CSharp => vec![
+            plus("id"),
+            [
+                format!("$\"SELECT 1{}\"", "{MAX_ROWS}".repeat(long)),
+                format!(
+                    "$\"SELECT * FROM {{t}}{} {{u}}\"",
+                    " JOIN {t}".repeat(pairs)
+                ),
+                format!("$\"Hello {}\"", "{a} and ".repeat(long)),
+                format!("$\"SELECT 1{}{{id}}\"", "{MAX_ROWS}".repeat(long)),
+            ],
+        ],
+        Language::TypeScript | Language::Tsx => vec![
+            plus("id"),
+            [
+                format!("`SELECT 1{}`", "${MAX_ROWS}".repeat(long)),
+                format!(
+                    "`SELECT * FROM ${{t}}{} ${{u}}`",
+                    " JOIN ${t}".repeat(pairs)
+                ),
+                format!("`Hello {}`", "${a} and ".repeat(long)),
+                format!("`SELECT 1{}${{id}}`", "${MAX_ROWS}".repeat(long)),
+            ],
+        ],
+        Language::Rust => vec![[
+            format!(
+                "format!(\"SELECT 1{}\"{})",
+                "{}".repeat(long),
+                ", MAX_ROWS".repeat(long)
+            ),
+            format!(
+                "format!(\"SELECT * FROM {{}}{} {{}}\"{}, u)",
+                " JOIN {}".repeat(pairs),
+                ", t".repeat(pairs + 1)
+            ),
+            format!(
+                "format!(\"Hello {}\"{})",
+                "{} and ".repeat(long),
+                ", a".repeat(long)
+            ),
+            format!(
+                "format!(\"SELECT 1{}{{}}\"{}, id)",
+                "{}".repeat(long),
+                ", MAX_ROWS".repeat(long)
+            ),
+        ]],
+    };
+    // A call on the list that takes the text, and a call that does not.
+    let (call, other): (fn(&str) -> String, fn(&str) -> String) = match language {
+        Language::Java => (
+            |text| format!("jdbc.query({text});"),
+            |text| format!("logger.info({text});"),
+        ),
+        Language::CSharp => (
+            |text| format!("conn.Query({text});"),
+            |text| format!("logger.Info({text});"),
+        ),
+        Language::TypeScript | Language::Tsx => (
+            |text| format!("pool.query({text});"),
+            |text| format!("logger.info({text});"),
+        ),
+        Language::Rust => (
+            |text| format!("sqlx::query(&{text});"),
+            |text| format!("log_line(&{text});"),
+        ),
+    };
+    let mut lines = String::new();
+    for family in &families {
+        for _ in 0..2 {
+            for text in &family[..3] {
+                writeln!(lines, "        {}", call(text)).unwrap();
+            }
+            writeln!(lines, "        {}", other(&family[3])).unwrap();
+        }
+        if flagged {
+            writeln!(lines, "        {}", call(&family[3])).unwrap();
+        }
+    }
+    match language {
+        Language::Java => format!(
+            "class Texts{index} {{\n    private final JdbcTemplate jdbc;\n    void run(String id, String t, String u, String a, String z) {{\n{lines}    }}\n}}\n\n"
+        ),
+        Language::CSharp => format!(
+            "class Texts{index}\n{{\n    void Run(IDbConnection conn, string id, string t, string u, string a, string z)\n    {{\n{lines}    }}\n}}\n\n"
+        ),
+        Language::Rust => format!(
+            "fn texts{index}(pool: &PgPool, id: i64, t: &str, u: &str, a: &str) {{\n{lines}}}\n\n"
+        ),
+        _ => format!(
+            "export function texts{index}(pool: Pool, id: string, t: string, u: string, a: string, z: string) {{\n{lines}}}\n\n"
         ),
     }
 }
@@ -1050,6 +1185,7 @@ fn csharp_unit(index: usize, flagged: bool) -> String {
     text.push_str(&assertion_unit(Language::CSharp, index, flagged));
     text.push_str(&repository_unit(Language::CSharp, index, flagged));
     text.push_str(&library_read_unit(Language::CSharp, index, flagged));
+    text.push_str(&text_unit(Language::CSharp, index, flagged));
     write!(
         text,
         "class Step{index}\n{{\n    string Run(string path)\n    {{\n        var value = Compute({index});\n        Render(value, path);\n        Log(\"step {index}\");\n        try\n        {{\n            File.Delete(path);\n        }}\n        catch (IOException e)\n        {{\n            Handle(e);\n        }}\n        for (var attempt = 0; attempt < 3; attempt++)\n        {{\n            Retry(attempt);\n        }}\n        return value;\n    }}\n}}\n\n"
