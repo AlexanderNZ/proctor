@@ -21,11 +21,9 @@
 rule:
   all:
     # The cheap checks come first, and the import gate of each library last: a gate looks at the
-    # whole file, and most calls in a file are not text calls.
-    - any:
-        - matches: plus-built
-        - matches: template-built
-        - matches: tagged-template-built
+    # whole file, and most calls in a file are not text calls. The place comes before the form,
+    # because a long chain of `+` holds one node of the form for each operand, and only the whole
+    # chain is the first argument of a call.
     - nthChild: 1
     - inside:
         kind: arguments
@@ -37,6 +35,10 @@ rule:
             has:
               field: property
               regex: '^(?:query|execute|prepare|exec|raw|\$queryRawUnsafe|\$executeRawUnsafe|run|executeQuery)$'
+    - any:
+        - matches: plus-built
+        - matches: template-built
+        - matches: tagged-template-built
     - matches: text-call-argument
 
 utils:

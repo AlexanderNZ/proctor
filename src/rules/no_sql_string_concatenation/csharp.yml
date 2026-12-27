@@ -22,49 +22,54 @@
 rule:
   all:
     # The cheap checks come first, and the import gate of each library last: a gate looks at the
-    # whole file, and most calls in a file are not text calls.
+    # whole file, and most calls in a file are not text calls. The place comes before the form,
+    # because a long chain of `+` holds one node of the form for each operand, and only the whole
+    # chain is an argument.
+    - any:
+        # The first argument of a call or of a constructor.
+        - inside:
+            kind: argument
+            nthChild: 1
+            inside:
+              kind: argument_list
+              inside:
+                any:
+                  - kind: invocation_expression
+                    has:
+                      field: function
+                      kind: member_access_expression
+                      has:
+                        field: name
+                        regex: '^(?:(?:Query|QueryFirst|QueryFirstOrDefault|QuerySingle|QuerySingleOrDefault|QueryMultiple|Execute|ExecuteScalar|ExecuteReader)(?:Async)?|FromSqlRaw|ExecuteSqlRaw|ExecuteSqlRawAsync|SqlQueryRaw|Run|RunAsync|ExecutableQuery)(?:<[\s\S]*>)?$'
+                  - kind: object_creation_expression
+                    has:
+                      field: type
+                      regex: '^(?:[\w.]+\.)?\w*Command$'
+        # The value of `<x>.CommandText = ..`.
+        - inside:
+            field: right
+            kind: assignment_expression
+            has:
+              field: left
+              kind: member_access_expression
+              has:
+                field: name
+                regex: '^CommandText$'
     - any:
         - matches: plus-built
         - matches: interpolated-built
         - matches: format-built
     - any:
-        # The first argument of a call or of a constructor.
-        - all:
-            - inside:
-                kind: argument
-                nthChild: 1
-                inside:
-                  kind: argument_list
-                  inside:
-                    any:
-                      - kind: invocation_expression
-                        has:
-                          field: function
-                          kind: member_access_expression
-                          has:
-                            field: name
-                            regex: '^(?:(?:Query|QueryFirst|QueryFirstOrDefault|QuerySingle|QuerySingleOrDefault|QueryMultiple|Execute|ExecuteScalar|ExecuteReader)(?:Async)?|FromSqlRaw|ExecuteSqlRaw|ExecuteSqlRawAsync|SqlQueryRaw|Run|RunAsync|ExecutableQuery)(?:<[\s\S]*>)?$'
-                      - kind: object_creation_expression
-                        has:
-                          field: type
-                          regex: '^(?:[\w.]+\.)?\w*Command$'
-            - inside:
-                kind: argument
-                inside:
-                  kind: argument_list
-                  inside:
-                    matches: text-call
-        # The value of `<x>.CommandText = ..`.
+        - inside:
+            kind: argument
+            inside:
+              kind: argument_list
+              inside:
+                matches: text-call
         - all:
             - inside:
                 field: right
                 kind: assignment_expression
-                has:
-                  field: left
-                  kind: member_access_expression
-                  has:
-                    field: name
-                    regex: '^CommandText$'
             - matches: gate-ado-net
 
 utils:

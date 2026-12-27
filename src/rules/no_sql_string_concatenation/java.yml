@@ -18,11 +18,9 @@
 rule:
   all:
     # The cheap checks come first, and the import gate of each library last: a gate looks at the
-    # whole file, and most calls in a file are not text calls.
-    - any:
-        - matches: plus-built
-        - matches: format-built
-        - matches: formatted-built
+    # whole file, and most calls in a file are not text calls. The place comes before the form,
+    # because a long chain of `+` holds one node of the form for each operand, and only the whole
+    # chain is the first argument of a call.
     - nthChild: 1
     - inside:
         kind: argument_list
@@ -31,6 +29,10 @@ rule:
           has:
             field: name
             regex: '^(?:executeQuery|executeUpdate|executeLargeUpdate|execute|addBatch|prepareStatement|prepareCall|query|queryForObject|queryForList|queryForMap|queryForRowSet|queryForStream|update|batchUpdate|sql|createQuery|createNativeQuery|run|executableQuery)$'
+    - any:
+        - matches: plus-built
+        - matches: format-built
+        - matches: formatted-built
     - inside:
         kind: argument_list
         inside:

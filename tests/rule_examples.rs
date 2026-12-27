@@ -25,7 +25,7 @@ use std::path::{Path, PathBuf};
 use assert_fs::TempDir;
 use assert_fs::prelude::*;
 use proctor::language::Language;
-use proctor::pattern::{LanguagePattern, OffendingCode};
+use proctor::pattern::{LanguagePattern, OffendingCode, SharedUtils};
 use proctor::rules::{REGISTRY, RuleKind, RuleSpec};
 
 /// The comment that ends each line a `bad` example must flag.
@@ -576,5 +576,78 @@ fn the_typescript_examples_hold_a_catch_with_a_truly_empty_body() {
 
         assert!(flagged.is_subset(&marked), "{file}: {flagged:?}");
         assert_eq!(flagged.len(), empty_catches, "{file}: {flagged:?}");
+    }
+}
+
+/// The shared file of import gates `shared`, with the entry `gate` turned off: the entry stays,
+/// and matches nothing, so each rule that uses it still compiles.
+fn shared_with_gate_off(shared: SharedUtils, gate: &str) -> SharedUtils {
+    let key = format!("  {gate}:");
+    let mut yaml = String::new();
+    let mut in_entry = false;
+    for line in shared.yaml.lines() {
+        if in_entry && line.starts_with("    ") {
+            continue;
+        }
+        in_entry = line == key;
+        yaml.push_str(line);
+        yaml.push('\n');
+        if in_entry {
+            yaml.push_str("    not:\n      pattern: $A\n");
+        }
+    }
+    assert!(
+        yaml != shared.yaml,
+        "the shared file of {} has no entry {gate}",
+        shared.path
+    );
+    SharedUtils {
+        path: shared.path,
+        yaml: Box::leak(yaml.into_boxed_str()),
+    }
+}
+
+/// The problems of the examples of the rule `rule_id` in `language` when the gate `gate` of its
+/// shared file of import gates is turned off.
+fn problems_with_gate_off(rule_id: &str, language: Language, gate: &str) -> Vec<String> {
+    let rule = REGISTRY.iter().find(|rule| rule.id == rule_id).unwrap();
+    let RuleKind::Pattern(patterns) = rule.kind else {
+        panic!("{rule_id} is not a pattern rule");
+    };
+    let own = patterns
+        .iter()
+        .find(|pattern| pattern.language == language)
+        .unwrap();
+    let shared = own.shared_utils.unwrap();
+    let changed = LanguagePattern {
+        shared_utils: Some(shared_with_gate_off(shared, gate)),
+        ..*own
+    };
+    pattern_problems(rule, &changed, &rules_dir())
+}
+
+#[test]
+fn a_library_that_the_shared_gates_lose_fails_the_examples_of_both_rules_that_use_them() {
+    // "One list": D1 `no-query-in-loop` and D2 `no-sql-string-concatenation` read the same gate
+    // of the same file (docs/design/data-access.md, "How we'll know it works", test 8). A library
+    // that the file stops counting is a library whose marked lines no rule flags any more.
+    for (language, gate) in [
+        (Language::Java, "gate-neo4j-driver"),
+        (Language::CSharp, "gate-dapper"),
+        (Language::TypeScript, "gate-knex"),
+        (Language::Rust, "gate-diesel"),
+    ] {
+        for rule_id in ["no-query-in-loop", "no-sql-string-concatenation"] {
+            let problems = problems_with_gate_off(rule_id, language, gate);
+
+            assert!(
+                !problems.is_empty()
+                    && problems
+                        .iter()
+                        .all(|problem| problem.ends_with(" is marked but not flagged")),
+                "{rule_id} in {} with {gate} off: {problems:?}",
+                language.name()
+            );
+        }
     }
 }
