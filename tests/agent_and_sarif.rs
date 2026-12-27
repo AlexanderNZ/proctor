@@ -513,6 +513,20 @@ fn rule_slugs() -> Vec<String> {
     slugs
 }
 
+/// The lines that follow the `[rules]` lines of a repository for the rule `slug`: a layer
+/// `domain` that holds every file of `src` for a rule keyed on the role `domain`
+/// (docs/design/layer-keyed-rules.md, "The `role` key"), and nothing for another rule.
+fn domain_layer(slug: &str) -> &'static str {
+    let keyed = proctor::rules::REGISTRY
+        .iter()
+        .any(|rule| rule.id == slug && rule.role.is_some());
+    if keyed {
+        "\n\n[layers.domain]\npaths = [\"src/**\"]\nmay-import = []"
+    } else {
+        ""
+    }
+}
+
 /// The `bad` example of the first language that the rule in `folder` has one for, and its file
 /// extension. Rust comes first, but a rule can have no Rust pattern (C1).
 fn first_bad_example(folder: &str) -> (String, &'static str) {
@@ -558,7 +572,7 @@ fn the_agent_format_never_says_how_to_switch_off_or_allow_a_rule_for_any_rule() 
     let mut texts: Vec<(String, String)> = Vec::new();
     for slug in &slugs {
         let folder = slug.replace('-', "_");
-        let repo = Repo::with_rules(&format!("{slug} = \"required\""));
+        let repo = Repo::with_rules(&format!("{slug} = \"required\"{}", domain_layer(slug)));
         if let Some(example) = first_example_repository(&folder) {
             // A boundary rule: a copy of its example repository, with its layer map.
             repo.dir.copy_from(&example, &["**/*"]).unwrap();
@@ -584,7 +598,10 @@ fn the_agent_format_never_says_how_to_switch_off_or_allow_a_rule_for_any_rule() 
         .map(|slug| format!("{slug} = \"required\""))
         .collect::<Vec<_>>()
         .join("\n");
-    let repo = Repo::with_rules(&every_rule);
+    // A rule keyed on a role needs a layer that has the role: the one file is in it.
+    let repo = Repo::with_rules(&format!(
+        "{every_rule}\n\n[layers.domain]\npaths = [\"src/comments.rs\"]\nmay-import = []"
+    ));
     repo.track(
         "src/comments.rs",
         "fn a() {\n    // proctor: allow no-swallowed-error\n    f();\n}\n\
@@ -974,6 +991,16 @@ const ONE_FINDING_SARIF: &str = r#"{
               "id": "no-stack-trace-in-response",
               "shortDescription": {
                 "text": "a response carries an error's stack trace or full text, which tells the caller how the server is built"
+              }
+            },
+            {
+              "help": {
+                "markdown": "@explain:no-public-setter-on-value-equal-class@",
+                "text": "@explain:no-public-setter-on-value-equal-class@"
+              },
+              "id": "no-public-setter-on-value-equal-class",
+              "shortDescription": {
+                "text": "a domain class that compares by value can be changed by other code, so a copy that someone holds, or a key in a hash map, changes under them"
               }
             },
             {

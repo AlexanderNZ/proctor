@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use crate::finding::Level;
 use crate::gate::{ActionClass, BrokenGate, Condition, Gate, GateId, Gates, Opener};
 use crate::language::Language;
-use crate::layers::{LAYERS_KEY, LayerMap};
+use crate::layers::{self, LAYERS_KEY, LayerMap, Role};
 use crate::paths::{DROP_TEST_PATHS_KEY, ExcludedPaths, TEST_PATHS_KEY, TestPaths};
 use crate::rules::{PACKS, PackSpec, REGISTRY, RuleSpec};
 
@@ -468,6 +468,8 @@ pub struct PackStanding {
 pub struct PackLines {
     named: Vec<RuleLine>,
     switches: Vec<PackSwitch>,
+    /// The layers of the `[layers]` table that have a role, with the role of each.
+    pub roles: Vec<(String, Role)>,
 }
 
 impl PackLines {
@@ -480,21 +482,33 @@ impl PackLines {
     }
 }
 
-/// Read the `[packs]` and `[rules]` tables of the repository file for `proctor packs`. Only
-/// those two tables can stop it, because a `here` line read from a broken table would be a
-/// guess. Nothing else in the file does: not an unknown top-level key, and not the `[check]`
-/// table. A missing file switches nothing on.
+/// Read the `[packs]` and `[rules]` tables of the repository file for `proctor packs`, and the
+/// roles of the layers. Only those two tables and a `role` key can stop it, because a `here`
+/// line read from a broken table would be a guess, and the `found` line of `domain-model` reads
+/// the roles. Nothing else in the file does: not an unknown top-level key, not the `[check]`
+/// table, and not another key of a layer. A missing file switches nothing on.
 ///
 /// # Errors
 ///
 /// A [`CheckConfigError`], with the words that [`check_config`] gives, when the file cannot
-/// be read or is not TOML, or when its `rules` or `packs` table is one that `check_config` refuses.
+/// be read or is not TOML, when its `rules` or `packs` table is one that `check_config` refuses,
+/// or when a layer has a `role` that `check_config` refuses.
 pub fn pack_lines(repository_file: &Path) -> Result<PackLines, CheckConfigError> {
     let error = |message: String| config_error(repository_file, &message);
     let table = read_table(repository_file)?.unwrap_or_default();
     let named = named_rules(table.get(RULES_KEY)).map_err(error)?;
     let switches = pack_switches(table.get(PACKS_KEY)).map_err(error)?;
-    Ok(PackLines { named, switches })
+    let roles = table
+        .get(LAYERS_KEY)
+        .map(layers::roles)
+        .transpose()
+        .map_err(error)?
+        .unwrap_or_default();
+    Ok(PackLines {
+        named,
+        switches,
+        roles,
+    })
 }
 
 /// Read the `check.exclude` globs of the repository file, for `proctor layers draft`. It is the

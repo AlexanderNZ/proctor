@@ -9,6 +9,7 @@ use crate::config::{self, PackStanding, Trial};
 use crate::draft::{self, Summary};
 use crate::finding::Level;
 use crate::language::Language;
+use crate::layers::Role;
 use crate::rules::Found;
 
 /// The last line of the output: who switches a pack on.
@@ -45,7 +46,7 @@ pub fn run(cwd: &Path) -> Report {
         None
     };
     Report {
-        stdout: render(&standings, drafted),
+        stdout: render(&standings, drafted, &lines.roles),
         stderr: String::new(),
         exit_code: 0,
     }
@@ -70,11 +71,16 @@ fn counts_a_draft(standings: &[PackStanding]) -> bool {
 }
 
 /// The text of the command: one block for each pack, a blank line after each, then the closing
-/// line. `drafted` is what a draft finds, for a pack whose `found` line counts it.
-fn render(standings: &[PackStanding], drafted: Option<Summary>) -> String {
+/// line. `drafted` is what a draft finds, for a pack whose `found` line counts it, and `roles`
+/// are the layers that have a role, for a pack whose `found` line names them.
+fn render(
+    standings: &[PackStanding],
+    drafted: Option<Summary>,
+    roles: &[(String, Role)],
+) -> String {
     let mut text = String::new();
     for standing in standings {
-        text.push_str(&block(standing, drafted));
+        text.push_str(&block(standing, drafted, roles));
         text.push('\n');
     }
     text.push_str(CLOSING_LINE);
@@ -83,7 +89,7 @@ fn render(standings: &[PackStanding], drafted: Option<Summary>) -> String {
 }
 
 /// The four lines of one pack.
-fn block(standing: &PackStanding, drafted: Option<Summary>) -> String {
+fn block(standing: &PackStanding, drafted: Option<Summary>, roles: &[(String, Role)]) -> String {
     let pack = standing.pack;
     format!(
         "{} (edition {}): {}\n  needs: {}\n  here: {}\n  found: {}\n",
@@ -92,14 +98,15 @@ fn block(standing: &PackStanding, drafted: Option<Summary>) -> String {
         pack.purpose,
         pack.needs,
         here(standing),
-        found(pack.found, drafted)
+        found(pack.found, drafted, roles)
     )
 }
 
 /// The `found` line of a pack, after `found: `.
-fn found(found: Found, drafted: Option<Summary>) -> String {
+fn found(found: Found, drafted: Option<Summary>, roles: &[(String, Role)]) -> String {
     match (found, drafted) {
         (Found::Fixed(text), _) => text.to_owned(),
+        (Found::LayersWithRole(role), _) => layers_with_role(role, roles),
         (Found::LayersDraft, None) => "nothing found".to_owned(),
         (Found::LayersDraft, Some(summary)) => format!(
             "{} Rust, TypeScript and Java {}; a draft has {} {}; {} {} on a cycle today. See `proctor layers draft`",
@@ -118,6 +125,22 @@ fn found(found: Found, drafted: Option<Summary>) -> String {
                 "arrows"
             },
         ),
+    }
+}
+
+/// The `found` line of a pack that names the layers that have `role`, in the order of the map:
+/// `the domain is layer domain`, `the domain is layers orders-domain, billing-domain`, or
+/// `nothing found` (docs/design/layer-keyed-rules.md, "M1's pack").
+fn layers_with_role(role: Role, roles: &[(String, Role)]) -> String {
+    let names: Vec<&str> = roles
+        .iter()
+        .filter(|(_, layer_role)| *layer_role == role)
+        .map(|(name, _)| name.as_str())
+        .collect();
+    match names.as_slice() {
+        [] => "nothing found".to_owned(),
+        [one] => format!("the {} is layer {one}", role.word()),
+        many => format!("the {} is layers {}", role.word(), many.join(", ")),
     }
 }
 
@@ -225,6 +248,7 @@ mod tests {
                     layers,
                     arrows_on_a_cycle,
                 }),
+                &[],
             )
         };
 
@@ -240,21 +264,25 @@ mod tests {
             found(2, 2, 2),
             "2 Rust, TypeScript and Java files; a draft has 2 layers; 2 arrows on a cycle today. See `proctor layers draft`"
         );
-        assert_eq!(super::found(Found::LayersDraft, None), "nothing found");
-        assert_eq!(super::found(Found::Fixed("fixed"), None), "fixed");
+        assert_eq!(super::found(Found::LayersDraft, None, &[]), "nothing found");
+        assert_eq!(super::found(Found::Fixed("fixed"), None, &[]), "fixed");
     }
 
     #[test]
     fn each_pack_has_its_four_lines_and_the_found_line_comes_from_the_pack() {
         assert_eq!(
-            block(&standing(None, &[], &[]), None),
+            block(&standing(None, &[], &[]), None, &[]),
             "demo (edition 2): a demo pack\n  needs: a table\n  here: off\n  found: nothing found\n"
         );
     }
 
     #[test]
     fn the_packs_are_separated_by_a_blank_line_and_the_closing_line_comes_last() {
-        let text = render(&[standing(None, &[], &[]), standing(None, &[], &[])], None);
+        let text = render(
+            &[standing(None, &[], &[]), standing(None, &[], &[])],
+            None,
+            &[],
+        );
 
         assert_eq!(
             text,

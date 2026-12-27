@@ -1,0 +1,592 @@
+# M1 no-public-setter-on-value-equal-class, in Java: in a class with its own equality, a member
+# that code outside the class can use to change it. The words of a finding are in rule.rs. The
+# examples are the tests. The layer is not in this file: the registry gives the rule the role
+# `domain`, and the engine runs it only on the files of the layers that have it.
+#
+# The finding starts at the member: a setter, a field that can be written, a field with a Lombok
+# `@Setter`, or the annotation `@Data` or `@Setter` of the class, which is one finding however
+# many setters Lombok writes. Each branch tests the cheap facts of the member first, and only
+# then asks `value-class` about the class that holds it directly: `inside` with no `stopBy` goes
+# one step up, so a `Builder` nested in a value class is judged by its own class and not by the
+# value class around it.
+rule:
+  any:
+    # A setter: not `private`, named `set` and a capital letter, with a parameter.
+    - kind: method_declaration
+      all:
+        - has:
+            field: name
+            kind: identifier
+            regex: '^set[A-Z]'
+        - has:
+            field: parameters
+            kind: formal_parameters
+            has:
+              any:
+                - kind: formal_parameter
+                - kind: spread_parameter
+        - not:
+            has:
+              kind: modifiers
+              has:
+                regex: '^private$'
+        - matches: in-value-class
+    # A field that is not `private`, `final` or `static`.
+    - kind: field_declaration
+      all:
+        - not:
+            has:
+              kind: modifiers
+              has:
+                regex: '^(?:private|final|static)$'
+        - matches: in-value-class
+    # A field with its own `@Setter`, also a `private` one: the setter that Lombok writes is
+    # `public`. A `final` or `static` field gets none.
+    - kind: field_declaration
+      all:
+        - has:
+            kind: modifiers
+            has:
+              matches: lombok-setter
+        - not:
+            has:
+              kind: modifiers
+              has:
+                regex: '^(?:final|static)$'
+        - matches: in-value-class
+    # `@Setter` on the class: the one finding is at the annotation.
+    - matches: lombok-setter
+      inside:
+        kind: modifiers
+        inside:
+          kind: class_declaration
+          matches: value-class
+    # `@Data` on a class with a field that is not `final` or `static`: Lombok writes that field a
+    # setter. The one finding is at the annotation.
+    - matches: lombok-data
+      inside:
+        kind: modifiers
+        inside:
+          kind: class_declaration
+          all:
+            - has:
+                field: body
+                kind: class_body
+                has:
+                  kind: field_declaration
+                  not:
+                    has:
+                      kind: modifiers
+                      has:
+                        regex: '^(?:final|static)$'
+            - matches: value-class
+
+utils:
+  # The member sits directly in the body of a class that is a value.
+  in-value-class:
+    inside:
+      kind: class_body
+      inside:
+        kind: class_declaration
+        matches: value-class
+
+  # `@Setter` of Lombok, with its `public` default or an access level other than `PRIVATE` or
+  # `NONE`.
+  lombok-setter:
+    all:
+      - any:
+          - kind: marker_annotation
+          - kind: annotation
+      - has:
+          field: name
+          regex: '^(?:lombok\.)?Setter$'
+      - not:
+          regex: 'AccessLevel\.(?:PRIVATE|NONE)'
+
+  lombok-data:
+    all:
+      - any:
+          - kind: marker_annotation
+          - kind: annotation
+      - has:
+          field: name
+          regex: '^(?:lombok\.)?Data$'
+
+  # A class that compares by value: it has equality of its own, and is not an entity.
+  value-class:
+    all:
+      - any:
+          # An `equals` with one parameter, declared in the body of the class.
+          - has:
+              field: body
+              kind: class_body
+              has:
+                matches: equals-method
+          # Lombok writes the equality.
+          - has:
+              kind: modifiers
+              has:
+                any:
+                  - kind: marker_annotation
+                  - kind: annotation
+                regex: '^@\s*(?:lombok\.)?(?:Data|EqualsAndHashCode)\b'
+      - not:
+          matches: entity
+
+  # A method `equals` with one parameter.
+  equals-method:
+    kind: method_declaration
+    all:
+      - has:
+          field: name
+          kind: identifier
+          regex: '^equals$'
+      - has:
+          field: parameters
+          kind: formal_parameters
+          all:
+            - has:
+                any:
+                  - kind: formal_parameter
+                  - kind: spread_parameter
+            - not:
+                has:
+                  nthChild: 2
+                  any:
+                    - kind: formal_parameter
+                    - kind: spread_parameter
+
+  hash-method:
+    kind: method_declaration
+    all:
+      - has:
+          field: name
+          kind: identifier
+          regex: '^hashCode$'
+      - has:
+          field: parameters
+          kind: formal_parameters
+          not:
+            has:
+              any:
+                - kind: formal_parameter
+                - kind: spread_parameter
+
+  # A class whose equality covers its identity only. The hash code is read first, because it is
+  # one expression that lists what equality covers; an `equals` body is a run of type tests,
+  # casts and null checks around its comparisons.
+  entity:
+    any:
+      # A hash code of one id name.
+      - has:
+          field: body
+          kind: class_body
+          has:
+            kind: method_declaration
+            all:
+              - matches: hash-method
+              - has:
+                  field: body
+                  kind: block
+                  has:
+                    kind: return_statement
+                    has:
+                      matches: hash-of-one-id
+      # A hash code that reads no member, with an `equals` of id names.
+      - all:
+          - has:
+              field: body
+              kind: class_body
+              has:
+                kind: method_declaration
+                all:
+                  - matches: hash-method
+                  - has:
+                      field: body
+                      kind: block
+                      has:
+                        kind: return_statement
+                        has:
+                          matches: hash-of-no-member
+          - has:
+              field: body
+              kind: class_body
+              has:
+                matches: equals-of-id-names
+      # No hash code, and an `equals` of id names.
+      - all:
+          - not:
+              has:
+                field: body
+                kind: class_body
+                has:
+                  matches: hash-method
+          - has:
+              field: body
+              kind: class_body
+              has:
+                matches: equals-of-id-names
+      # `@EqualsAndHashCode(of = "id")`.
+      - has:
+          kind: modifiers
+          has:
+            kind: annotation
+            all:
+              - has:
+                  field: name
+                  regex: '^(?:lombok\.)?EqualsAndHashCode$'
+              - has:
+                  field: arguments
+                  has:
+                    kind: element_value_pair
+                    all:
+                      - has:
+                          field: key
+                          regex: '^of$'
+                      - has:
+                          field: value
+                          regex: '^(?:"(?:id|ID|_id|\w*(?:Id|ID))"|\{\s*"(?:id|ID|_id|\w*(?:Id|ID))"\s*\})$'
+      # `@EqualsAndHashCode(onlyExplicitlyIncluded = true)`, with `@EqualsAndHashCode.Include`
+      # on one field, which is an id name.
+      - all:
+          - has:
+              kind: modifiers
+              has:
+                kind: annotation
+                all:
+                  - has:
+                      field: name
+                      regex: '^(?:lombok\.)?EqualsAndHashCode$'
+                  - has:
+                      field: arguments
+                      has:
+                        kind: element_value_pair
+                        all:
+                          - has:
+                              field: key
+                              regex: '^onlyExplicitlyIncluded$'
+                          - has:
+                              field: value
+                              regex: '^true$'
+          - has:
+              field: body
+              kind: class_body
+              all:
+                - has:
+                    matches: included-id-field
+                - not:
+                    has:
+                      matches: included-other-field
+
+  included-field:
+    kind: field_declaration
+    has:
+      kind: modifiers
+      has:
+        kind: marker_annotation
+        has:
+          field: name
+          regex: '^(?:lombok\.)?EqualsAndHashCode\.Include$'
+
+  included-id-field:
+    matches: included-field
+    has:
+      field: declarator
+      kind: variable_declarator
+      has:
+        field: name
+        regex: '^(?:id|ID|_id|\w*(?:Id|ID))$'
+
+  included-other-field:
+    matches: included-field
+    has:
+      field: declarator
+      kind: variable_declarator
+      has:
+        field: name
+        not:
+          regex: '^(?:id|ID|_id|\w*(?:Id|ID))$'
+
+  # A name or a member access whose last name is `id`, `ID`, `_id` or ends in `Id` or `ID`, or
+  # a getter call of such a name, whatever the receiver.
+  id-name:
+    any:
+      - kind: identifier
+        regex: '^(?:id|ID|_id|\w*(?:Id|ID))$'
+      - kind: field_access
+        has:
+          field: field
+          kind: identifier
+          regex: '^(?:id|ID|_id|\w*(?:Id|ID))$'
+      - kind: method_invocation
+        all:
+          - has:
+              field: name
+              kind: identifier
+              regex: '^(?:id|ID|_id|\w*(?:Id|ID))$'
+          - has:
+              field: arguments
+              kind: argument_list
+              not:
+                has:
+                  nthChild: 1
+
+  # The expression of a `return` in a hash code that hashes one id name.
+  hash-of-one-id:
+    any:
+      - matches: hash-call-of-id-name
+      - kind: ternary_expression
+        all:
+          - has:
+              field: condition
+              kind: binary_expression
+              has:
+                field: operator
+                regex: '^!=$'
+          - has:
+              field: consequence
+              matches: hash-call-of-id-name
+          - has:
+              field: alternative
+              kind: decimal_integer_literal
+              regex: '^0$'
+      - kind: method_invocation
+        all:
+          - has:
+              field: object
+              kind: identifier
+              regex: '^Objects$'
+          - has:
+              field: name
+              kind: identifier
+              regex: '^(?:hash|hashCode)$'
+          - has:
+              field: arguments
+              kind: argument_list
+              all:
+                - has:
+                    nthChild: 1
+                    matches: id-name
+                - not:
+                    has:
+                      nthChild: 2
+
+  # `x.hashCode()` with an id name as `x`.
+  hash-call-of-id-name:
+    kind: method_invocation
+    all:
+      - has:
+          field: name
+          kind: identifier
+          regex: '^hashCode$'
+      - has:
+          field: object
+          matches: id-name
+      - has:
+          field: arguments
+          kind: argument_list
+          not:
+            has:
+              nthChild: 1
+
+  # The expression of a `return` that reads no member: a number, or the hash code of the class.
+  hash-of-no-member:
+    any:
+      - kind: decimal_integer_literal
+      - kind: method_invocation
+        all:
+          - has:
+              field: name
+              kind: identifier
+              regex: '^hashCode$'
+          - has:
+              field: object
+              matches: class-call
+
+  class-call:
+    kind: method_invocation
+    all:
+      - has:
+          field: name
+          kind: identifier
+          regex: '^getClass$'
+      - has:
+          field: arguments
+          kind: argument_list
+          not:
+            has:
+              nthChild: 1
+
+  # An `equals` whose body holds at least one comparison, and whose comparisons are all of id
+  # names, and that calls nothing else on a member of both objects.
+  equals-of-id-names:
+    matches: equals-method
+    has:
+      field: body
+      kind: block
+      all:
+        - has:
+            stopBy: end
+            matches: id-comparison
+        - not:
+            has:
+              stopBy: end
+              matches: other-comparison
+
+  # An operand that does not count: `null`, `this`, and the class of an object.
+  neutral-operand:
+    any:
+      - kind: null_literal
+      - kind: this
+      - matches: class-call
+
+  # A comparison with an id name on each side.
+  id-comparison:
+    any:
+      - kind: binary_expression
+        all:
+          - has:
+              field: operator
+              regex: '^(?:==|!=)$'
+          - has:
+              field: left
+              matches: id-name
+          - has:
+              field: right
+              matches: id-name
+      # `a.equals(b)`
+      - kind: method_invocation
+        all:
+          - has:
+              field: name
+              kind: identifier
+              regex: '^equals$'
+          - has:
+              field: object
+              matches: id-name
+          - has:
+              field: arguments
+              kind: argument_list
+              all:
+                - has:
+                    nthChild: 1
+                    matches: id-name
+                - not:
+                    has:
+                      nthChild: 2
+      # `Objects.equals(a, b)`
+      - matches: objects-equals
+        has:
+          field: arguments
+          kind: argument_list
+          all:
+            - has:
+                nthChild: 1
+                matches: id-name
+            - has:
+                nthChild: 2
+                matches: id-name
+
+  objects-equals:
+    kind: method_invocation
+    all:
+      - has:
+          field: object
+          kind: identifier
+          regex: '^Objects$'
+      - has:
+          field: name
+          kind: identifier
+          regex: '^equals$'
+      - has:
+          field: arguments
+          kind: argument_list
+          all:
+            - has:
+                nthChild: 2
+            - not:
+                has:
+                  nthChild: 3
+
+  # A comparison that is not of id names, or another call that takes a member of both objects.
+  other-comparison:
+    any:
+      - kind: binary_expression
+        all:
+          - has:
+              field: operator
+              regex: '^(?:==|!=)$'
+          - not:
+              has:
+                field: left
+                matches: neutral-operand
+          - not:
+              has:
+                field: right
+                matches: neutral-operand
+          - not:
+              all:
+                - has:
+                    field: left
+                    matches: id-name
+                - has:
+                    field: right
+                    matches: id-name
+      # `a.equals(b)`, one argument.
+      - kind: method_invocation
+        all:
+          - has:
+              field: name
+              kind: identifier
+              regex: '^equals$'
+          - has:
+              field: arguments
+              kind: argument_list
+              all:
+                - has:
+                    nthChild: 1
+                - not:
+                    has:
+                      nthChild: 2
+          - not:
+              matches: id-comparison
+          - not:
+              has:
+                field: object
+                matches: neutral-operand
+          - not:
+              has:
+                field: arguments
+                has:
+                  nthChild: 1
+                  matches: neutral-operand
+      - matches: objects-equals
+        not:
+          matches: id-comparison
+      # Any other call with an argument: `Arrays.equals(a, b)`, `a.equalsIgnoreCase(b)`,
+      # `isEqual(a, b)`.
+      - kind: method_invocation
+        all:
+          - has:
+              field: arguments
+              kind: argument_list
+              has:
+                nthChild: 1
+          - not:
+              matches: equals-call-of-one-argument
+          - not:
+              matches: objects-equals
+
+  equals-call-of-one-argument:
+    kind: method_invocation
+    all:
+      - has:
+          field: name
+          kind: identifier
+          regex: '^equals$'
+      - has:
+          field: arguments
+          kind: argument_list
+          not:
+            has:
+              nthChild: 2

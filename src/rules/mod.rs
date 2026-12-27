@@ -164,6 +164,11 @@ pub mod no_stack_trace_in_response {
     pub mod rule;
 }
 
+pub mod no_public_setter_on_value_equal_class {
+    //! M1 `no-public-setter-on-value-equal-class`.
+    pub mod rule;
+}
+
 /// One rule: its permanent slug, its display code, its words and its check.
 #[derive(Debug)]
 pub struct RuleSpec {
@@ -305,6 +310,9 @@ pub enum Found {
     /// The count of what `proctor layers draft` finds in the repository
     /// (docs/design/layers.md, "The `layers` pack").
     LayersDraft,
+    /// The layers of the map that have a role: `the domain is layer domain`, or `nothing found`
+    /// (docs/design/layer-keyed-rules.md, "M1's pack").
+    LayersWithRole(Role),
 }
 
 impl PackSpec {
@@ -334,7 +342,13 @@ pub const DATABASE: &str = "database";
 /// repository (docs/design/stack-trace-in-response.md, "The `http` pack").
 pub const HTTP: &str = "http";
 
-/// Every pack, in the order that the packs were added to proctor.
+/// The domain-model pack: a repository that models its domain with value objects and entities.
+/// It needs a layer map with a layer that is the domain (docs/design/layer-keyed-rules.md, "M1's
+/// pack").
+pub const DOMAIN_MODEL: &str = "domain-model";
+
+/// Every pack, in the order that `proctor packs` prints them: `domain-model` follows `layers`,
+/// because it needs the layer map (docs/design/layer-keyed-rules.md, "M1's pack").
 pub static PACKS: &[PackSpec] = &[
     PackSpec {
         name: CORE,
@@ -347,6 +361,12 @@ pub static PACKS: &[PackSpec] = &[
         purpose: "a repository that names its layers",
         needs: "[layers]",
         found: Found::LayersDraft,
+    },
+    PackSpec {
+        name: DOMAIN_MODEL,
+        purpose: "a repository that models its domain with value objects and entities",
+        needs: "[layers], with a layer that is the domain",
+        found: Found::LayersWithRole(Role::Domain),
     },
     PackSpec {
         name: DATABASE,
@@ -452,6 +472,7 @@ pub static REGISTRY: &[RuleSpec] = &[
     no_sql_string_concatenation::rule::RULE,
     no_unbounded_variable_length_path::rule::RULE,
     no_stack_trace_in_response::rule::RULE,
+    no_public_setter_on_value_equal_class::rule::RULE,
 ];
 
 /// Every rule that a finding can name: the rules a repository can turn on, then
@@ -933,7 +954,7 @@ mod tests {
     }
 
     #[test]
-    fn the_registry_holds_the_rules_of_core_layers_database_and_http_at_the_editions_and_levels_of_their_designs()
+    fn the_registry_holds_the_rules_of_core_layers_database_http_and_domain_model_at_the_editions_and_levels_of_their_designs()
      {
         let facts: Vec<(&str, &str, u32, &str)> = REGISTRY
             .iter()
@@ -986,6 +1007,12 @@ mod tests {
                     "flagged"
                 ),
                 ("no-stack-trace-in-response", "http", 1, "required"),
+                (
+                    "no-public-setter-on-value-equal-class",
+                    "domain-model",
+                    1,
+                    "flagged"
+                ),
             ]
         );
     }

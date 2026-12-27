@@ -383,6 +383,37 @@ fn read_layer(name: &str, value: &toml::Value) -> Result<Layer, String> {
     })
 }
 
+/// The layers of the value of the top-level key `layers` that have a role, each with its name
+/// and its role, in the order of the map. It reads the names and the `role` keys and nothing
+/// else of the map, for `proctor packs`: a layer that is not a table has no role, and a table
+/// that holds no `role` key has the role of its name, as [`LayerMap::from_value`] gives it
+/// (docs/design/layer-keyed-rules.md, "M1's pack").
+///
+/// # Errors
+///
+/// The message that [`LayerMap::from_value`] gives, when a `role` is not text or not the word
+/// of a [`Role`].
+pub fn roles(value: &toml::Value) -> Result<Vec<(String, Role)>, String> {
+    let Some(table) = value.as_table() else {
+        return Ok(Vec::new());
+    };
+    let mut named = Vec::new();
+    for (name, layer) in table {
+        let Some(layer) = layer.as_table() else {
+            continue;
+        };
+        let at = format!("{LAYERS_KEY}.{name}");
+        let role = match layer.get(ROLE_KEY) {
+            Some(value) => Some(role(&at, value)?),
+            None => Role::of_name(name),
+        };
+        if let Some(role) = role {
+            named.push((name.clone(), role));
+        }
+    }
+    Ok(named)
+}
+
 /// The role that the `role` key of a layer names: one word of [`Role::ALL`], as text.
 fn role(at: &str, value: &toml::Value) -> Result<Role, String> {
     let field = format!("{at}.{ROLE_KEY}");
