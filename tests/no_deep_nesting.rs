@@ -357,6 +357,27 @@ fn a_let_else_starts_its_finding_at_let_and_the_code_after_it_is_not_inside_it()
 }
 
 #[test]
+fn a_labelled_rust_loop_starts_its_finding_at_the_keyword_and_its_head_holds_no_label() {
+    let labelled = RUST_FIVE.replace("if e {", "'outer: loop {");
+    let repo = Repo::with_config(X2_REQUIRED);
+    repo.track("src/lib.rs", &labelled);
+
+    let output = repo.check(&["--format", "full"]);
+
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    let underline = format!("{}{}", " ".repeat(28), "^".repeat("loop".len()));
+    assert_eq!(
+        stdout(&output),
+        format!(
+            "error[X2]: this block takes its function to 5 levels of nesting, past the limit of 4\n --> src/lib.rs:6:29\n  |\n6 |                     'outer: loop {{\n  | {underline}\n  |\nhelp: {FIX}\nsee: proctor explain {SLUG}\n\n"
+        )
+    );
+    // The fingerprint holds the head from the keyword on, so the label is not in it.
+    let unlabelled = RUST_FIVE.replace("if e {", "loop {");
+    assert_eq!(fingerprints(&labelled), fingerprints(&unlabelled));
+}
+
+#[test]
 fn a_closure_starts_the_count_again_and_its_own_region_is_a_finding_with_its_own_depth() {
     let source = "fn f(a: bool, b: bool, c: bool, d: bool, e: bool) {
     if a {

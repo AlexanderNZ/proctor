@@ -291,31 +291,44 @@ fn let_else_declaration<'r, D: Doc>(language: Language, node: &Node<'r, D>) -> O
 }
 
 /// The finding of a region that starts at the block `anchor`, with the level `depth` that the
-/// region has reached so far. The fingerprint holds the block's head: its text from the keyword
-/// to the start of its body, so a change in the body keeps it
-/// (docs/design/size-limits.md, X2, "Where a finding is").
+/// region has reached so far. The finding starts at the block's first keyword, and the
+/// fingerprint holds the block's head: its text from the keyword to the start of its body, so a
+/// change in the body keeps it (docs/design/size-limits.md, X2, "Where a finding is").
 fn measured<D: Doc>(
     language: Language,
     anchor: &Node<'_, D>,
     body: Option<&Node<'_, D>>,
     depth: u32,
 ) -> Measured {
+    let keyword = first_keyword(anchor);
     let text = anchor.text();
+    let anchor_start = anchor.range().start;
+    let head_start = keyword.range().start.saturating_sub(anchor_start);
     let head_end = body.map_or(text.len(), |body| {
-        body.range().start.saturating_sub(anchor.range().start)
+        body.range().start.saturating_sub(anchor_start)
     });
-    let head = text.get(..head_end).unwrap_or(&*text).trim_end();
-    let start = anchor.start_pos();
+    let head = text.get(head_start..head_end).unwrap_or(&*text).trim_end();
+    let start = keyword.start_pos();
     Measured {
         at: Match {
             line: start.line() + 1,
-            column: start.column(anchor) + 1,
+            column: start.column(&keyword) + 1,
             width: first_line_width(head),
             code: head.to_owned(),
-            function: language.enclosing_function(anchor),
+            function: language.enclosing_function(&keyword),
         },
         count: depth,
     }
+}
+
+/// The first keyword of the block `anchor`. A Rust loop holds its label, as in `'outer: loop`,
+/// before its keyword: the keyword is the child after the label and its colon. Every other block
+/// starts with its keyword.
+fn first_keyword<'r, D: Doc>(anchor: &Node<'r, D>) -> Node<'r, D> {
+    anchor
+        .children()
+        .find(|child| !matches!(&*child.kind(), "label" | ":"))
+        .unwrap_or_else(|| anchor.clone())
 }
 
 #[cfg(test)]
