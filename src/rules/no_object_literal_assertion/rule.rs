@@ -28,6 +28,7 @@ pub const RULE: RuleSpec = RuleSpec {
         later_languages: &[],
     }),
     skips_test_code: false,
+    role: None,
     kind: RuleKind::Pattern(&[
         LanguagePattern {
             language: Language::TypeScript,

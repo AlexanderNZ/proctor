@@ -30,6 +30,7 @@ pub const RULE: RuleSpec = RuleSpec {
     }),
     // Test code is where fake secrets live (docs/design/values-and-secrets.md, "Test code").
     skips_test_code: true,
+    role: None,
     kind: RuleKind::Pattern(&[
         LanguagePattern {
             language: Language::Rust,

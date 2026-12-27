@@ -31,6 +31,7 @@ pub const RULE: RuleSpec = RuleSpec {
         later_languages: &[],
     }),
     skips_test_code: false,
+    role: None,
     // A finding starts at the stack form, and its fingerprint holds the text of the stack form.
     kind: RuleKind::Pattern(&[
         LanguagePattern {

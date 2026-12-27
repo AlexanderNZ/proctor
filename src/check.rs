@@ -18,7 +18,7 @@ use crate::boundary::{self, Aliases, Stop};
 use crate::config::{self, EnabledRule, Environment};
 use crate::finding::{Finding, Fingerprint, Level};
 use crate::language::Language;
-use crate::layers::LayerMap;
+use crate::layers::{LAYERS_KEY, LayerMap};
 use crate::log;
 use crate::output::{self, Format};
 use crate::paths::{ExcludedPaths, TestPaths};
@@ -363,7 +363,8 @@ pub fn sources(
 /// The findings of the enabled rules in the sources, with the `allow` comments
 /// applied (`allow::apply`), sorted by file, line and rule (then by column).
 /// Each pattern is parsed once. A rule that skips test code does not run on a source that
-/// `test_paths` matches. The boundary rules judge the imports of the sources
+/// `test_paths` matches. A rule keyed on a role runs only on the sources in the layers of
+/// `layers` that have its role. The boundary rules judge the imports of the sources
 /// against `layers`, the layer map, with `files` (from [`committable_files`]) as the files
 /// that an import can name, and `aliases` as what the `tsconfig` files say about the imports of
 /// TypeScript files (`boundary::find`).
@@ -371,8 +372,8 @@ pub fn sources(
 /// # Errors
 ///
 /// [`FindError::Broken`] when a rule's pattern does not parse, or when the words of a rule
-/// name a gap that its findings do not fill. [`FindError::Blind`] when a boundary rule that
-/// runs would see nothing.
+/// name a gap that its findings do not fill. [`FindError::Blind`] when a boundary rule, or a
+/// rule keyed on a role, that the repository asked for would see nothing.
 pub fn find<'a>(
     enabled: &[EnabledRule],
     sources: &'a [Source],
@@ -387,6 +388,7 @@ pub fn find<'a>(
         let RuleKind::Pattern(patterns) = entry.rule.kind else {
             continue;
         };
+        sees_its_role(entry, sources, layers, files)?;
         let patterns = patterns
             .iter()
             .map(|pattern: &LanguagePattern| Ok((pattern.language, pattern.compile()?)))
@@ -397,8 +399,14 @@ pub fn find<'a>(
     let mut findings = Vec::new();
     for source in sources {
         let test_code = test_paths.matches(&source.path);
+        let role = layers
+            .and_then(|map| map.layer_of(&source.path))
+            .and_then(|layer| layer.role);
         for (entry, patterns) in &compiled {
             if test_code && entry.rule.skips_test_code {
+                continue;
+            }
+            if entry.rule.role.is_some_and(|wanted| role != Some(wanted)) {
                 continue;
             }
             for (_, pattern) in patterns
@@ -443,6 +451,60 @@ pub fn find<'a>(
     })
 }
 
+/// Check the two rows of "A rule that would see nothing" for a rule keyed on a role
+/// (docs/design/layer-keyed-rules.md, "When no layer has the role"): no layer of `layers` has
+/// the role, or `check.exclude` skips every file of `files` in those layers that a rule could
+/// read, so no file of `sources` is in them. A rule with no role, and a rule on trial, never
+/// stop the run. A layer of the role whose files are all in languages that proctor does not
+/// read is not an error: no `check.exclude` hid them.
+fn sees_its_role(
+    entry: &EnabledRule,
+    sources: &[Source],
+    layers: Option<&LayerMap>,
+    files: &[String],
+) -> Result<(), FindError> {
+    let Some(role) = entry.rule.role else {
+        return Ok(());
+    };
+    if entry.on_trial {
+        return Ok(());
+    }
+    let word = role.word();
+    let with_role: Vec<&str> = layers
+        .iter()
+        .flat_map(|map| &map.layers)
+        .filter(|layer| layer.role == Some(role))
+        .map(|layer| layer.name.as_str())
+        .collect();
+    if with_role.is_empty() {
+        return Err(FindError::Blind(format!(
+            "{LAYERS_KEY}: {} runs, and no layer is the {word}: name a layer {word}, or give one role = \"{word}\"",
+            entry.rule.id
+        )));
+    }
+    let in_role = |path: &str| {
+        layers
+            .and_then(|map| map.layer_of(path))
+            .is_some_and(|layer| layer.role == Some(role))
+    };
+    if sources.iter().any(|source| in_role(&source.path)) {
+        return Ok(());
+    }
+    let excluded = files
+        .iter()
+        .any(|file| Language::of_path(file).is_some() && in_role(file));
+    if excluded {
+        return Err(FindError::Blind(format!(
+            "{}.{}: it skips every file of the layers that are the {word} ({}), so {} runs and reads nothing; let {0}.{1} keep a file of the {word}, or give role = \"{word}\" to a layer whose files are checked",
+            config::CHECK_KEY,
+            config::EXCLUDE_KEY,
+            with_role.join(", "),
+            entry.rule.id
+        )));
+    }
+    Ok(())
+}
+
 /// What [`find`] gives: the findings, and the lines for stderr about what the boundary rules
 /// could not see.
 #[derive(Debug)]
@@ -456,8 +518,8 @@ pub struct Found<'a> {
 pub enum FindError {
     /// A defect in a rule of proctor.
     Broken(CheckError),
-    /// A boundary rule that the repository asked for would see nothing. The message names the
-    /// key of the configuration file at fault.
+    /// A boundary rule, or a rule keyed on a role, that the repository asked for would see
+    /// nothing. The message names the key of the configuration file at fault.
     Blind(String),
     /// A `tsconfig*.json` that the TypeScript imports depend on cannot be read, or sets
     /// `"paths"` outside the chain that proctor reads. The message names the file and what is
@@ -499,6 +561,7 @@ mod tests {
     //! binary with one rule, because the files and the matches already arrive in order.
 
     use super::*;
+    use crate::layers::Role;
     use crate::rules::{LanguageEdition, Membership, REGISTRY, RuleSpec};
 
     /// R1 under another slug, so one file gives two rules that match the same lines.
@@ -838,5 +901,228 @@ mod tests {
                 ("src/a.rs", Level::Required)
             ]
         );
+    }
+
+    /// R1 as if it were keyed on the role `domain`: no rule of the registry names a role yet, so
+    /// the role filter is proved with this rule (docs/design/layer-keyed-rules.md, "How we'll
+    /// know it works", test 8).
+    const R1_IN_THE_DOMAIN: RuleSpec = RuleSpec {
+        id: "a-rule-keyed-on-the-domain",
+        role: Some(Role::Domain),
+        ..crate::rules::no_swallowed_error::rule::RULE
+    };
+
+    /// The layer map of the `[layers]` table `toml`.
+    fn layer_map(toml: &str) -> LayerMap {
+        LayerMap::from_value(&toml::from_str::<toml::Value>(toml).expect("the map is TOML"))
+            .expect("the map is valid")
+    }
+
+    /// The paths of `sources`, as the files that git would commit.
+    fn paths_of(sources: &[Source]) -> Vec<String> {
+        sources.iter().map(|source| source.path.clone()).collect()
+    }
+
+    /// The (path, rule) of each finding of `enabled` over `sources`, with `map` and `files`, or
+    /// the message of the error that stops the run.
+    fn found_with_map<'a>(
+        enabled: &[EnabledRule],
+        sources: &'a [Source],
+        map: Option<&'a LayerMap>,
+        files: &[String],
+    ) -> Result<Vec<(&'a str, &'static str)>, FindError> {
+        find(
+            enabled,
+            sources,
+            &test_paths(),
+            map,
+            files,
+            &Aliases::default(),
+        )
+        .map(|found| {
+            found
+                .findings
+                .iter()
+                .map(|finding| (finding.path, finding.rule.id))
+                .collect()
+        })
+    }
+
+    /// `rule` on trial in its pack.
+    fn on_trial(rule: &'static RuleSpec) -> EnabledRule {
+        EnabledRule {
+            on_trial: true,
+            ..required(rule)
+        }
+    }
+
+    #[test]
+    fn a_rule_keyed_on_the_domain_runs_only_on_the_files_of_the_layers_that_have_the_role() {
+        // `model` has the role by its key. `domain` has it by its name, also when another layer
+        // has the key: the default by name only adds. `web` has no role, and `src/main.rs` is
+        // in no layer.
+        let map = layer_map(
+            "[model]\npaths = [\"src/model/**\"]\nmay-import = []\nrole = \"domain\"\n\n[domain]\npaths = [\"src/domain/**\"]\nmay-import = []\n\n[web]\npaths = [\"src/web/**\"]\nmay-import = \"any\"\n",
+        );
+        let sources = [
+            source("src/domain/b.rs", SWALLOWS),
+            source("src/main.rs", SWALLOWS),
+            source("src/model/a.rs", SWALLOWS),
+            source("src/web/c.rs", SWALLOWS),
+        ];
+        let enabled = [required(&R1_IN_THE_DOMAIN), required(&EARLIER_RULE)];
+
+        assert_eq!(
+            found_with_map(&enabled, &sources, Some(&map), &paths_of(&sources)),
+            Ok(vec![
+                ("src/domain/b.rs", "a-rule-keyed-on-the-domain"),
+                ("src/domain/b.rs", "a-rule-that-sorts-first"),
+                ("src/main.rs", "a-rule-that-sorts-first"),
+                ("src/model/a.rs", "a-rule-keyed-on-the-domain"),
+                ("src/model/a.rs", "a-rule-that-sorts-first"),
+                ("src/web/c.rs", "a-rule-that-sorts-first"),
+            ])
+        );
+    }
+
+    #[test]
+    fn a_layer_named_domain_in_any_letter_case_with_no_role_key_has_the_role() {
+        let map = layer_map(
+            "[Domain]\npaths = [\"src/Domain/**\"]\nmay-import = []\n\n[web]\npaths = [\"src/web/**\"]\nmay-import = \"any\"\n",
+        );
+        let sources = [
+            source("src/Domain/money.rs", SWALLOWS),
+            source("src/web/c.rs", SWALLOWS),
+        ];
+
+        assert_eq!(
+            found_with_map(
+                &[required(&R1_IN_THE_DOMAIN)],
+                &sources,
+                Some(&map),
+                &paths_of(&sources)
+            ),
+            Ok(vec![("src/Domain/money.rs", "a-rule-keyed-on-the-domain")])
+        );
+    }
+
+    /// The error of a rule keyed on the domain that runs where no layer is the domain.
+    const NO_DOMAIN: &str = "layers: a-rule-keyed-on-the-domain runs, and no layer is the domain: name a layer domain, or give one role = \"domain\"";
+
+    #[test]
+    fn a_rule_keyed_on_the_domain_with_no_layer_map_stops_the_run_and_names_the_rule_and_the_role()
+    {
+        let sources = [source("src/model/a.rs", SWALLOWS)];
+
+        assert_eq!(
+            found_with_map(
+                &[required(&R1_IN_THE_DOMAIN)],
+                &sources,
+                None,
+                &paths_of(&sources)
+            ),
+            Err(FindError::Blind(NO_DOMAIN.to_owned()))
+        );
+    }
+
+    #[test]
+    fn a_rule_keyed_on_the_domain_where_no_layer_is_the_domain_stops_the_run() {
+        // A layer whose name only holds the word is not the domain.
+        let map = layer_map(
+            "[orders-domain]\npaths = [\"src/orders/**\"]\nmay-import = []\n\n[web]\npaths = [\"src/web/**\"]\nmay-import = \"any\"\n",
+        );
+        let sources = [
+            source("src/orders/a.rs", SWALLOWS),
+            source("src/web/c.rs", SWALLOWS),
+        ];
+
+        assert_eq!(
+            found_with_map(
+                &[required(&R1_IN_THE_DOMAIN)],
+                &sources,
+                Some(&map),
+                &paths_of(&sources)
+            ),
+            Err(FindError::Blind(NO_DOMAIN.to_owned()))
+        );
+    }
+
+    #[test]
+    fn a_rule_keyed_on_the_domain_where_check_exclude_skips_every_file_of_the_domain_stops_the_run()
+    {
+        let map = layer_map(
+            "[model]\npaths = [\"src/model/**\"]\nmay-import = []\nrole = \"domain\"\n\n[domain]\npaths = [\"src/domain/**\"]\nmay-import = []\n\n[web]\npaths = [\"src/web/**\"]\nmay-import = \"any\"\n",
+        );
+        // `check.exclude` skipped the two files of the domain, so they are not sources.
+        let sources = [source("src/web/c.rs", SWALLOWS)];
+        let files = [
+            "src/domain/b.rs".to_owned(),
+            "src/model/a.rs".to_owned(),
+            "src/web/c.rs".to_owned(),
+        ];
+
+        assert_eq!(
+            found_with_map(&[required(&R1_IN_THE_DOMAIN)], &sources, Some(&map), &files),
+            Err(FindError::Blind(
+                "check.exclude: it skips every file of the layers that are the domain (domain, model), so a-rule-keyed-on-the-domain runs and reads nothing; let check.exclude keep a file of the domain, or give role = \"domain\" to a layer whose files are checked".to_owned()
+            ))
+        );
+    }
+
+    #[test]
+    fn a_domain_with_one_checked_file_and_others_under_check_exclude_runs_on_the_checked_file() {
+        let map = layer_map(
+            "[domain]\npaths = [\"src/domain/**\"]\nmay-import = []\n\n[web]\npaths = [\"src/web/**\"]\nmay-import = \"any\"\n",
+        );
+        let sources = [
+            source("src/domain/b.rs", SWALLOWS),
+            source("src/web/c.rs", SWALLOWS),
+        ];
+        let files = [
+            "src/domain/b.rs".to_owned(),
+            "src/domain/generated.rs".to_owned(),
+            "src/web/c.rs".to_owned(),
+        ];
+
+        assert_eq!(
+            found_with_map(&[required(&R1_IN_THE_DOMAIN)], &sources, Some(&map), &files),
+            Ok(vec![("src/domain/b.rs", "a-rule-keyed-on-the-domain")])
+        );
+    }
+
+    #[test]
+    fn a_domain_whose_files_proctor_does_not_read_is_not_an_error() {
+        // A JavaScript file is a source file of the map, and no rule reads it: no
+        // `check.exclude` skipped it, so the rule has nothing to say.
+        let map = layer_map(
+            "[domain]\npaths = [\"src/domain/**\"]\nmay-import = []\n\n[web]\npaths = [\"src/web/**\"]\nmay-import = \"any\"\n",
+        );
+        let sources = [source("src/web/c.rs", SWALLOWS)];
+        let files = ["src/domain/money.js".to_owned(), "src/web/c.rs".to_owned()];
+
+        assert_eq!(
+            found_with_map(&[required(&R1_IN_THE_DOMAIN)], &sources, Some(&map), &files),
+            Ok(vec![])
+        );
+    }
+
+    #[test]
+    fn a_rule_keyed_on_the_domain_on_trial_never_stops_the_run_and_finds_nothing_outside_the_domain()
+    {
+        let sources = [source("src/web/c.rs", SWALLOWS)];
+        let no_domain = layer_map("[web]\npaths = [\"src/web/**\"]\nmay-import = \"any\"\n");
+        let excluded_domain = layer_map(
+            "[domain]\npaths = [\"src/domain/**\"]\nmay-import = []\n\n[web]\npaths = [\"src/web/**\"]\nmay-import = \"any\"\n",
+        );
+        let files = ["src/domain/b.rs".to_owned(), "src/web/c.rs".to_owned()];
+        let enabled = [on_trial(&R1_IN_THE_DOMAIN), required(&EARLIER_RULE)];
+
+        for map in [None, Some(&no_domain), Some(&excluded_domain)] {
+            assert_eq!(
+                found_with_map(&enabled, &sources, map, &files),
+                Ok(vec![("src/web/c.rs", "a-rule-that-sorts-first")]),
+                "{map:?}"
+            );
+        }
     }
 }

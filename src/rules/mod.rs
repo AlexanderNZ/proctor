@@ -11,6 +11,7 @@
 
 use crate::finding::Level;
 use crate::language::Language;
+use crate::layers::Role;
 use crate::pattern::LanguagePattern;
 
 pub mod no_swallowed_error {
@@ -190,6 +191,10 @@ pub struct RuleSpec {
     /// across files and does not use it, so it never sets it: a test of the registry checks this
     /// (docs/design/values-and-secrets.md, "Test code").
     pub skips_test_code: bool,
+    /// The role of the layers whose files the rule runs on, or `None` for a rule that runs on
+    /// every checked file. A rule with a role runs only on the checked files of the layers that
+    /// have that role (docs/design/layer-keyed-rules.md, "The `role` key").
+    pub role: Option<Role>,
     /// How the rule finds its findings.
     pub kind: RuleKind,
 }

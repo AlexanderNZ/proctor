@@ -55,6 +55,7 @@ pub const RULE: RuleSpec = RuleSpec {
         later_languages: &[],
     }),
     skips_test_code: false,
+    role: None,
     // A finding starts at the name of the read method, and its fingerprint holds the whole call,
     // so two reads of one method in one function have two fingerprints ("One read, one
     // finding"). Rust has mark 2 only: it has no repository read (mark 3).

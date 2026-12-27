@@ -40,6 +40,7 @@ pub const NEEDS_REASON: RuleSpec = RuleSpec {
     },
     membership: None,
     skips_test_code: false,
+    role: None,
     kind: RuleKind::Allow,
 };
 
@@ -57,6 +58,7 @@ pub const NAMES_UNKNOWN_RULE: RuleSpec = RuleSpec {
     },
     membership: None,
     skips_test_code: false,
+    role: None,
     kind: RuleKind::Allow,
 };
 
@@ -74,6 +76,7 @@ pub const SUPPRESSES_NOTHING: RuleSpec = RuleSpec {
     },
     membership: None,
     skips_test_code: false,
+    role: None,
     kind: RuleKind::Allow,
 };
 

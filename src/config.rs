@@ -130,10 +130,10 @@ pub fn load(user_file: Option<&Path>, repository_file: Option<&Path>) -> Gates {
 const RULES_KEY: &str = "rules";
 
 /// The top-level key of the table of `check` settings.
-const CHECK_KEY: &str = "check";
+pub(crate) const CHECK_KEY: &str = "check";
 
 /// The key of the `[check]` table that lists the files that `check` skips.
-const EXCLUDE_KEY: &str = "exclude";
+pub(crate) const EXCLUDE_KEY: &str = "exclude";
 
 /// The keys of the `[check]` table. This is the one list of them: the check and the message of
 /// an unknown key both read it.

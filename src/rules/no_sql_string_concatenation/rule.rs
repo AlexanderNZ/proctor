@@ -34,6 +34,7 @@ pub const RULE: RuleSpec = RuleSpec {
         later_languages: &[],
     }),
     skips_test_code: false,
+    role: None,
     // A finding starts at the start of the built text, and its fingerprint holds that text, so the
     // matched node is the whole text ("A finding starts at the start of the built text, and its
     // fingerprint holds that text").

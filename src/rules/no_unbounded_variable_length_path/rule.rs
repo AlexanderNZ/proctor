@@ -32,6 +32,7 @@ pub const RULE: RuleSpec = RuleSpec {
         later_languages: &[],
     }),
     skips_test_code: false,
+    role: None,
     // A finding starts at the literal, and its fingerprint holds the literal.
     kind: RuleKind::Pattern(&[
         LanguagePattern {

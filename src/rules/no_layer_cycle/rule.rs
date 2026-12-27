@@ -38,6 +38,7 @@ pub const RULE: RuleSpec = RuleSpec {
         }],
     }),
     skips_test_code: false,
+    role: None,
     kind: RuleKind::Boundary(Boundary {
         reads: Reads::Imports,
         judge,

@@ -27,6 +27,7 @@ pub const RULE: RuleSpec = RuleSpec {
         later_languages: &[],
     }),
     skips_test_code: false,
+    role: None,
     kind: RuleKind::Pattern(&[
         // TypeScript and TSX share one YAML: their grammars give the same node kinds for what
         // the rule matches, and each has its own examples.
