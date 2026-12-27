@@ -37,7 +37,7 @@ pub struct LanguagePattern {
     /// What the fingerprint holds as the offending code. The rule decides: no
     /// language and no word makes a match fingerprint a whole call by itself.
     pub offending_code: OffendingCode,
-    /// A file of `utils` that more than one rule uses, such as the import gates of the
+    /// A file of `utils` that more than one pattern uses, such as the import gates of the
     /// database libraries (docs/design/data-access.md, "One list in one place"). Its entries
     /// join the pattern's own `utils`. `None` for a pattern that uses only its own.
     pub shared_utils: Option<SharedUtils>,
@@ -602,7 +602,7 @@ mod tests {
         assert!(
             error.starts_with(
                 "the typescript pattern does not parse: src/rules/example/imports/typescript.yml: "
-            ) && error.contains("rule"),
+            ) && error.contains("unknown field `rule`"),
             "{error}"
         );
     }
