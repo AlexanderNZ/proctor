@@ -1,0 +1,130 @@
+# H1 no-stack-trace-in-response, in Rust: a Debug placeholder or a `.backtrace()` call inside a
+# response, in a place that holds an error. The words of a finding are in rule.rs. The examples
+# are the tests.
+#
+# Rust has no `catch` and no stack trace on an error unless the code captures one, so the form is
+# narrower than in the other languages: an `Err(..)` arm, an `if let Err(..)`, a closure for
+# `.map_err(..)` or `.unwrap_or_else(..)`, and the functions of an `impl IntoResponse for ..` or
+# `impl ResponseError for ..` are the places where an error reaches a response. The pattern
+# cannot tie a Debug placeholder to the error, because the content of a macro is loose tokens, so
+# any Debug placeholder in a response in those places counts.
+rule:
+  all:
+    - matches: stack-form
+    - any:
+        # `Json(..)`, `Html(..)`, `HttpResponse::..().body(..)`.
+        - inside:
+            field: arguments
+            stopBy: end
+            all:
+              - matches: response-call
+              - inside:
+                  stopBy: end
+                  matches: error-place
+        # `(StatusCode::..., ..)`.
+        - inside:
+            stopBy: end
+            all:
+              - matches: status-tuple
+              - inside:
+                  stopBy: end
+                  matches: error-place
+
+utils:
+  stack-form:
+    any:
+      - matches: debug-text
+      - matches: backtrace-call
+  # A string in the tokens of a macro that holds a Debug placeholder: `{:?}`, `{:#?}`, `{e:?}`,
+  # `{0:>8?}`. A doubled brace is a brace in the text, not a placeholder.
+  debug-text:
+    any:
+      - kind: string_literal
+      - kind: raw_string_literal
+    regex: '(^|[^{])\{[A-Za-z0-9_]*:[^{}]*\?\}'
+    inside:
+      kind: token_tree
+  # `e.backtrace()`, which the code captured.
+  backtrace-call:
+    kind: call_expression
+    all:
+      - has:
+          field: arguments
+          regex: '^\(\s*\)$'
+      - has:
+          field: function
+          kind: field_expression
+          has:
+            field: field
+            regex: '^backtrace$'
+  # `Json(..)` and `Html(..)`, and a chain from `HttpResponse::<name>()` that reaches `.body(..)`
+  # or `.json(..)`.
+  response-call:
+    kind: call_expression
+    any:
+      - has:
+          field: function
+          regex: '(^|::)(Json|Html)$'
+      - has:
+          field: function
+          kind: field_expression
+          all:
+            - has:
+                field: field
+                regex: '^(body|json)$'
+            - has:
+                field: value
+                regex: '^(\w+::)*HttpResponse::'
+  # A tuple whose first element is a path that starts with `StatusCode::`.
+  status-tuple:
+    kind: tuple_expression
+    has:
+      nthChild: 1
+      kind: scoped_identifier
+      regex: '^(\w+::)*StatusCode::'
+  # Where an error reaches a response: an `Err(..)` arm, the block of an `if let Err(..)`, a
+  # closure of `.map_err(..)` or `.unwrap_or_else(..)`, and a function of an `impl IntoResponse
+  # for ..` or `impl ResponseError for ..` block.
+  error-place:
+    any:
+      - kind: match_arm
+        has:
+          field: pattern
+          kind: match_pattern
+          has:
+            kind: tuple_struct_pattern
+            has:
+              field: type
+              regex: '(^|::)Err$'
+      - kind: block
+        inside:
+          field: consequence
+          kind: if_expression
+          has:
+            field: condition
+            kind: let_condition
+            has:
+              field: pattern
+              kind: tuple_struct_pattern
+              has:
+                field: type
+                regex: '(^|::)Err$'
+      - kind: closure_expression
+        inside:
+          kind: arguments
+          inside:
+            kind: call_expression
+            has:
+              field: function
+              kind: field_expression
+              has:
+                field: field
+                regex: '^(map_err|unwrap_or_else)$'
+      - kind: function_item
+        inside:
+          kind: declaration_list
+          inside:
+            kind: impl_item
+            has:
+              field: trait
+              regex: '(^|::)(IntoResponse|ResponseError)$'

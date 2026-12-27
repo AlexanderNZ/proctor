@@ -59,5 +59,11 @@ pub const RULE: RuleSpec = RuleSpec {
             offending_code: OffendingCode::Matched,
             shared_utils: None,
         },
+        LanguagePattern {
+            language: Language::Rust,
+            yaml: include_str!("rust.yml"),
+            offending_code: OffendingCode::Matched,
+            shared_utils: None,
+        },
     ]),
 };
