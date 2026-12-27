@@ -1,0 +1,5 @@
+# H1 no-stack-trace-in-response, in TSX: the stack form of a caught error inside a response call.
+# The shape is in typescript-shared.yml. TSX has no angle-bracket cast, so it has no more than
+# that. The words of a finding are in rule.rs. The examples are the tests.
+rule:
+  matches: leak

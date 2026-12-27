@@ -3,8 +3,15 @@
 
 use crate::finding::Level;
 use crate::language::Language;
-use crate::pattern::{LanguagePattern, OffendingCode};
+use crate::pattern::{LanguagePattern, OffendingCode, SharedUtils};
 use crate::rules::{AgentWords, HTTP, Membership, RuleKind, RuleSpec};
+
+/// The utils of TypeScript and TSX: everything but the angle-bracket cast, which only TypeScript can
+/// read. The entries name node kinds that the two grammars share.
+const TYPESCRIPT_SHARED: SharedUtils = SharedUtils {
+    path: "src/rules/no_stack_trace_in_response/typescript-shared.yml",
+    yaml: include_str!("typescript-shared.yml"),
+};
 
 pub const RULE: RuleSpec = RuleSpec {
     id: "no-stack-trace-in-response",
@@ -25,10 +32,26 @@ pub const RULE: RuleSpec = RuleSpec {
     }),
     skips_test_code: false,
     // A finding starts at the stack form, and its fingerprint holds the text of the stack form.
-    kind: RuleKind::Pattern(&[LanguagePattern {
-        language: Language::Java,
-        yaml: include_str!("java.yml"),
-        offending_code: OffendingCode::Matched,
-        shared_utils: None,
-    }]),
+    kind: RuleKind::Pattern(&[
+        LanguagePattern {
+            language: Language::Java,
+            yaml: include_str!("java.yml"),
+            offending_code: OffendingCode::Matched,
+            shared_utils: None,
+        },
+        // TypeScript and TSX share the utils of one file. Only the TypeScript pattern reads the
+        // angle-bracket cast.
+        LanguagePattern {
+            language: Language::TypeScript,
+            yaml: include_str!("typescript.yml"),
+            offending_code: OffendingCode::Matched,
+            shared_utils: Some(TYPESCRIPT_SHARED),
+        },
+        LanguagePattern {
+            language: Language::Tsx,
+            yaml: include_str!("tsx.yml"),
+            offending_code: OffendingCode::Matched,
+            shared_utils: Some(TYPESCRIPT_SHARED),
+        },
+    ]),
 };

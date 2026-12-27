@@ -1,0 +1,227 @@
+# The utils that H1 no-stack-trace-in-response shares between its TypeScript and its TSX
+# pattern: everything but the angle-bracket cast `(<T>e).stack`, which the TSX grammar cannot
+# read. The words of a finding are in rule.rs. The examples are the tests.
+#
+# A stack form binds the name of the error as `$E`, then looks outward for a response call
+# (`in-response`), which is inside the scope where `$E` is caught (`caught`). The cheap tests of
+# the node come first, so the walk outward runs only for a node that already is a stack form.
+utils:
+  # The whole shape, for a stack form written without an angle-bracket cast.
+  leak:
+    all:
+      - matches: stack-read
+      - matches: in-response
+  # `$E.stack` and its forms: `e?.stack`, `e!.stack`, `(e as T).stack` and `(e as T)?.stack`.
+  # A finding starts at the whole read. The optional chain is a child of the same node.
+  stack-read:
+    kind: member_expression
+    all:
+      - has:
+          field: property
+          kind: property_identifier
+          regex: '^stack$'
+      - has:
+          field: object
+          any:
+            - kind: identifier
+              pattern: $E
+            - kind: non_null_expression
+              has:
+                kind: identifier
+                pattern: $E
+            - kind: parenthesized_expression
+              has:
+                kind: as_expression
+                has:
+                  kind: identifier
+                  pattern: $E
+  # The stack form is in an argument of a response call, or in the right side of `ctx.body = ..`,
+  # and that response is inside the scope where the error is caught.
+  in-response:
+    any:
+      - inside:
+          field: arguments
+          stopBy: end
+          all:
+            - matches: response-call
+            - inside:
+                stopBy: end
+                matches: caught
+      - inside:
+          field: right
+          stopBy: end
+          all:
+            - matches: response-assignment
+            - inside:
+                stopBy: end
+                matches: caught
+  # A scope where `$E` is the caught error: a `catch`, a callback of `.catch(..)` or of
+  # `setErrorHandler(..)`, a function with four parameters, which is an Express error
+  # middleware, and the `catch` method of a NestJS exception filter.
+  caught:
+    any:
+      - kind: catch_clause
+        has:
+          field: parameter
+          kind: identifier
+          pattern: $E
+      - matches: error-callback
+      - matches: four-parameter-function
+      - matches: exception-filter-method
+  # `.catch((e) => ..)`, `.catch(e => ..)`, `.catch(function (e) { .. })` and the same in
+  # `setErrorHandler(..)`: the first parameter is the error.
+  error-callback:
+    all:
+      - any:
+          - kind: arrow_function
+          - kind: function_expression
+      - any:
+          - matches: first-parameter-is-the-error
+          - kind: arrow_function
+            has:
+              field: parameter
+              kind: identifier
+              pattern: $E
+      - inside:
+          kind: arguments
+          inside:
+            kind: call_expression
+            has:
+              field: function
+              kind: member_expression
+              has:
+                field: property
+                regex: '^(catch|setErrorHandler)$'
+  # `(err, req, res, next) => ..`: exactly four parameters, and the first is the error.
+  four-parameter-function:
+    all:
+      - any:
+          - kind: function_declaration
+          - kind: function_expression
+          - kind: arrow_function
+          - kind: method_definition
+      - matches: first-parameter-is-the-error
+      - has:
+          field: parameters
+          has:
+            nthChild: 4
+      - not:
+          has:
+            field: parameters
+            has:
+              nthChild: 5
+  # `catch(exception, host)` of a class decorated `@Catch(..)`.
+  exception-filter-method:
+    kind: method_definition
+    all:
+      - has:
+          field: name
+          regex: '^catch$'
+      - matches: first-parameter-is-the-error
+      - inside:
+          kind: class_body
+          inside:
+            kind: class_declaration
+            any:
+              - has:
+                  kind: decorator
+                  matches: catch-decorator
+              - inside:
+                  kind: export_statement
+                  has:
+                    kind: decorator
+                    matches: catch-decorator
+  catch-decorator:
+    has:
+      kind: call_expression
+      has:
+        field: function
+        kind: identifier
+        regex: '^Catch$'
+  first-parameter-is-the-error:
+    has:
+      field: parameters
+      has:
+        nthChild: 1
+        kind: required_parameter
+        has:
+          field: pattern
+          kind: identifier
+          pattern: $E
+  # The response calls of the design: a send on `res`, `response` or `reply`, also after
+  # `.status(..)` or `.code(..)`, and the web-standard `Response`.
+  response-call:
+    any:
+      - kind: call_expression
+        has:
+          field: function
+          kind: member_expression
+          all:
+            - has:
+                field: property
+                regex: '^(send|json|jsonp|end|write|render)$'
+            - has:
+                field: object
+                matches: http-response
+      - kind: call_expression
+        has:
+          field: function
+          kind: member_expression
+          all:
+            - has:
+                field: property
+                regex: '^json$'
+            - has:
+                field: object
+                kind: identifier
+                regex: '^(Next)?Response$'
+      - kind: new_expression
+        has:
+          field: constructor
+          kind: identifier
+          regex: '^Response$'
+  # `ctx.body = ..`
+  response-assignment:
+    kind: assignment_expression
+    has:
+      field: left
+      kind: member_expression
+      all:
+        - has:
+            field: object
+            kind: identifier
+            regex: '^ctx$'
+        - has:
+            field: property
+            regex: '^body$'
+  # The receiver of a send: `res`, `res.status(..)` and `res.status(..).code(..)`.
+  http-response:
+    any:
+      - matches: response-name
+      - matches: response-after-status
+      - kind: call_expression
+        has:
+          field: function
+          kind: member_expression
+          all:
+            - has:
+                field: property
+                regex: '^(status|code)$'
+            - has:
+                field: object
+                matches: response-after-status
+  response-name:
+    kind: identifier
+    regex: '^(res|response|reply)$'
+  response-after-status:
+    kind: call_expression
+    has:
+      field: function
+      kind: member_expression
+      all:
+        - has:
+            field: property
+            regex: '^(status|code)$'
+        - has:
+            field: object
+            matches: response-name
