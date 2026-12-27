@@ -44,6 +44,20 @@ pub const RULE: RuleSpec = RuleSpec {
             offending_code: OffendingCode::Matched,
             shared_utils: Some(JAVA_IMPORTS),
         },
+        // TypeScript and TSX share one YAML: their grammars give the same node kinds for what
+        // the rule matches, and each has its own examples.
+        LanguagePattern {
+            language: Language::TypeScript,
+            yaml: include_str!("typescript.yml"),
+            offending_code: OffendingCode::Matched,
+            shared_utils: Some(TYPESCRIPT_IMPORTS),
+        },
+        LanguagePattern {
+            language: Language::Tsx,
+            yaml: include_str!("typescript.yml"),
+            offending_code: OffendingCode::Matched,
+            shared_utils: Some(TYPESCRIPT_IMPORTS),
+        },
         LanguagePattern {
             language: Language::CSharp,
             yaml: include_str!("csharp.yml"),
