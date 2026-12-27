@@ -309,6 +309,13 @@ impl Repo {
     }
 }
 
+/// Whether the extension of `path` is one of `extensions`.
+fn extension_is(path: &str, extensions: &[&str]) -> bool {
+    Path::new(path)
+        .extension()
+        .is_some_and(|found| extensions.iter().any(|extension| found == *extension))
+}
+
 fn stdout(output: &Output) -> String {
     String::from_utf8(output.stdout.clone()).unwrap()
 }
@@ -713,7 +720,8 @@ fn rust_flags_only_equality_and_not_the_other_comparisons_or_arithmetic_with_the
         .iter()
         .chain(&bodies)
         .map(|body| format!("    let _ = {body};\n"))
-        .collect();
+        .collect::<Vec<_>>()
+        .concat();
 
     assert_clean(
         "src/lib.rs",
@@ -855,7 +863,8 @@ fn java_flags_only_equality_and_not_the_other_comparisons_the_library_calls_or_a
     ]
     .iter()
     .map(|body| format!("        boolean b = {body};\n"))
-    .collect();
+    .collect::<Vec<_>>()
+    .concat();
 
     assert_clean(
         "src/P.java",
@@ -981,7 +990,8 @@ fn csharp_flags_only_equality_and_not_the_other_comparisons_patterns_or_calls() 
     ]
     .iter()
     .map(|body| format!("        var b = {body};\n"))
-    .collect();
+    .collect::<Vec<_>>()
+    .concat();
 
     assert_clean(
         "src/P.cs",
@@ -1091,7 +1101,8 @@ fn typescript_flags_only_equality_and_not_the_other_comparisons_or_a_literal_in_
     ]
     .iter()
     .map(|body| format!("  const b = {body};\n"))
-    .collect();
+    .collect::<Vec<_>>()
+    .concat();
     for path in ["src/p.ts", "src/p.tsx"] {
         assert_clean(
             path,
@@ -1190,7 +1201,7 @@ fn a_file_of_each_language_of_the_rule_puts_it_on_trial() {
 
         assert_eq!(output.status.code(), Some(0), "{path}: {}", stderr(&output));
         // C18 `no-assertion-side-effects` (edition 19) is on trial too, in Java and C# only.
-        let expected = if path.ends_with(".java") || path.ends_with(".cs") {
+        let expected = if extension_is(path, &["java", "cs"]) {
             TRIAL_NOTE.replace(". See its", ", no-assertion-side-effects. See its")
         } else {
             TRIAL_NOTE.to_owned()

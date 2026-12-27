@@ -448,6 +448,13 @@ impl Repo {
     }
 }
 
+/// Whether the extension of `path` is one of `extensions`.
+fn extension_is(path: &str, extensions: &[&str]) -> bool {
+    Path::new(path)
+        .extension()
+        .is_some_and(|found| extensions.iter().any(|extension| found == *extension))
+}
+
 fn stdout(output: &Output) -> String {
     String::from_utf8(output.stdout.clone()).unwrap()
 }
@@ -1263,7 +1270,7 @@ fn a_file_of_each_language_of_the_rule_puts_it_on_trial() {
 
         assert_eq!(output.status.code(), Some(0), "{path}: {}", stderr(&output));
         // C16 `no-return-null-collection` (edition 17) is on trial too in each language but Rust.
-        let expected = if path.ends_with(".rs") {
+        let expected = if extension_is(path, &["rs"]) {
             TRIAL_NOTE.to_owned()
         } else {
             let with_c16 = TRIAL_NOTE.replace(
@@ -1271,7 +1278,7 @@ fn a_file_of_each_language_of_the_rule_puts_it_on_trial() {
                 ", no-return-null-collection, no-float-literal-equality. See its",
             );
             // C18 `no-assertion-side-effects` (edition 19) is on trial in Java and C# only.
-            if path.ends_with(".java") || path.ends_with(".cs") {
+            if extension_is(path, &["java", "cs"]) {
                 with_c16.replace(". See its", ", no-assertion-side-effects. See its")
             } else {
                 with_c16

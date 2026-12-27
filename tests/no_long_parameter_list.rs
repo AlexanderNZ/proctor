@@ -184,10 +184,10 @@ fn assert_bad_copy(example_file: &str, path: &str) {
         .collect();
     assert_eq!(found, marked_lines(&source), "{}", stdout(&output));
     for line in stdout(&output).lines() {
-        let words = line
+        // A line without the head gives empty words, and the assertion below fails on it.
+        let (_, words) = line
             .split_once(&format!(": required X1[{SLUG}] {MESSAGE_START}"))
-            .unwrap_or_else(|| panic!("{line}"))
-            .1;
+            .unwrap_or_default();
         assert!(
             words.ends_with(&format!(" parameters, past the limit of 7; fix: {FIX}")),
             "{line}"

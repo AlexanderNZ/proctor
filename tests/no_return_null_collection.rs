@@ -279,6 +279,13 @@ impl Repo {
     }
 }
 
+/// Whether the extension of `path` is one of `extensions`.
+fn extension_is(path: &str, extensions: &[&str]) -> bool {
+    Path::new(path)
+        .extension()
+        .is_some_and(|found| extensions.iter().any(|extension| found == *extension))
+}
+
 fn stdout(output: &Output) -> String {
     String::from_utf8(output.stdout.clone()).unwrap()
 }
@@ -788,7 +795,7 @@ fn a_file_of_each_language_of_the_rule_puts_it_on_trial_and_a_rust_file_does_not
 
         assert_eq!(output.status.code(), Some(0), "{path}: {}", stderr(&output));
         // C18 is on trial in Java and C# only.
-        let expected = if path.ends_with(".java") || path.ends_with(".cs") {
+        let expected = if extension_is(path, &["java", "cs"]) {
             TRIAL_NOTE.to_owned()
         } else {
             TRIAL_NOTE.replace(", no-assertion-side-effects", "")
