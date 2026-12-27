@@ -57,7 +57,7 @@ pub const RULE: RuleSpec = RuleSpec {
             language: Language::Java,
             yaml: include_str!("java.yml"),
             offending_code: OffendingCode::EnclosingCall,
-            shared_utils: None,
+            shared_utils: Some(JAVA_IMPORTS),
         },
         // TypeScript and TSX share one YAML: their grammars give the same node kinds for what
         // the rule matches, and each has its own examples.

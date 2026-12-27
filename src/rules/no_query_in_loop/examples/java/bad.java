@@ -3,11 +3,20 @@
 
 package com.example.orders;
 
+import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.Statement;
 import java.util.Arrays;
 import java.util.Iterator;
 import java.util.List;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
+import jakarta.persistence.EntityManager;
+import org.neo4j.driver.Driver;
+import org.neo4j.driver.Session;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.simple.JdbcClient;
 
 class OrderService {
     private final OrderRepository orders;
@@ -156,6 +165,111 @@ class OrderService {
     void deprecatedGetById(List<Long> ids) {
         for (Long id : ids) {
             orders.getById(id); // proctor: expect
+        }
+    }
+}
+
+// Mark 2: the read calls of the database libraries. Each one counts because the file imports its
+// library, and each runs once for each pass of a loop.
+class LibraryReads {
+    private final JdbcTemplate jdbc;
+    private final JdbcClient client;
+    private final EntityManager em;
+
+    void jdbcReads(List<Long> ids, Statement stmt) throws Exception {
+        for (Long id : ids) {
+            stmt.executeQuery("SELECT * FROM orders"); // proctor: expect
+            stmt.execute("SELECT * FROM orders"); // proctor: expect
+            stmt.executeQuery(ORDERS); // proctor: expect
+        }
+    }
+
+    void springJdbcReads(List<Long> ids) {
+        for (Long id : ids) {
+            jdbc.query("SELECT * FROM orders", mapper); // proctor: expect
+            jdbc.queryForObject("SELECT * FROM orders", Order.class); // proctor: expect
+            jdbc.queryForList("SELECT * FROM orders"); // proctor: expect
+            jdbc.queryForMap("SELECT * FROM orders"); // proctor: expect
+            jdbc.queryForRowSet("SELECT * FROM orders"); // proctor: expect
+            jdbc.queryForStream("SELECT * FROM orders", mapper); // proctor: expect
+        }
+    }
+
+    void jpaReads(List<Long> ids) {
+        for (Long id : ids) {
+            em.createQuery("SELECT o FROM Order o").getResultList(); // proctor: expect
+            em.createQuery("SELECT o FROM Order o").getSingleResult(); // proctor: expect
+            em.createQuery("SELECT o FROM Order o").getSingleResultOrNull(); // proctor: expect
+            em.createNativeQuery("SELECT * FROM orders").getResultStream(); // proctor: expect
+            em.find(Order.class, id); // proctor: expect
+        }
+    }
+
+    void neo4jReads(List<Long> ids, Session session, Driver driver) {
+        for (Long id : ids) {
+            session.run("MATCH (o:Order) RETURN o"); // proctor: expect
+            driver.executableQuery("MATCH (o:Order) RETURN o").execute(); // proctor: expect
+        }
+    }
+
+    // The two-statement form: the read is the call that runs the statement, once.
+    void prepareThenRun(List<Long> ids, Connection conn) throws Exception {
+        for (long id : ids) {
+            try (PreparedStatement ps = conn.prepareStatement("SELECT * FROM orders WHERE id = ?")) {
+                ps.setLong(1, id);
+                try (ResultSet rs = ps.executeQuery()) { // proctor: expect
+                    handle(rs);
+                }
+            }
+        }
+    }
+
+    // A chain gives one finding, at its read.
+    void oneFindingForOneChain(List<Long> ids) {
+        for (Long id : ids) {
+            client.sql("SELECT * FROM orders WHERE id = :id").param("id", id).query(Order.class).list(); // proctor: expect
+        }
+    }
+
+    void chainOverManyLines(List<Long> ids) {
+        for (Long id : ids) {
+            em.createQuery("SELECT o FROM Order o")
+                .setParameter("id", id)
+                .getResultList(); // proctor: expect
+        }
+    }
+
+    // A lock is a read: `FOR UPDATE` and `FOR NO KEY UPDATE` are not writes.
+    void lockingReads(List<Long> ids) {
+        for (Long id : ids) {
+            jdbc.queryForList("SELECT * FROM orders WHERE id = 1 FOR UPDATE"); // proctor: expect
+            jdbc.queryForList("SELECT * FROM orders WHERE id = 1 FOR NO KEY UPDATE"); // proctor: expect
+        }
+    }
+
+    // `MATCH(..)` and `(SELECT ..)` start with a keyword.
+    void textsThatStartWithAKeyword(List<Long> ids, Session session) {
+        for (Long id : ids) {
+            session.run("MATCH(n:Person) RETURN n"); // proctor: expect
+            session.run("OPTIONAL MATCH (n:Person) RETURN n"); // proctor: expect
+            jdbc.queryForList("(SELECT id FROM a) UNION (SELECT id FROM b)"); // proctor: expect
+            jdbc.queryForList("with t as (select 1) select * from t"); // proctor: expect
+        }
+    }
+
+    void insideALambdaInsideALoop(List<Long> ids) {
+        for (Long id : ids) {
+            run(() -> jdbc.queryForList("SELECT * FROM orders")); // proctor: expect
+        }
+    }
+
+    void insideAStream(List<Long> ids) {
+        ids.stream().map(id -> jdbc.queryForObject("SELECT * FROM orders", Order.class)).toList(); // proctor: expect
+    }
+
+    void limitOfOneRowIsNotAPage(List<Long> ids) {
+        for (Long id : ids) {
+            jdbc.queryForList("SELECT * FROM orders LIMIT 1"); // proctor: expect
         }
     }
 }
