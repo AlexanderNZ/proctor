@@ -39,7 +39,11 @@ pub const RULE: RuleSpec = RuleSpec {
     fix: "load the rows for every pass with one query before the loop",
     // The explanation ends with the section on the import gates, which every rule of the pack that
     // reads a library's calls shares.
-    explain: concat!(include_str!("explain.md"), "\n", include_str!("imports/imports.md")),
+    explain: concat!(
+        include_str!("explain.md"),
+        "\n",
+        include_str!("imports/imports.md")
+    ),
     agent: AgentWords {
         message: "this database read runs once for each pass of the loop, so N items cost N round trips",
         fix: "load the rows for every pass with one query before the loop, such as `WHERE id IN (..)`, and look each one up in memory; if this is a page loop, a retry or a loop over a short fixed list, say so in your report",

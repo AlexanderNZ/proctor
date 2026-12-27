@@ -511,6 +511,156 @@ fn a_rust_git_repository_read_in_a_loop_is_not_a_finding_because_rust_has_no_rep
     assert_eq!(stdout(&output), "");
 }
 
+// The calls of the database libraries (mark 2), through the binary (tests 5 and 6).
+
+/// The `(line, column)` of each finding of D1 in a `check` of `source` at `path`.
+fn places_of(path: &str, source: &str) -> Vec<(usize, usize)> {
+    let repo = Repo::with_rules(D1_REQUIRED);
+    repo.track(path, source);
+
+    let output = repo.check(&[]);
+
+    stdout(&output)
+        .lines()
+        .map(|line| {
+            let mut parts = line.splitn(4, ':');
+            let _path = parts.next().unwrap();
+            let line_number = parts.next().unwrap().parse().unwrap();
+            let column = parts.next().unwrap().parse().unwrap();
+            (line_number, column)
+        })
+        .collect()
+}
+
+#[test]
+fn a_chain_of_a_library_read_gives_one_finding_at_the_read_and_not_at_the_text_call() {
+    // One finding for one read: the finding is at the call that runs the statement. The calls
+    // that give the text, `createQuery`, `sql` and `sqlx::query`, are not reads.
+    for (path, source, place) in [
+        (
+            "src/main/java/com/example/Orders.java",
+            "import jakarta.persistence.EntityManager;\nclass Orders {\n    void load(java.util.List<Long> ids) {\n        for (Long id : ids) {\n            em.createQuery(\"SELECT o FROM Order o\").getResultList();\n        }\n    }\n}\n",
+            (5, 53),
+        ),
+        (
+            "src/main/java/com/example/Rows.java",
+            "import org.springframework.jdbc.core.simple.JdbcClient;\nclass Rows {\n    void load(java.util.List<Long> ids) {\n        for (Long id : ids) {\n            client.sql(\"SELECT * FROM orders\").param(\"id\", id).query(Order.class).list();\n        }\n    }\n}\n",
+            (5, 64),
+        ),
+        (
+            "src/main/java/com/example/Statements.java",
+            "import java.sql.PreparedStatement;\nclass Statements {\n    void load(java.util.List<Long> ids, Connection conn) {\n        for (long id : ids) {\n            PreparedStatement ps = conn.prepareStatement(\"SELECT * FROM orders WHERE id = ?\");\n            ps.setLong(1, id);\n            ps.executeQuery();\n        }\n    }\n}\n",
+            (7, 16),
+        ),
+        (
+            "src/orders.rs",
+            "use sqlx::PgPool;\nasync fn load(ids: &[i64], pool: &PgPool) {\n    for id in ids {\n        sqlx::query(\"SELECT * FROM orders\").fetch_one(pool).await;\n    }\n}\n",
+            (4, 45),
+        ),
+        (
+            "src/Orders.cs",
+            "using Dapper;\nclass Orders {\n    void Load(List<int> ids) {\n        foreach (var id in ids) {\n            conn.Query<Order>(\"SELECT * FROM orders\");\n        }\n    }\n}\n",
+            (5, 18),
+        ),
+        (
+            "src/orders.ts",
+            "import { Pool } from \"pg\";\nasync function load(ids: number[], pool: Pool) {\n  for (const id of ids) {\n    await pool.query(\"SELECT * FROM orders\");\n  }\n}\n",
+            (4, 16),
+        ),
+    ] {
+        assert_eq!(places_of(path, source), [place], "{path}");
+    }
+}
+
+#[test]
+fn a_library_call_in_a_file_that_does_not_import_the_library_is_not_a_finding() {
+    for (path, source) in [
+        (
+            "src/orders.rs",
+            "async fn load(ids: &[i64], pool: &Pool) {\n    for id in ids {\n        pool.fetch_one(id).await;\n    }\n}\n",
+        ),
+        (
+            "src/orders.ts",
+            "async function load(ids: number[], db: Db) {\n  for (const id of ids) {\n    await db.order.findMany({ where: { id } });\n  }\n}\n",
+        ),
+        (
+            "src/graph.ts",
+            "async function load(ids: number[], session: Session) {\n  for (const id of ids) {\n    await session.run(\"MATCH (n) RETURN n\");\n  }\n}\n",
+        ),
+        (
+            "src/Orders.cs",
+            "class Orders {\n    void Load(List<int> ids) {\n        foreach (var id in ids) {\n            conn.Query(\"SELECT * FROM orders\");\n        }\n    }\n}\n",
+        ),
+        (
+            "src/main/java/com/example/Orders.java",
+            "class Orders {\n    void load(java.util.List<Long> ids) {\n        for (Long id : ids) {\n            jdbc.queryForList(\"SELECT * FROM orders\");\n        }\n    }\n}\n",
+        ),
+    ] {
+        assert_eq!(places_of(path, source), [], "{path}");
+    }
+}
+
+#[test]
+fn prisma_counts_on_a_chain_that_starts_at_a_client_named_prisma_with_no_import() {
+    // The one qualifier instead of an import (docs/design/data-access.md, "The import gate").
+    let path = "src/orders.service.ts";
+    let model_read = "export class Orders {\n  async load(ids: number[]) {\n    for (const id of ids) {\n      await this.prisma.order.findMany({ where: { id } });\n    }\n  }\n}\n";
+    let not_a_model = "export class Orders {\n  async load(ids: number[]) {\n    for (const id of ids) {\n      Object.groupBy(ids, (n) => n);\n      await this.prisma.order.findMany({ where: { id } });\n    }\n  }\n}\n";
+
+    assert_eq!(places_of(path, model_read), [(4, 31)]);
+    assert_eq!(places_of(path, not_a_model), [(5, 31)]);
+}
+
+#[test]
+fn a_write_text_in_the_chain_decides_and_a_read_text_with_a_lock_is_a_read() {
+    // `sqlx::query("INSERT … RETURNING id").fetch_one(..)` is a write, and `SELECT … FOR UPDATE` is
+    // a locking read (docs/design/data-access.md, "The calls, by library").
+    let source = "use sqlx::PgPool;\nasync fn load(ids: &[i64], pool: &PgPool) {\n    for id in ids {\n        sqlx::query(\"INSERT INTO orders VALUES ($1) RETURNING id\").bind(id).fetch_one(pool).await;\n        sqlx::query(\"SELECT * FROM orders WHERE id = $1 FOR UPDATE\").bind(id).fetch_one(pool).await;\n    }\n}\n";
+
+    assert_eq!(places_of("src/orders.rs", source), [(5, 79)]);
+}
+
+#[test]
+fn two_library_reads_of_one_method_in_one_function_have_two_fingerprints() {
+    for (path, source) in [
+        (
+            "src/main/java/com/example/Orders.java",
+            "import org.springframework.jdbc.core.JdbcTemplate;\nclass Orders {\n    void load(java.util.List<Long> ids) {\n        for (Long id : ids) {\n            jdbc.queryForList(\"SELECT 1\");\n            jdbc.queryForList(\"SELECT 2\");\n        }\n    }\n}\n",
+        ),
+        (
+            "src/Orders.cs",
+            "using Dapper;\nclass Orders {\n    void Load(List<int> ids) {\n        foreach (var id in ids) {\n            conn.Query(\"SELECT 1\");\n            conn.Query(\"SELECT 2\");\n        }\n    }\n}\n",
+        ),
+        (
+            "src/orders.ts",
+            "import { Pool } from \"pg\";\nasync function load(ids: number[], pool: Pool) {\n  for (const id of ids) {\n    await pool.query(\"SELECT 1\");\n    await pool.query(\"SELECT 2\");\n  }\n}\n",
+        ),
+        (
+            "src/orders.rs",
+            "use sqlx::PgPool;\nasync fn load(ids: &[i64], pool: &PgPool) {\n    for id in ids {\n        sqlx::query(\"SELECT 1\").fetch_one(pool).await;\n        sqlx::query(\"SELECT 2\").fetch_one(pool).await;\n    }\n}\n",
+        ),
+    ] {
+        let prints = fingerprints(path, source);
+
+        assert_eq!(prints.len(), 2, "{path}: {prints:?}");
+        assert_ne!(prints[0], prints[1], "{path}");
+    }
+}
+
+#[test]
+fn an_allow_on_the_line_above_the_read_of_a_library_chain_over_many_lines_covers_the_finding() {
+    let repo = Repo::with_rules(D1_REQUIRED);
+    repo.track(
+        "src/orders.rs",
+        "use sqlx::PgPool;\nasync fn load(ids: &[i64], pool: &PgPool) {\n    for id in ids {\n        sqlx::query(\"SELECT * FROM orders WHERE id = $1\")\n            .bind(id)\n            // proctor: allow no-query-in-loop: a retry until the row exists\n            .fetch_one(pool)\n            .await;\n    }\n}\n",
+    );
+
+    let output = repo.check(&[]);
+
+    assert_eq!(output.status.code(), Some(0), "{}", stdout(&output));
+    assert_eq!(stdout(&output), "");
+}
+
 // The pack and the level (test 7).
 
 #[test]
@@ -689,7 +839,9 @@ fn explain_ends_with_the_shared_section_on_the_import_gates() {
         "{shared}"
     );
     assert!(
-        shared.trim_end().ends_with("a library's calls are missed in the other files."),
+        shared
+            .trim_end()
+            .ends_with("a library's calls are missed in the other files."),
         "{shared}"
     );
 }
