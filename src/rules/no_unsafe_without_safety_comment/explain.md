@@ -55,6 +55,8 @@ The book does not name the `SAFETY:` prefix. It is the convention of the standar
 - **A `SAFETY:` comment that proves nothing.** The rule checks that a proof is there, not that it is right.
 - **A stale proof.** The rule can not ask for "no blank line between", so a `SAFETY:` comment counts when only comments, attributes and blank lines lie between it and the block. A proof that a later edit left above a block that moved away from it still counts, if nothing but comments separates them. A reviewer sees this in the diff.
 - **One comment that covers nested blocks.** A `SAFETY:` comment above an `if` or a `for` that is a statement covers each `unsafe` tail expression in its branches or body that has no statement of its own, and one above a `fn` covers an `unsafe` tail expression with nothing between. Narrowing this would flag the common comment above one statement that holds one block.
+- **One comment above a `mod` or an `impl` that holds several blocks or impls.** A `SAFETY:` comment above `mod inner { … }` covers each `unsafe impl` in it, because the `mod` is the nearest item. Write a comment for each impl.
+- **A doc comment is no proof.** `/// SAFETY: …` does not count, because the text after `//` is `/ SAFETY: …`. Use `// SAFETY: …`.
 - **The `# Safety` section in the docs of an `unsafe fn`.** That is a different rule.
 
 ## Bad

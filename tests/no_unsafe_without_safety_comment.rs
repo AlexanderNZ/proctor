@@ -32,7 +32,7 @@ const GOOD_RS: &str = "src/rules/no_unsafe_without_safety_comment/examples/rust/
 // The line and column of each finding that a copy of the `bad` example gives. Each pair was worked
 // out from the marked lines of the example, and not from the rule: the line of the marker, and
 // the column of the first `unsafe` on it.
-const BAD_RS_PLACES: [(usize, usize); 25] = [
+const BAD_RS_PLACES: [(usize, usize); 27] = [
     (8, 16),
     (13, 5),
     (17, 5),
@@ -58,6 +58,8 @@ const BAD_RS_PLACES: [(usize, usize); 25] = [
     (135, 13),
     (140, 16),
     (147, 9),
+    (157, 9),
+    (166, 5),
 ];
 
 /// The concise line of C14 at `level`, at `line` and `column` in `path`.

@@ -14,20 +14,24 @@ rule:
         matches: proof-before
     # 2. The proof is before the nearest enclosing statement, `let`, item or match arm. The
     #    `stopBy` ends the search at that nearest node, so a farther one is not read. A block-like
-    #    statement that ends its block (`unsafe { … }`, `if …`, `for …` with nothing after it but comments) is
-    #    a tail expression, not a statement: it is read, and the search goes on past it.
+    #    statement that ends its block (`unsafe { … }`, `if …`, `for …` with nothing after it but
+    #    comments) is a tail expression, not a statement: it is read, and the search goes on past
+    #    it. The `precedes` skips the comments after the statement and tests the first other
+    #    sibling: a statement with another statement after its comments is not a tail.
     - not:
         inside:
           stopBy:
             any:
               - matches: item-or-arm
               - kind: expression_statement
-                precedes:
-                  not:
-                    any:
-                      - regex: '^\}$'
-                      - kind: line_comment
-                      - kind: block_comment
+                not:
+                  precedes:
+                    stopBy:
+                      not:
+                        any:
+                          - kind: line_comment
+                          - kind: block_comment
+                    regex: '^\}$'
           all:
             - matches: statement-or-item
             - matches: proof-before

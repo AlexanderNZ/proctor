@@ -147,3 +147,24 @@ fn the_comment_is_above_an_if_but_the_block_is_a_statement(pointer: *mut u8, rea
         unsafe { pointer.write(0) }; // proctor: expect
     }
 }
+
+// SAFETY: the pointer is valid.
+fn the_comment_is_above_the_fn_and_a_note_and_a_statement_follow_the_if(
+    pointer: *mut u8,
+    ready: bool,
+) -> u8 {
+    if ready {
+        unsafe { pointer.write(0) } // proctor: expect
+    }
+    // a note
+    other();
+    1
+}
+
+// SAFETY: the pointer is valid.
+fn the_comment_is_above_the_fn_and_a_statement_follows_the_block(pointer: *mut u8) -> u8 {
+    unsafe { pointer.write(0) } // proctor: expect
+    // a note
+    other();
+    1
+}
