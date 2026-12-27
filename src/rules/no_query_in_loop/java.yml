@@ -37,11 +37,7 @@ rule:
           any:
             - matches: stub
             - matches: library-page-read
-    - any:
-        - matches: jdbc-read
-        - matches: spring-jdbc-read
-        - matches: jpa-read
-        - matches: neo4j-read
+    - matches: library-read
 
 imported:
   # The name of a field whose type is named like a repository: `private final OrderRepository
@@ -73,6 +69,8 @@ imported:
                     matches: page-read
                 - not:
                     matches: stub
+                - not:
+                    matches: in-a-library-read-chain
           - matches: read-method
           - matches: in-a-loop
       # `orders::findById`, passed to a method that iterates.
@@ -205,6 +203,32 @@ utils:
 
   # --- Mark 2: the read calls of the database libraries. Each entry matches the name of a call,
   # which is the node a finding starts at, and looks at the call that holds it.
+
+  # The name of a read call of a database library. The rule checks the cheap parts of this first,
+  # and this last.
+  library-read:
+    all:
+      - kind: identifier
+      - matches: read-name
+      - any:
+          - matches: jdbc-read
+          - matches: spring-jdbc-read
+          - matches: jpa-read
+          - matches: neo4j-read
+
+  # A call that a later library read in its chain runs: `orders.query(..)` in
+  # `orders.query(..).getResultList()`. A chain gives one finding, at its last read ("One read, one
+  # finding"), so the repository read is not a finding of its own. When the last read is a page
+  # read or a stub, the chain gives no finding. The search goes up the chain and stops at an
+  # argument list, so a call inside an argument of a library read is not in its chain.
+  in-a-library-read-chain:
+    inside:
+      stopBy:
+        kind: argument_list
+      kind: method_invocation
+      has:
+        field: name
+        matches: library-read
 
   # The names of the read calls of every library: a check that is cheap, so that the checks that
   # are not cheap run only on a call that could be a read.

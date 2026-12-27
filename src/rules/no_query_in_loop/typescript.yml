@@ -39,12 +39,7 @@ rule:
               - matches: stub
               - matches: page-read
               - matches: library-page-read
-    - any:
-        - matches: text-read
-        - matches: sqlite-read
-        - matches: prisma-model-read
-        - matches: typeorm-read
-        - matches: sequelize-read
+    - matches: library-read
 
 imported:
   names:
@@ -98,6 +93,8 @@ imported:
                       matches: page-read
                   - not:
                       matches: stub
+                  - not:
+                      matches: in-a-library-read-chain
       - matches: read-method
       - matches: in-a-loop
 
@@ -194,6 +191,37 @@ utils:
   # which is the node a finding starts at, and looks at the call that holds it. The shape of a
   # library's read is checked first, and its import gate after it. A gate is used on the name, so
   # the `prisma` qualifier of its gate reads the call that holds the name.
+
+  # The name of a read call of a database library. The rule checks the cheap parts of this first,
+  # and this last.
+  library-read:
+    all:
+      - kind: property_identifier
+      - matches: read-name
+      - any:
+          - matches: text-read
+          - matches: sqlite-read
+          - matches: prisma-model-read
+          - matches: typeorm-read
+          - matches: sequelize-read
+
+  # A call that a later library read in its chain runs: `this.orders.queryBuilder()` in
+  # `this.orders.queryBuilder().where(..).getMany()`. A chain gives one finding, at its last read
+  # ("One read, one finding"), so the repository read is not a finding of its own. When the last
+  # read is a page read or a stub, the chain gives no finding. The search goes up the chain and
+  # stops at the arguments of a call, so a call inside an argument of a library read is not in its
+  # chain.
+  in-a-library-read-chain:
+    inside:
+      stopBy:
+        kind: arguments
+      kind: call_expression
+      has:
+        field: function
+        kind: member_expression
+        has:
+          field: property
+          matches: library-read
 
   # The names of the read calls of every library: a check that is cheap, so that the checks that
   # are not cheap run only on a call that could be a read.

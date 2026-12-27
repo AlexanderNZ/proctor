@@ -57,7 +57,7 @@ A repository's type name is `<Prefix>Repository`, `<Prefix>Repo` or `<Prefix>Dao
 
 A read inside a lambda inside a loop body counts too: `orders.findById(id).ifPresent(order -> …)` in a `for` runs once for each pass.
 
-A finding starts at the name of the read method, so a chain over many lines gives the line of the read, and an `allow` goes on the line above that line. Each read is one finding: `jdbc.sql("SELECT …").query(Order.class).list()` gives one, at `query`.
+A finding starts at the name of the read method, so a chain over many lines gives the line of the read, and an `allow` goes on the line above that line. A chain gives one finding, at its last read: `jdbc.sql("SELECT …").query(Order.class).list()` gives one, at `query`, and `orders.Query().Where(o => o.Id == id).FirstOrDefaultAsync()`, a repository read that a library read ends, gives one, at `FirstOrDefaultAsync`. When the last read of a chain is a page read, the chain is not a finding.
 
 ### What is not a finding
 

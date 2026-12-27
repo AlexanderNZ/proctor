@@ -573,6 +573,49 @@ fn a_chain_of_a_library_read_gives_one_finding_at_the_read_and_not_at_the_text_c
 }
 
 #[test]
+fn a_chain_of_a_repository_read_and_a_library_read_gives_one_finding_at_the_last_read() {
+    // "One read, one finding": a chain gives one finding, at its last read call
+    // (docs/design/data-access.md). The repository read (mark 3) starts the chain, and the
+    // library read (mark 2) ends it.
+    for (path, source, place) in [
+        (
+            "src/OrderService.cs",
+            "using Microsoft.EntityFrameworkCore;\nclass OrderService {\n    private readonly IOrderRepository _orders;\n    async Task Load(List<int> ids) {\n        foreach (var id in ids) {\n            await _orders.Query().Where(o => o.Id == id).FirstOrDefaultAsync();\n        }\n    }\n}\n",
+            (6, 58),
+        ),
+        (
+            "src/main/java/com/example/Orders.java",
+            "import jakarta.persistence.EntityManager;\nclass Orders {\n    private final OrderRepository orderRepository;\n    void load(java.util.List<Long> ids) {\n        for (Long id : ids) {\n            orderRepository.query(\"SELECT o FROM Order o\").getResultList();\n        }\n    }\n}\n",
+            (6, 60),
+        ),
+        (
+            "src/orders.service.ts",
+            "import { Repository } from \"typeorm\";\nexport class Orders {\n  constructor(private readonly orderDao: OrderDao) {}\n  async load(ids: number[]) {\n    for (const id of ids) {\n      await this.orderDao.queryBuilder().where(\"o.id = :id\", { id }).getMany();\n    }\n  }\n}\n",
+            (6, 70),
+        ),
+    ] {
+        assert_eq!(places_of(path, source), [place], "{path}");
+    }
+}
+
+#[test]
+fn a_chain_of_a_repository_read_that_ends_in_a_library_page_read_is_not_a_finding() {
+    // The last read of the chain asks for one page, so the chain is a page read.
+    for (path, source) in [
+        (
+            "src/OrderService.cs",
+            "using Microsoft.EntityFrameworkCore;\nclass OrderService {\n    private readonly IOrderRepository _orders;\n    async Task Load(List<int> pages) {\n        foreach (var page in pages) {\n            await _orders.Query().Skip(page * 10).Take(10).ToListAsync();\n        }\n    }\n}\n",
+        ),
+        (
+            "src/orders.service.ts",
+            "import { Repository } from \"typeorm\";\nexport class Orders {\n  constructor(private readonly orderDao: OrderDao) {}\n  async load(pages: number[]) {\n    for (const page of pages) {\n      await this.orderDao.queryBuilder().skip(page * 10).take(10).getMany();\n    }\n  }\n}\n",
+        ),
+    ] {
+        assert_eq!(places_of(path, source), [], "{path}");
+    }
+}
+
+#[test]
 fn a_library_call_in_a_file_that_does_not_import_the_library_is_not_a_finding() {
     for (path, source) in [
         (

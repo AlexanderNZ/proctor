@@ -45,11 +45,7 @@ rule:
             field: function
             kind: invocation_expression
             matches: library-page-read
-    - any:
-        - matches: ado-net-read
-        - matches: dapper-read
-        - matches: ef-core-read
-        - matches: neo4j-read
+    - matches: library-read
 
 imported:
   names:
@@ -101,6 +97,8 @@ imported:
                 - inside:
                     field: function
                     kind: invocation_expression
+                    not:
+                      matches: in-a-library-read-chain
           - matches: read-method
           - matches: in-a-loop
       # `_orders.FindById`, a method group passed to a method that iterates.
@@ -182,6 +180,37 @@ utils:
   # --- Mark 2: the read calls of the database libraries. Each entry matches the name of a method,
   # which is the node a finding starts at, and looks at the call that holds it. The shape of a
   # library's read is checked first, and its import gate after it.
+
+  # The name of a read call of a database library. The rule checks the cheap parts of this first,
+  # and this last.
+  library-read:
+    all:
+      - any:
+          - kind: identifier
+          - kind: generic_name
+      - matches: read-name
+      - any:
+          - matches: ado-net-read
+          - matches: dapper-read
+          - matches: ef-core-read
+          - matches: neo4j-read
+
+  # A call that a later library read in its chain runs: `_orders.Query()` in
+  # `_orders.Query().Where(..).FirstOrDefaultAsync()`. A chain gives one finding, at its last read
+  # ("One read, one finding"), so the repository read is not a finding of its own. When the last
+  # read is a page read, the chain gives no finding. The search goes up the chain and stops at an
+  # argument list, so a call inside an argument of a library read is not in its chain.
+  in-a-library-read-chain:
+    inside:
+      stopBy:
+        kind: argument_list
+      kind: invocation_expression
+      has:
+        field: function
+        kind: member_access_expression
+        has:
+          field: name
+          matches: library-read
 
   # The names of the read calls of every library: a check that is cheap, so that the checks that
   # are not cheap run only on a call that could be a read.
