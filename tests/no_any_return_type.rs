@@ -372,7 +372,7 @@ fn a_function_that_returns_any_is_a_finding_at_its_name_in_a_typescript_file_and
 /// Each place where a function is written, with `{}` where the return type goes, and the column
 /// of the finding. Each line holds one function. The finding is at the name, or at the start of
 /// an arrow function or a function expression.
-const FORMS: [(&str, usize); 22] = [
+const FORMS: [(&str, usize); 23] = [
     ("function f(): {} { return null; }", 10),
     ("export function f(): {} { return null; }", 17),
     ("function f(a: string): {};", 10),
@@ -391,6 +391,7 @@ const FORMS: [(&str, usize); 22] = [
     ("const f = async (): {} => null;", 11),
     ("const f = <T,>(x: T): {} => null;", 11),
     ("const f = function (): {} { return null; };", 11),
+    ("const f = function named(): {} { return null; };", 11),
     ("const o = { m(): {} { return null; } };", 13),
     ("const o = { async m(): {} { return null; } };", 19),
     ("foo((): {} => null);", 5),

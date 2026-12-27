@@ -9,7 +9,10 @@
 # The name of a declaration is not a use of the type. That covers `declare global { interface
 # String { … } }`, the one way to type an addition to a built-in prototype, and a file's own type
 # of the same name. The first `not` key lets the `name` of a declaration go. The second lets the
-# last part of a qualified name go, as in `glyphs.Symbol`: that is another type.
+# last part of a qualified name go, as in `glyphs.Symbol`: that is another type. The one
+# qualifier that does not make another type is `globalThis`: `globalThis.String` is the global
+# wrapper type, so it is a finding. Design: language-rules.md, "Where the first implementation
+# differs from this text".
 rule:
   kind: type_identifier
   regex: ^(String|Number|Boolean|Symbol|BigInt)$
@@ -25,3 +28,7 @@ rule:
             - kind: type_alias_declaration
       - inside:
           kind: nested_type_identifier
+          not:
+            has:
+              field: module
+              regex: ^globalThis$

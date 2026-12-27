@@ -14,6 +14,7 @@ These are findings:
 - a union or an intersection: `String | null`;
 - the right side of a type alias, and a member of an interface: `type Label = String`, `interface Order { id: String }`;
 - an `as` target, an angle-bracket assertion and a type guard: `x as String`, `<Boolean>x`, `value is String`;
+- a wrapper type that `globalThis` qualifies, such as `globalThis.String`: it names the global wrapper type itself;
 - a type in a `declare global` block that uses a wrapper name, such as `shout(): String`;
 - a use of a file's own type that is named like a wrapper (see "False alarms").
 
@@ -22,7 +23,7 @@ These are not findings:
 - `String(x)`, `Number(x)`, `Boolean(x)`, `BigInt(x)`, `Symbol("tag")`, `new String(x)`, `String.raw`, `Number.parseFloat(x)` and `x instanceof String`: these are values, not types;
 - the name of a declaration: `declare global { interface String { … } }`, and a file's own `class`, `abstract class`, `type` or `enum` with the name of a wrapper;
 - `string`, `number`, `boolean`, `symbol` and `bigint`;
-- the last part of a qualified name, such as `glyphs.Symbol`: that is another type;
+- the last part of a qualified name, such as `glyphs.Symbol` or `lib.String`: that is another type. The one exception is `globalThis`, as in the next list;
 - a longer name such as `StringLike`, and the words in a comment, a string or a regular expression.
 
 The rule is for TypeScript and TSX only. The other languages that proctor reads are left out for these reasons:
@@ -44,7 +45,7 @@ The rule is for TypeScript and TSX only. The other languages that proctor reads 
 ## What it misses, by design
 
 - **`Object` and `{}` as types.** The book's advice against them is weaker ("`unknown` is generally preferable"), and both have uses.
-- **A wrapper type written as the last part of a qualified name**, such as `lib.String`. The rule reads it as another type.
+- **A wrapper type written as the last part of a qualified name**, such as `lib.String`. The rule reads it as another type, except when `globalThis` is the whole qualifier. A longer qualifier, such as `globalThis.lib.String`, is another type too.
 
 ## Bad
 

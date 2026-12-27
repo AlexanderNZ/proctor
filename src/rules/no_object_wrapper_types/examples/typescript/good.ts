@@ -102,7 +102,8 @@ export const flags: BooleanFlags = { on: true };
 export const wide: NumberOrString = 3;
 export type Strings = Array<string>;
 
-// A qualified name is a different type, whatever its last part is called.
+// A qualified name is a different type, whatever its last part is called. The one exception is
+// `globalThis`, and `bad.ts` shows it.
 export const own: glyphs.Symbol = { glyph: "x" };
 export const row: table.String = table.empty;
 

@@ -4,7 +4,7 @@ A function that is declared to return `any` turns off type checking in every cal
 
 ## What it catches
 
-In TypeScript and TSX: a function whose written return type is `any` or `Promise<any>`. The finding starts at the name of the function, so an `allow` goes on the line above the name. An arrow function or a function expression has no name, so the finding starts at the function.
+In TypeScript and TSX: a function whose written return type is `any` or `Promise<any>`. The finding starts at the name of the function, so an `allow` goes on the line above the name. An arrow function has no name, so the finding starts at the function. A function expression starts at its `function` keyword, also when it has a name, as in `const f = function named(): any {}`.
 
 These are findings:
 

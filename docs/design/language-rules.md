@@ -616,6 +616,14 @@ The coordinator makes these edits when the design is accepted:
 - **[Packs](packs.md), "What a pack is".** The line that `proctor explain <rule>` prints gains `; languages: …` for a pattern rule, and each rule's line in `proctor explain <pack>` gains the same.
 - **[The check engine](check-engine.md), § Explaining a rule.** The same.
 
+## Where the first implementation differs from this text (#110, #111)
+
+Tickets 11 and 12 built TS1 and TS2. The patterns read the syntax tree, so some forms of the tables are narrower or placed differently. Each point below is a choice of that implementation, and a change to one is a change to this list.
+
+- **TS1: the last part of a qualified name is not a use, except through `globalThis`.** The shape of § TS1 flags each `type_identifier` of the five names that is not the `name` of a declaration. The pattern also lets the `name` of a `nested_type_identifier` go, so `glyphs.Symbol` and `lib.String` give no finding: a qualified name is another type, and the book's advice is about the global wrapper types. The one qualifier that does not make another type is the bare `globalThis`. `globalThis.String` is the global wrapper type, so it is a finding, at the name. A longer qualifier, such as `globalThis.lib.String`, is another type.
+- **TS1: more kinds of declaration name are let go.** Beside `interface_declaration`, `class_declaration` and `type_alias_declaration`, the pattern lets the name of an `abstract_class_declaration` and of a `class` expression go, because each declares a type of its own. An `enum_declaration` needs no entry: its name is an `identifier` in the grammar, never a `type_identifier`.
+- **TS2: a function expression starts at `function`, not at its name.** § TS2 says the finding starts "at the function's name, or at the arrow function". The name of a function expression is a name that only the function sees, and the pattern reads the keyword, so `const f = function named(): any {}` is found at `function`. A declaration, a method and a signature start at their names as the design says, and so does an arrow function at its start.
+
 ## Questions for the maintainer
 
 **Ruled, 2026-12-26.** The maintainer took the recommended answer to each question, and named the new packs `database`, `complexity`, `http` and `domain-model`. The questions stay below as the record of what was asked. Nothing in this design is open.

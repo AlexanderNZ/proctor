@@ -6,8 +6,10 @@
 # matched. A function with no written return type has no `return_type` field.
 #
 # The finding starts at the name of a declaration, a method or a signature, so a decorator or a
-# modifier before the name does not move it. An arrow function or a function expression has no
-# name, so the finding starts at the function.
+# modifier before the name does not move it. An arrow function has no name, and a function
+# expression starts at its `function` keyword, also when it has a name: `const f = function
+# named(): any {}` is found at `function`. Design: language-rules.md, "Where the first
+# implementation differs from this text".
 #
 # The return type is a `type_annotation`. Its type is `any`, or a generic `Promise` whose one type
 # argument is `any`: `Promise<any[]>` and `Promise<Promise<any>>` have another type argument.

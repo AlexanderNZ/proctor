@@ -44,7 +44,7 @@ const GOOD_TSX: &str = "src/rules/no_object_wrapper_types/examples/tsx/good.tsx"
 // out from the marked lines of the example, and not from the rule: the line of the marker, and
 // the column of the first wrapper name before the marker, which the finding starts at. Each
 // marked line holds one wrapper type.
-const BAD_TS_PLACES: [(usize, usize); 57] = [
+const BAD_TS_PLACES: [(usize, usize); 58] = [
     (6, 21),
     (7, 21),
     (8, 21),
@@ -102,6 +102,7 @@ const BAD_TS_PLACES: [(usize, usize); 57] = [
     (117, 20),
     (121, 27),
     (131, 19),
+    (134, 33),
 ];
 
 const BAD_TSX_PLACES: [(usize, usize); 18] = [
@@ -535,6 +536,19 @@ fn an_import_under_another_name_and_a_qualified_name_give_no_finding() {
     assert_clean(
         "import { Symbol as Glyph } from \"./glyphs\";\nlet a: Glyph;\nlet b: glyphs.Symbol;\nlet c: Intl.NumberFormat;\nlet d: ns.deep.String;\n",
     );
+}
+
+#[test]
+fn a_wrapper_type_named_through_globalthis_is_a_finding_at_its_name() {
+    // `globalThis.String` is the global wrapper interface, not another type.
+    assert_one_finding("let a: globalThis.String;\n", 1, 19);
+    assert_findings_as(
+        "src/view.ts",
+        "let a: globalThis.Number[];\nlet b: Array<globalThis.BigInt>;\n",
+        &[(1, 19), (2, 25)],
+    );
+    // Only the bare `globalThis` is the global scope. A longer qualifier is another type.
+    assert_clean("let a: globalThis.glyphs.Symbol;\nlet b: lib.String;\n");
 }
 
 #[test]

@@ -129,3 +129,6 @@ interface Symbol {
 }
 
 export const own: Symbol = { glyph: "x" }; // proctor: expect
+
+// `globalThis` is the global scope, so `globalThis.String` is the wrapper type itself.
+export const global: globalThis.String = "x"; // proctor: expect
