@@ -1,12 +1,14 @@
 //! The example test of the pattern rules (docs/design/pattern-rules.md, "What
-//! a rule is made of"). The YAML is the rule and the example files are its
+//! a rule is made of") and of the measure rules (docs/design/size-limits.md, "How a rule
+//! with a number is built"). The YAML is the rule and the example files are its
 //! tests: each rule's YAML runs on its `bad` and `good` examples, in each
-//! language that the rule claims.
+//! language that the rule claims. A measure rule counts on its examples at its default
+//! threshold in the same way.
 //!
 //! - The `bad` and `good` files exist.
-//! - The lines that the YAML flags in `bad` are exactly the lines that end
+//! - The lines that the rule flags in `bad` are exactly the lines that end
 //!   with the expect marker.
-//! - The YAML flags nothing in `good`.
+//! - The rule flags nothing in `good`.
 //!
 //! It also checks that each rule folder has a registry entry, and each entry a
 //! folder. The other tests break a copy of the rules, to show that each check
@@ -26,7 +28,7 @@ use assert_fs::TempDir;
 use assert_fs::prelude::*;
 use proctor::language::Language;
 use proctor::pattern::{LanguagePattern, OffendingCode, SharedUtils};
-use proctor::rules::{REGISTRY, RuleKind, RuleSpec};
+use proctor::rules::{Measure, REGISTRY, RuleKind, RuleSpec};
 
 /// The comment that ends each line a `bad` example must flag.
 const EXPECT: &str = "// proctor: expect";
@@ -58,12 +60,18 @@ fn rule_problems(registry: &[RuleSpec], rules_dir: &Path) -> Vec<String> {
     for rule in registry {
         let patterns = match rule.kind {
             RuleKind::Pattern(patterns) => patterns,
+            RuleKind::Measure(measure) => {
+                for &language in measure.languages {
+                    problems.extend(measure_problems(rule, measure, language, rules_dir));
+                }
+                continue;
+            }
             // The examples of a boundary rule are example repositories, which its own test file
             // runs through `proctor check` (docs/design/layers.md, "How boundary rules are tested").
             RuleKind::Boundary(_) => continue,
             RuleKind::Allow => {
                 problems.push(format!(
-                    "{}: the registry holds pattern and boundary rules only",
+                    "{}: the registry holds pattern, measure and boundary rules only",
                     rule.id
                 ));
                 continue;
@@ -110,11 +118,42 @@ fn pattern_problems(
     language_pattern: &LanguagePattern,
     rules_dir: &Path,
 ) -> Vec<String> {
-    let language = language_pattern.language;
     let pattern = match language_pattern.compile() {
         Ok(pattern) => pattern,
         Err(error) => return vec![format!("{}: {error}", rule.id)],
     };
+    flag_problems(rule, language_pattern.language, rules_dir, |source| {
+        pattern
+            .find(source)
+            .into_iter()
+            .map(|found| found.line)
+            .collect()
+    })
+}
+
+/// The problems of one measure rule in one language, counted at its default threshold.
+fn measure_problems(
+    rule: &RuleSpec,
+    measure: Measure,
+    language: Language,
+    rules_dir: &Path,
+) -> Vec<String> {
+    flag_problems(rule, language, rules_dir, |source| {
+        (measure.find)(language, source, measure.default_threshold)
+            .into_iter()
+            .map(|measured| measured.at.line)
+            .collect()
+    })
+}
+
+/// The problems of the `bad` and `good` examples of `rule` in `language`, where `flagged` gives
+/// the lines that the rule flags in a source.
+fn flag_problems(
+    rule: &RuleSpec,
+    language: Language,
+    rules_dir: &Path,
+    flagged: impl Fn(&str) -> BTreeSet<usize>,
+) -> Vec<String> {
     let mut problems = Vec::new();
     for (name, must_flag) in [("bad", true), ("good", false)] {
         let file = example_file(rule, language, name);
@@ -141,11 +180,7 @@ fn pattern_problems(
         if must_flag && expected.is_empty() {
             problems.push(format!("{}: {file} has no line marked `{EXPECT}`", rule.id));
         }
-        let flagged: BTreeSet<usize> = pattern
-            .find(&source)
-            .into_iter()
-            .map(|found| found.line)
-            .collect();
+        let flagged = flagged(&source);
         problems.extend(
             expected
                 .difference(&flagged)
@@ -343,7 +378,7 @@ fn a_registry_entry_that_is_not_a_pattern_rule_fails() {
 
     assert_eq!(
         rule_problems(&registry, &rules_dir()),
-        ["no-swallowed-error: the registry holds pattern and boundary rules only"]
+        ["no-swallowed-error: the registry holds pattern, measure and boundary rules only"]
     );
 }
 

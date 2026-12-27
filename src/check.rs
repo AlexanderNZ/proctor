@@ -22,8 +22,8 @@ use crate::layers::{LAYERS_KEY, LayerMap};
 use crate::log;
 use crate::output::{self, Format};
 use crate::paths::{ExcludedPaths, TestPaths};
-use crate::pattern::{LanguagePattern, Pattern, PatternError};
-use crate::rules::RuleKind;
+use crate::pattern::{LanguagePattern, Match, Pattern, PatternError};
+use crate::rules::{LIMIT_GAP, Measure, RuleKind};
 use crate::words::{FilledWords, GapError};
 
 /// What `proctor check` ends with: the text for each stream and the exit code.
@@ -362,7 +362,8 @@ pub fn sources(
 
 /// The findings of the enabled rules in the sources, with the `allow` comments
 /// applied (`allow::apply`), sorted by file, line and rule (then by column).
-/// Each pattern is parsed once. A rule that skips test code does not run on a source that
+/// Each pattern is parsed once. A measure rule counts in each source of its languages, against
+/// its default threshold. A rule that skips test code does not run on a source that
 /// `test_paths` matches. A rule keyed on a role runs only on the sources in the layers of
 /// `layers` that have its role. The boundary rules judge the imports of the sources
 /// against `layers`, the layer map, with `files` (from [`committable_files`]) as the files
@@ -382,18 +383,21 @@ pub fn find<'a>(
     files: &[String],
     aliases: &Aliases,
 ) -> Result<Found<'a>, FindError> {
-    let mut compiled: Vec<(EnabledRule, Vec<(Language, Pattern)>)> = Vec::new();
+    let mut ready: Vec<(EnabledRule, Ready)> = Vec::new();
     for entry in enabled {
-        // A rule of another kind finds its findings elsewhere.
-        let RuleKind::Pattern(patterns) = entry.rule.kind else {
-            continue;
+        let prepared = match entry.rule.kind {
+            RuleKind::Pattern(patterns) => Ready::Patterns(
+                patterns
+                    .iter()
+                    .map(|pattern: &LanguagePattern| Ok((pattern.language, pattern.compile()?)))
+                    .collect::<Result<Vec<_>, PatternError>>()?,
+            ),
+            RuleKind::Measure(measure) => Ready::Measure(measure),
+            // A rule of another kind finds its findings elsewhere.
+            RuleKind::Boundary(_) | RuleKind::Allow => continue,
         };
         sees_its_role(entry, sources, layers, files)?;
-        let patterns = patterns
-            .iter()
-            .map(|pattern: &LanguagePattern| Ok((pattern.language, pattern.compile()?)))
-            .collect::<Result<Vec<_>, PatternError>>()?;
-        compiled.push((*entry, patterns));
+        ready.push((*entry, prepared));
     }
 
     let mut findings = Vec::new();
@@ -402,40 +406,49 @@ pub fn find<'a>(
         let role = layers
             .and_then(|map| map.layer_of(&source.path))
             .and_then(|layer| layer.role);
-        for (entry, patterns) in &compiled {
+        for (entry, prepared) in &ready {
             if test_code && entry.rule.skips_test_code {
                 continue;
             }
             if entry.rule.role.is_some_and(|wanted| role != Some(wanted)) {
                 continue;
             }
-            for (_, pattern) in patterns
-                .iter()
-                .filter(|(language, _)| *language == source.language)
-            {
-                let found = pattern.find(&source.text);
-                if found.is_empty() {
-                    continue;
+            match prepared {
+                Ready::Patterns(patterns) => {
+                    for (_, pattern) in patterns
+                        .iter()
+                        .filter(|(language, _)| *language == source.language)
+                    {
+                        let found = pattern.find(&source.text);
+                        if found.is_empty() {
+                            continue;
+                        }
+                        // A pattern rule fills no gap, so its words must name none.
+                        let words = FilledWords::fill(entry.rule, &[])?;
+                        findings.extend(
+                            found
+                                .into_iter()
+                                .map(|found| finding_at(entry, source, words.clone(), found)),
+                        );
+                    }
                 }
-                // A pattern rule fills no gap, so its words must name none.
-                let words = FilledWords::fill(entry.rule, &[])?;
-                findings.extend(found.into_iter().map(|found| Finding {
-                    rule: entry.rule,
-                    level: entry.level_in(source.language),
-                    words: words.clone(),
-                    path: &source.path,
-                    line: found.line,
-                    column: found.column,
-                    width: found.width,
-                    line_text: source.line(found.line),
-                    fingerprint: Fingerprint::of(
-                        entry.rule.id,
-                        &source.path,
-                        found.function.as_deref(),
-                        &found.code,
-                    ),
-                    allow_reason: None,
-                }));
+                Ready::Measure(measure) => {
+                    if !measure.languages.contains(&source.language) {
+                        continue;
+                    }
+                    // The `[thresholds]` table comes with a later ticket; until then the rule
+                    // counts against its default (docs/design/size-limits.md, "The work").
+                    let threshold = measure.default_threshold;
+                    let limit = threshold.to_string();
+                    for measured in (measure.find)(source.language, &source.text, threshold) {
+                        let count = measured.count.to_string();
+                        let words = FilledWords::fill(
+                            entry.rule,
+                            &[(measure.count_gap, &count), (LIMIT_GAP, &limit)],
+                        )?;
+                        findings.push(finding_at(entry, source, words, measured.at));
+                    }
+                }
             }
         }
     }
@@ -449,6 +462,39 @@ pub fn find<'a>(
         findings,
         lines: boundary.lines,
     })
+}
+
+/// A rule of [`find`] made ready to run on each source: a pattern rule with its patterns parsed
+/// once, or a measure rule.
+enum Ready {
+    Patterns(Vec<(Language, Pattern)>),
+    Measure(Measure),
+}
+
+/// The finding of `entry` in `source` at `found`, with the words `words`.
+fn finding_at<'a>(
+    entry: &EnabledRule,
+    source: &'a Source,
+    words: FilledWords,
+    found: Match,
+) -> Finding<'a> {
+    Finding {
+        rule: entry.rule,
+        level: entry.level_in(source.language),
+        words,
+        path: &source.path,
+        line: found.line,
+        column: found.column,
+        width: found.width,
+        line_text: source.line(found.line),
+        fingerprint: Fingerprint::of(
+            entry.rule.id,
+            &source.path,
+            found.function.as_deref(),
+            &found.code,
+        ),
+        allow_reason: None,
+    }
 }
 
 /// Check the two rows of "A rule that would see nothing" for a rule keyed on a role

@@ -7,7 +7,10 @@
 //! (docs/design/pattern-rules.md, "What a rule is made of"). The folder of a
 //! boundary rule has no YAML: its `rule.rs` also holds the code that judges the
 //! imports, and its examples are one example repository for each language
-//! (docs/design/layers.md, "How boundary rules are tested").
+//! (docs/design/layers.md, "How boundary rules are tested"). The folder of a measure rule has
+//! no YAML either: its `rule.rs` holds the node kinds that it counts in each language and the
+//! code that counts, and its examples are a `bad` and a `good` file for each language, as a
+//! pattern rule has them (docs/design/size-limits.md, "How a rule with a number is built").
 
 use crate::finding::Level;
 use crate::language::Language;
@@ -169,6 +172,11 @@ pub mod no_public_setter_on_value_equal_class {
     pub mod rule;
 }
 
+pub mod no_long_parameter_list {
+    //! X1 `no-long-parameter-list`.
+    pub mod rule;
+}
+
 /// One rule: its permanent slug, its display code, its words and its check.
 #[derive(Debug)]
 pub struct RuleSpec {
@@ -206,13 +214,16 @@ pub struct RuleSpec {
 
 impl RuleSpec {
     /// The languages of a pattern rule: the language of each of its patterns, once each, in
-    /// the order of [`Language::ALL`]. `None` for a rule of another kind: the languages of a
-    /// boundary rule are not a list in the registry, and its explanation names them
-    /// (docs/design/language-rules.md, "The policy").
+    /// the order of [`Language::ALL`]. The languages of a measure rule: the list of its
+    /// [`Measure`]. `None` for a rule of another kind: the languages of a boundary rule are not
+    /// a list in the registry, and its explanation names them (docs/design/language-rules.md,
+    /// "The policy").
     #[must_use]
     pub fn languages(&self) -> Option<Vec<Language>> {
-        let RuleKind::Pattern(patterns) = self.kind else {
-            return None;
+        let patterns = match self.kind {
+            RuleKind::Pattern(patterns) => patterns,
+            RuleKind::Measure(measure) => return Some(measure.languages.to_vec()),
+            RuleKind::Boundary(_) | RuleKind::Allow => return None,
         };
         Some(
             Language::ALL
@@ -347,6 +358,11 @@ pub const HTTP: &str = "http";
 /// pack").
 pub const DOMAIN_MODEL: &str = "domain-model";
 
+/// The complexity pack: any code in a supported language, where a team wants a limit on how big
+/// a function grows. It needs nothing from the repository (docs/design/size-limits.md, "The
+/// `complexity` pack").
+pub const COMPLEXITY: &str = "complexity";
+
 /// Every pack, in the order that `proctor packs` prints them: `domain-model` follows `layers`,
 /// because it needs the layer map (docs/design/layer-keyed-rules.md, "M1's pack").
 pub static PACKS: &[PackSpec] = &[
@@ -377,6 +393,12 @@ pub static PACKS: &[PackSpec] = &[
     PackSpec {
         name: HTTP,
         purpose: "code that serves HTTP responses: an API or pages",
+        needs: "nothing",
+        found: Found::Fixed("nothing to set up"),
+    },
+    PackSpec {
+        name: COMPLEXITY,
+        purpose: "any code in a supported language, where a team wants a limit on how big a function grows",
         needs: "nothing",
         found: Found::Fixed("nothing to set up"),
     },
@@ -425,6 +447,38 @@ pub struct Boundary {
     pub judge: crate::boundary::Judge,
 }
 
+/// The gap of a measure rule's words that the threshold fills: the most that passes
+/// (docs/design/size-limits.md, "How a rule with a number is built").
+pub const LIMIT_GAP: &str = "limit";
+
+/// A measure rule: a count in the syntax tree, compared with a threshold. A pattern cannot hold
+/// a number that a repository sets, so the count is Rust code in the rule's `rule.rs`
+/// (docs/design/size-limits.md, "How a rule with a number is built").
+#[derive(Debug, Clone, Copy)]
+pub struct Measure {
+    /// The largest count that passes when the repository sets no other. It is a fact of the
+    /// rule, and it never changes (docs/design/size-limits.md, "A repository can set it").
+    pub default_threshold: u32,
+    /// The gap of the rule's words that the count of a finding fills, such as `count`. The
+    /// threshold fills [`LIMIT_GAP`].
+    pub count_gap: &'static str,
+    /// The languages that the rule counts in, in the order of [`Language::ALL`].
+    pub languages: &'static [Language],
+    /// The count: each place in a source of the language whose count is above the threshold,
+    /// in source order.
+    pub find: fn(Language, &str, u32) -> Vec<Measured>,
+}
+
+/// One place whose count is above the threshold: where its finding starts, and the count.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Measured {
+    /// Where the finding starts, its offending code for the fingerprint, and the function
+    /// around it.
+    pub at: crate::pattern::Match,
+    /// What the rule counted there.
+    pub count: u32,
+}
+
 /// How a rule finds its findings. More kinds come with later designs.
 #[derive(Debug)]
 pub enum RuleKind {
@@ -434,6 +488,10 @@ pub enum RuleKind {
     /// layer against the layer map (docs/design/layers.md, "The words this design uses"). It
     /// has no pattern.
     Boundary(Boundary),
+    /// A rule with a number: its code counts in the syntax tree, and a count above the
+    /// threshold is a finding (docs/design/size-limits.md, "How a rule with a number is
+    /// built"). It has no pattern.
+    Measure(Measure),
     /// A rule about the `allow` comments themselves (`crate::allow`). The engine
     /// reads the comments, so it has no pattern. A repository cannot turn it on
     /// or off, so [`REGISTRY`] never holds one.
@@ -473,6 +531,7 @@ pub static REGISTRY: &[RuleSpec] = &[
     no_unbounded_variable_length_path::rule::RULE,
     no_stack_trace_in_response::rule::RULE,
     no_public_setter_on_value_equal_class::rule::RULE,
+    no_long_parameter_list::rule::RULE,
 ];
 
 /// Every rule that a finding can name: the rules a repository can turn on, then
@@ -954,7 +1013,7 @@ mod tests {
     }
 
     #[test]
-    fn the_registry_holds_the_rules_of_core_layers_database_http_and_domain_model_at_the_editions_and_levels_of_their_designs()
+    fn the_registry_holds_the_rules_of_core_layers_database_http_domain_model_and_complexity_at_the_editions_and_levels_of_their_designs()
      {
         let facts: Vec<(&str, &str, u32, &str)> = REGISTRY
             .iter()
@@ -1013,6 +1072,7 @@ mod tests {
                     1,
                     "flagged"
                 ),
+                ("no-long-parameter-list", "complexity", 1, "flagged"),
             ]
         );
     }

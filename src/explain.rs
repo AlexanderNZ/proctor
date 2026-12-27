@@ -6,15 +6,16 @@ use std::fmt::Write;
 use crate::draft::{INNER_FOLDERS, OUTER_FOLDERS};
 use crate::language::Language;
 use crate::paths::{DEFAULT_TEST_PATHS, DROP_TEST_PATHS_KEY, TEST_PATHS_KEY};
-use crate::rules::{LAYERS, PACKS, PackSpec, REGISTRY, RuleSpec, known};
+use crate::rules::{LAYERS, Measure, PACKS, PackSpec, REGISTRY, RuleKind, RuleSpec, known};
 
 /// The words of a rule that is in no pack, as the line above its explanation.
 const NO_PACK_LINE: &str = "always on, in no pack";
 
 /// What `proctor explain` prints for `rule`: one line of the facts that the
 /// registry holds (its pack, edition and recommended level, and the languages of a pattern
-/// rule), for a rule that skips test code a second line that says so and gives the default
-/// test paths, a blank line, and the explanation. The explanation does not state those facts
+/// or a measure rule), for a measure rule a line with its default threshold, for a rule that
+/// skips test code a line that says so and gives the default test paths, a blank line, and the
+/// explanation. The explanation does not state those facts
 /// itself. The `sarif` format uses this text as the help of the rule.
 #[must_use]
 pub fn text(rule: &RuleSpec) -> String {
@@ -22,12 +23,23 @@ pub fn text(rule: &RuleSpec) -> String {
         || NO_PACK_LINE.to_owned(),
         |membership| format!("{}{}", membership.line(), languages_part(rule)),
     );
+    let threshold = match rule.kind {
+        RuleKind::Measure(measure) => format!("\n{}", threshold_line(measure)),
+        RuleKind::Pattern(_) | RuleKind::Boundary(_) | RuleKind::Allow => String::new(),
+    };
     let test_code = if rule.skips_test_code {
         format!("\n{}", skips_test_code_line())
     } else {
         String::new()
     };
-    format!("{line}{test_code}\n\n{}", rule.explain)
+    format!("{line}{threshold}{test_code}\n\n{}", rule.explain)
+}
+
+/// The line of a measure rule under its facts line: its default threshold, from the registry
+/// (docs/design/size-limits.md, "The `complexity` pack"). The explanation does not state the
+/// default in its prose.
+fn threshold_line(measure: Measure) -> String {
+    format!("threshold: {} by default", measure.default_threshold)
 }
 
 /// The line of a rule that skips test code: where the test paths come from, and the default
@@ -40,10 +52,10 @@ fn skips_test_code_line() -> String {
     )
 }
 
-/// The part that ends the facts line of a pattern rule, in `proctor explain <rule>` and in
-/// `proctor explain <pack>`: `; languages: ` and the languages of its patterns, with `, `
-/// between them. It is empty for a rule of another kind, whose languages are not a list in
-/// the registry (docs/design/language-rules.md, "The policy").
+/// The part that ends the facts line of a pattern or a measure rule, in `proctor explain <rule>`
+/// and in `proctor explain <pack>`: `; languages: ` and the languages of its patterns or its
+/// count, with `, ` between them. It is empty for a rule of another kind, whose languages are
+/// not a list in the registry (docs/design/language-rules.md, "The policy").
 fn languages_part(rule: &RuleSpec) -> String {
     rule.languages().map_or_else(String::new, |languages| {
         let titles: Vec<&str> = languages.into_iter().map(Language::title).collect();
@@ -53,7 +65,7 @@ fn languages_part(rule: &RuleSpec) -> String {
 
 /// What `proctor explain` prints for a pack: what it is for, what it needs and its
 /// edition, then each of its rules with its code, slug, recommended level and
-/// edition, and the languages of a pattern rule, in the order of the registry (docs/design/packs.md, "What a pack is"). The pack
+/// edition, and the languages of a pattern or a measure rule, in the order of the registry (docs/design/packs.md, "What a pack is"). The pack
 /// `layers` ends with the folder names behind the naming mark of `proctor layers draft`
 /// (docs/design/layers.md, "Two marks on an entry, and only two").
 #[must_use]

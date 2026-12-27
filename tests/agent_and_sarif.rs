@@ -1005,6 +1005,16 @@ const ONE_FINDING_SARIF: &str = r#"{
             },
             {
               "help": {
+                "markdown": "@explain:no-long-parameter-list@",
+                "text": "@explain:no-long-parameter-list@"
+              },
+              "id": "no-long-parameter-list",
+              "shortDescription": {
+                "text": "a function with more parameters than the limit is hard to call correctly, and changes each time it needs more data"
+              }
+            },
+            {
+              "help": {
                 "markdown": "@explain:allow-needs-reason@",
                 "text": "@explain:allow-needs-reason@"
               },
