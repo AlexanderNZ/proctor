@@ -113,7 +113,7 @@ public class Session
 {
     public string Note { get; set; }
 
-    public override bool Equals(object obj) => Id == ((Session)obj).Id;
+    public override bool Equals(object obj) => ReferenceEquals(this, obj) || Id == ((Session)obj).Id;
 
     public override int GetHashCode() => 17;
 }

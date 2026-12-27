@@ -644,8 +644,7 @@ fn the_agent_format_gives_the_agent_words_of_the_rule() {
 }
 
 #[test]
-fn a_setter_that_moves_keeps_its_fingerprint()
- {
+fn a_setter_that_moves_keeps_its_fingerprint() {
     let one = "class A {\n    public void setX(int x) {}\n\n    public boolean equals(Object o) {\n        return true;\n    }\n}\n\nclass B {\n    public void setX(int x) {}\n\n    public boolean equals(Object o) {\n        return true;\n    }\n}\n";
     let moved = format!("// a comment\n\n{one}");
 

@@ -247,6 +247,20 @@ The coordinator makes these edits when the design is accepted:
 - **`proctor layers draft` writing `role`.** The draft names layers after folders, so a `domain/` folder gets the role by the default. A draft that guesses a role for `model/` would be the draft's second opinion.
 - **The Python form.** It waits for Python.
 
+## Where the first implementation differs from this text (#128)
+
+The patterns read the syntax tree, so some forms of the tables are narrower or placed differently. Each is a choice of the first implementation, and a change to one is a change to this list.
+
+- **`proctor explain domain-model`, not `proctor explain ddd`.** Test 6 names `ddd`, which is the working name of the pack before the maintainer ruled. The pack is `domain-model`, so `proctor explain domain-model` lists M1, and `proctor explain ddd` is an unknown name.
+- **The `found` line lists layers in the order of their names.** The map holds its layers sorted by name, as every message of `proctor check` lists them, so `layers billing-domain, orders-domain` and not the order of the file.
+- **Lombok's `@Setter` on a `final` or a `static` field is not a finding.** Lombok writes no setter for either.
+- **A hash code that reads no member** is a number (`return 31;`) or the hash code of the class (`getClass().hashCode()`, `GetType().GetHashCode()`). Any other `hashCode` that is not of one id name means that the equality covers more than the identity.
+- **Operands that do not count in a comparison:** `null`, `this`, the class of an object (`getClass()`, `GetType()`, `.constructor`), `undefined` and a `typeof` in TypeScript, and the call `ReferenceEquals(..)` in C#. The parameter of `equals` is not one: a pattern cannot tie a name to the parameter.
+- **A comparison needs a call with no argument to be a getter:** `getId()` and `x.GetOrderId()` are id names, `getId(x)` is not.
+- **C#: each `Equals` is read, with or without `override`.** An `Equals(Money other)` of `IEquatable<Money>` decides the skip in the same way as `Equals(object)`. The id names of C# are `Id` and the names that end in `Id` or `ID`, so a lowercase `id` or `_id` is not one there. `protected internal` is read as `protected`.
+- **TypeScript and TSX read a `class` declaration.** A class expression (`const A = class { .. }`) and an `abstract class` are missed.
+- **The speed guard** writes one value class in the first unit of each generated file: 70 writable fields, 70 setters, an `equals` of 20 comparisons of id names and one other, and a nested builder with 100 setters. A larger class made the rule cost more than four times the median rule, because the skip of an entity reads the body of the class for each member.
+
 ## Questions for the maintainer
 
 **Ruled, 2026-12-26.** The maintainer took the recommended answer to each question, and named the new packs `database`, `complexity`, `http` and `domain-model`. The questions stay below as the record of what was asked. Nothing in this design is open.
