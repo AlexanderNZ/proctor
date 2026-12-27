@@ -329,24 +329,13 @@ fn typescript_unit(index: usize, flagged: bool, jsx: bool) -> String {
         )
         .unwrap();
     }
-    text.push_str(&parameter_unit(
-        if jsx {
-            Language::Tsx
-        } else {
-            Language::TypeScript
-        },
-        index,
-        flagged,
-    ));
-    text.push_str(&nesting_unit(
-        if jsx {
-            Language::Tsx
-        } else {
-            Language::TypeScript
-        },
-        index,
-        flagged,
-    ));
+    let language = if jsx {
+        Language::Tsx
+    } else {
+        Language::TypeScript
+    };
+    text.push_str(&parameter_unit(language, index, flagged));
+    text.push_str(&nesting_unit(language, index, flagged));
     text.push_str(&typescript_wrapper_unit(index, flagged));
     text.push_str(&typescript_return_type_unit(index, flagged));
     text.push_str(&typescript_literal_unit(index, flagged, jsx));
@@ -1639,41 +1628,43 @@ const NESTING_LEVELS: usize = 10;
 /// or a lambda in its innermost block that starts the count again.
 fn nesting_unit(language: Language, index: usize, flagged: bool) -> String {
     let rust = language == Language::Rust;
+    // The head of an `if`, without its line end.
     let open = |condition: &str| {
         if rust {
-            format!("if {condition} {{\n")
+            format!("if {condition} {{")
         } else {
-            format!("if ({condition}) {{\n")
+            format!("if ({condition}) {{")
         }
     };
 
     let mut chain = String::new();
     for arm in 0..NESTING_ARMS {
         let keyword = if arm == 0 { "" } else { "} else " };
-        chain += &format!("{keyword}{}    run();\n", open(&format!("code == {arm}")));
+        let head = open(&format!("code == {arm}"));
+        writeln!(chain, "{keyword}{head}\n    run();").unwrap();
     }
     chain += "}\n";
 
     let mut arms = String::new();
     for arm in 0..NESTING_ARMS {
-        arms += &match language {
-            Language::Rust => format!(
-                "        {arm} => {{\n            {}                run();\n            }}\n        }}\n",
-                open("flag()")
+        let head = open("flag()");
+        match language {
+            Language::Rust => writeln!(
+                arms,
+                "        {arm} => {{\n            {head}\n                run();\n            }}\n        }}"
             ),
-            Language::Java | Language::CSharp | Language::TypeScript | Language::Tsx => {
-                format!(
-                    "        case {arm}:\n            {}                run();\n            }}\n            break;\n",
-                    open("flag()")
-                )
-            }
-        };
+            Language::Java | Language::CSharp | Language::TypeScript | Language::Tsx => writeln!(
+                arms,
+                "        case {arm}:\n            {head}\n                run();\n            }}\n            break;"
+            ),
+        }
+        .unwrap();
     }
 
     let levels = |count: usize, inner: &str| {
         let mut text = String::new();
         for level in 0..count {
-            text += &open(&format!("c{level}"));
+            writeln!(text, "{}", open(&format!("c{level}"))).unwrap();
         }
         text += inner;
         text += &"}\n".repeat(count);
@@ -1709,7 +1700,7 @@ fn nesting_unit(language: Language, index: usize, flagged: bool) -> String {
             Language::CSharp => format!("Action task = () => {{\n{at_the_limit}}};\n"),
         };
         let deep = levels(NESTING_LEVELS, &restart);
-        unit += &match language {
+        let deep_unit = match language {
             Language::Rust => format!("fn nest_deep{index}() {{\n{deep}}}\n\n"),
             Language::Java => {
                 format!("class NestDeep{index} {{\n    void run() {{\n{deep}    }}\n}}\n\n")
@@ -1721,6 +1712,7 @@ fn nesting_unit(language: Language, index: usize, flagged: bool) -> String {
                 format!("class NestDeep{index}\n{{\n    void Run()\n    {{\n{deep}    }}\n}}\n\n")
             }
         };
+        unit += &deep_unit;
     }
     unit
 }

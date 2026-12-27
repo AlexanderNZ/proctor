@@ -189,12 +189,9 @@ fn assert_bad_copy(example_file: &str, path: &str) {
         .collect();
     assert_eq!(found, marked_lines(&source), "{}", stdout(&output));
     for line in stdout(&output).lines() {
-        let words = line
-            .split_once(&format!(
-                ": required X2[{SLUG}] this block takes its function to "
-            ))
-            .unwrap_or_else(|| panic!("{line}"))
-            .1;
+        let prefix = format!(": required X2[{SLUG}] this block takes its function to ");
+        assert!(line.contains(&prefix), "{line}");
+        let words = line.split_once(&prefix).unwrap().1;
         assert!(
             words.ends_with(&format!(
                 " levels of nesting, past the limit of 4; fix: {FIX}"

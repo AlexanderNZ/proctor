@@ -8,6 +8,7 @@
     reason = "test code: a panic reports the failure; allow-*-in-tests covers #[test] functions only"
 )]
 
+use std::fmt::Write;
 use std::process::{Command as Process, Output};
 
 use assert_cmd::Command;
@@ -413,11 +414,11 @@ const X2_FIX: &str = "return early, or move the inner part into a function of it
 fn rust_nested(levels: usize) -> String {
     let mut text = String::from("fn f() {\n");
     for level in 1..=levels {
-        text += &format!("{}if c{level} {{\n", "    ".repeat(level));
+        writeln!(text, "{}if c{level} {{", "    ".repeat(level)).unwrap();
     }
-    text += &format!("{}run();\n", "    ".repeat(levels + 1));
+    writeln!(text, "{}run();", "    ".repeat(levels + 1)).unwrap();
     for level in (1..=levels).rev() {
-        text += &format!("{}}}\n", "    ".repeat(level));
+        writeln!(text, "{}}}", "    ".repeat(level)).unwrap();
     }
     text += "}\n";
     text
