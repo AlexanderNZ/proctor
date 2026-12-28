@@ -278,9 +278,14 @@ fn continues_a_chain<D: Doc>(language: Language, node: &Node<'_, D>) -> bool {
 
 /// The `let` declaration whose `else` block `node` is, in Rust: a `let … else` is a level for the
 /// code in its `else`, and not for the code after it. Only the Rust grammar has a
-/// `let_declaration` node, and the `alternative` of one is always a block, so a test of the
-/// language or of the kind of `node` could not change the result.
+/// `let_declaration` node, so the test of the parent is enough for the language.
 fn let_else_declaration<'r, D: Doc>(node: &Node<'r, D>) -> Option<Node<'r, D>> {
+    // This early return is here for speed. The `alternative` of a `let_declaration` is always a
+    // block, so the result does not depend on it. But `role` calls this function for each node of
+    // the file, and the lookup of a parent is the expensive step (#137): a kind test is cheap.
+    if node.kind() != "block" {
+        return None;
+    }
     node.parent().filter(|declaration| {
         declaration.kind() == "let_declaration"
             && declaration
