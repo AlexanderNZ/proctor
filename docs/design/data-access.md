@@ -193,6 +193,69 @@ A read inside a lambda inside a loop body still counts: `orderRepository.findByI
 - Message: "this database read runs once for each pass of the loop". Fix: "load the rows for every pass with one query before the loop".
 - Agent message: "this database read runs once for each pass of the loop, so N items cost N round trips". Agent fix: "load the rows for every pass with one query before the loop, such as `WHERE id IN (..)`, and look each one up in memory; if this is a page loop, a retry or a loop over a short fixed list, say so in your report".
 
+### Cost on a large Java file
+
+On pull request #134, the speed guard showed that D1 took 180 ms on Linux against a median of 43.5 ms (limit: 4 medians). #131 cut `READ_SHAPE_REPEATS` from 10 to 5 to keep it inside. Ticket #137 measured where the time goes, so that a later ticket can take the repeats back to 10. It changed no rule and no test.
+
+**How it was measured.** The large Java file of the speed guard, written out at 5, 10 and 20 repeats. An Apple-silicon laptop with 10 cores, macOS, at background priority, load average 10 to 18, so wall times moved by a factor of 2 between runs. The tables use CPU time (user plus system) of the process, which moved by about 5%, from the median of 3 to 5 runs. "Release" is `cargo build --release`; "debug" is the build that the speed guard runs. For the ablations, a throw-away test (not committed) read D1's Java YAML from a file and timed one `Pattern::find` on the file, as the median of 3 rounds (release) or 2 rounds (debug), with the process start and the file read taken out. The ablation copies were never committed. All times are for the Java rule only, with no other rule on.
+
+**The ratio that the guard checks**, D1 against the median of the 22 Java rules in the same session, on the debug build (the guard's build; on this machine its wall ratio at 5 repeats, 4.3, is near the 4.1 of #134):
+
+| Repeats | File | Median rule, CPU | D1, CPU | D1 ÷ median, CPU (wall) | D1 with the change below, CPU | ÷ median, CPU (wall) |
+|---|---|---|---|---|---|---|
+| 5 | 231 KB | 0.73 s | 2.67 s | 3.64 (4.29) | 1.85 s | 2.53 (3.31) |
+| 10 | 248 KB | 0.80 s | 2.90 s | 3.65 (3.96) | 2.10 s | 2.64 (3.00) |
+| 20 | 283 KB | 0.94 s | 3.83 s | 4.08 (3.54) | 2.65 s | 2.83 (2.68) |
+
+On the release build the ratio is lower, because the fixed cost of a run is a larger part of it: D1 is 1.95, 2.01 and 2.09 times the median (CPU) at 5, 10 and 20 repeats, and 1.52, 1.71 and 1.76 with the change below.
+
+**Scaling.** CPU time of one `find` on the release build, in ms. The floor is the same run with D1's rule, its uses and its names switched off, that is the parse and the walk of the tree. D1's own part is D1 minus the floor.
+
+| File | D1 | Floor | D1's own part |
+|---|---|---|---|
+| Guard file, 5 repeats, 231 KB | 232 | 100 | 132 |
+| 10 repeats, 248 KB | 275 | 107 | 168 |
+| 20 repeats, 283 KB | 329 | 122 | 207 |
+| 5 repeats, other units cut to 136 KB | 135 | 58 | 77 |
+| 5 repeats, other units doubled, 420 KB | 442 | 205 | 237 |
+| 5 repeats, other units ×3.5, 800 KB | 827 | 356 | 471 |
+| D1's units only, 111 KB | 222 | 61 | 161 |
+| the same, padded with other code to 200 KB | 294 | 96 | 197 |
+| the same, padded to 400 KB | 427 | 168 | 259 |
+| the same, padded to 800 KB | 669 | 307 | 362 |
+
+D1's own part grows in a straight line with the size of the file: 0.56 to 0.59 ms for each KB of the guard file at 5 repeats, 0.29 ms for each KB of plain code added to D1's units. It does not grow faster than the file. Each repeat adds 3 to 5 ms, so the repeats are not what makes D1 slow: about 110 ms of D1's 168 ms at 10 repeats is paid for the size of the file, whatever it holds.
+
+**Ablation**, one change at a time, on the 10-repeat file (248 KB). CPU time of one `find`, in ms. A change that alters the findings has its count beside it.
+
+| Change | Release | Debug |
+|---|---|---|
+| none (25 findings) | 278 | 2511 |
+| floor: parse and walk only | 117 | 842 |
+| `rule` and `uses` off, `names` on | 161 | 1193 |
+| `rule` off, `uses` and `names` on | 223 | 1886 |
+| `uses` off, `rule` and `names` on | 216 | 2006 |
+| `names` off | 249 | 2155 |
+| all four import gates always match | 284 | 2547 |
+| each one of the four gates alone | 266 to 284 | not measured |
+| `in-a-loop` never matches (0 findings) | 261 | 2505 |
+| `in-a-loop` always matches (138 findings) | 285 | 2577 |
+| `in-a-library-read-chain` never matches | 268 | 2597 |
+| the receiver check before `in-a-loop` (approximation in the YAML) | 256 | 2434 |
+| `uses` off, and `rule` has `read-name` before `inside` (compare `uses` off, above) | 190 | 1669 |
+| `rule` off, and `uses` has `read-method` before `inside` (compare `rule` off, above) | 171 | 1335 |
+| both orders changed (25 findings, the same ones) | 203 | 1760 |
+
+The probes for the cause, in the same units, each on top of the floor of the run: the rule `kind: identifier` alone adds 1 ms (release) and 66 ms (debug); with `inside: { field: name, kind: method_invocation }` it adds 31 and 478; with the `read-name` regex in its place it adds 1 and 76.
+
+**The cause.** Both of the two suspects are wrong. The four import gates cost nothing that the noise shows: a gate runs only on a call that has already passed the shape check, which is a handful of calls. The `in-a-loop` climb costs nothing either: removing it, or making it always true, leaves the time where it was. The receiver check is within the noise too (-3% in debug).
+
+What costs is the order of the first checks in `rule` and in `imported.uses` of `java.yml`. Both start with `kind: identifier`, and then `inside: { field: name, kind: method_invocation }`, and only then the check of the name (`read-name`, `read-method`). ast-grep runs an `all` in the order that it is written, and it has no cost model. So `inside` runs on every identifier of the file, and an identifier is most of the nodes, while the cheap check of the text of the name would have thrown out about all of them first. In debug, `kind: identifier` alone costs 66 ms over the floor and `inside` after it costs 412 ms more, where the regex on the name costs 10 ms more. The change takes 337 of the 813 ms that `rule` adds, and 551 of the 693 ms that `uses` adds. The comment above `rule` ("the cheap checks come first") is wrong about `inside`. The third pass over every identifier is `imported.names`, which costs 350 ms in debug; it is also an `inside` on every identifier, and it is not changed by the proposal. We believe that the lookup of the parent node is the expensive step. This ticket did not test that.
+
+**Where it is.** In D1's own rule files, not in the engine. The engine does what the YAML says. The C# rule (`inside` before `read-name`, and `uses` with `inside` before `read-method`) and the TypeScript `uses` (`inside` before `read-method`) have the same order, by reading the YAML; only Java was measured. The TypeScript `rule` and the Rust rule already put `read-name` first. No rule other than D1 was measured. The `names` pass is in the engine (`Pattern::find` in `src/pattern.rs`), so every pattern with an `imported` block pays it: D1 and `no-sleep-to-wait` in TypeScript.
+
+**The change that is proposed.** In `java.yml`, move `- matches: read-name` to the line after `- kind: identifier` in `rule`, and `- matches: read-method` to the line after `- kind: identifier` in the first alternative of `imported.uses`. Do the same in `csharp.yml` (`rule` and `uses`) and `typescript.yml` (`uses`), and correct the comment. An `all` is a conjunction, so no finding changes. This was checked on the Java file: `proctor check` gives the same 25 findings byte for byte at 5, 10 and 20 repeats and on a file of D1's units only; and `tests/no_query_in_loop.rs`, `tests/import_gates.rs` and `tests/rule_examples.rs` pass (53 tests). The change takes D1's own part from 1670 ms to 920 ms in debug (-45%) and from 161 ms to 86 ms in release (-47%). The whole run falls by 28% in debug, because the floor stays. With it, D1 at 10 repeats is 3.0 times the median (wall; 2.6 by CPU time) on this machine, where D1 at 5 repeats today is 4.3 (3.6). A ticket that applies it should take `READ_SHAPE_REPEATS` back to 10 only if the speed guard on CI agrees. A second step, if it is ever needed, is the `names` pass: collect the names only when a use candidate exists, or from the field declarations only. It is a change to `src/pattern.rs`, and the measurements here do not show that it is needed.
+
 ## D2 `no-sql-string-concatenation`
 
 **The rule in one line:** the query text of a database call is built from a value. Recommended level: `flagged`. Pack: `database`, edition 2. Languages: Java, TypeScript, TSX, C# and Rust.
