@@ -1,0 +1,216 @@
+# H1 no-stack-trace-in-response, in Java: a stack form of a caught error inside a response call.
+# The words of a finding are in rule.rs. The examples are the tests.
+#
+# Each alternative of `rule` matches the stack form, binds the name of the error as `$E` and then
+# looks outward for the scope where `$E` is caught (`caught`). The cheap tests of the node come
+# first, so the walk outward runs only for a node that already has the shape of a stack form.
+rule:
+  any:
+    # `e.getStackTrace()`, `ExceptionUtils.getStackTrace(e)` and the like, as a part of the
+    # arguments of a response call, which is in the scope of the catch.
+    - all:
+        - matches: stack-call
+        - inside:
+            field: arguments
+            stopBy: end
+            all:
+              - matches: response-call
+              - inside:
+                  stopBy: end
+                  matches: caught
+    # `e.printStackTrace(response.getWriter())`: the call is the response call by itself.
+    - all:
+        - matches: print-to-response
+        - inside:
+            stopBy: end
+            matches: caught
+    # The bare `e` as a JSON body: Jackson writes the `stackTrace` of a `Throwable`.
+    - all:
+        - matches: bare-error
+        - inside:
+            stopBy: end
+            matches: caught
+
+utils:
+  # A scope where `$E` is the caught error: a `catch` that binds it, or a method with
+  # `@ExceptionHandler` that takes it as a parameter of an exception type.
+  caught:
+    any:
+      - kind: catch_clause
+        has:
+          kind: catch_formal_parameter
+          has:
+            field: name
+            kind: identifier
+            pattern: $E
+      - kind: method_declaration
+        all:
+          - has:
+              kind: modifiers
+              has:
+                any:
+                  - kind: marker_annotation
+                  - kind: annotation
+                has:
+                  field: name
+                  regex: '(^|\.)ExceptionHandler$'
+          - has:
+              field: parameters
+              has:
+                kind: formal_parameter
+                all:
+                  - has:
+                      field: type
+                      regex: '(^|\.)(Throwable|\w*Exception|\w*Error)$'
+                  - has:
+                      field: name
+                      kind: identifier
+                      pattern: $E
+  # `e.getStackTrace()` and the helpers that turn a stack trace into text. A finding starts at
+  # the call.
+  stack-call:
+    kind: method_invocation
+    any:
+      - all:
+          - has:
+              field: name
+              regex: '^getStackTrace$'
+          # No arguments: `ExceptionUtils.getStackTrace(e)` is the next alternative.
+          - has:
+              field: arguments
+              regex: '^\(\s*\)$'
+          - has:
+              field: object
+              kind: identifier
+              pattern: $E
+      # Commons Lang and Guava take the error as their only argument.
+      - all:
+          - has:
+              field: name
+              regex: '^(getStackTrace|getFullStackTrace|getStackTraceAsString)$'
+          - has:
+              field: object
+              regex: '(^|\.)(ExceptionUtils|Throwables)$'
+          - has:
+              field: arguments
+              has:
+                nthChild: 1
+                kind: identifier
+                pattern: $E
+  # `e.printStackTrace(w)` where `w` holds a call of `getWriter()` or `getOutputStream()`.
+  print-to-response:
+    kind: method_invocation
+    all:
+      - has:
+          field: name
+          regex: '^printStackTrace$'
+      - has:
+          field: object
+          kind: identifier
+          pattern: $E
+      - has:
+          field: arguments
+          has:
+            stopBy: end
+            kind: method_invocation
+            has:
+              field: name
+              regex: '^(getWriter|getOutputStream)$'
+  # The calls that write a body as JSON, where a bare `e` is written with its stack trace.
+  json-body-call:
+    any:
+      # `ResponseEntity.status(..).body(..)`: a chain from `ResponseEntity` that reaches `body`.
+      - kind: method_invocation
+        all:
+          - has:
+              field: name
+              regex: '^body$'
+          - has:
+              field: object
+              regex: '^(\w+\.)*ResponseEntity\b'
+      # `ResponseEntity.ok(..)`.
+      - kind: method_invocation
+        all:
+          - has:
+              field: name
+              regex: '^ok$'
+          - has:
+              field: object
+              regex: '(^|\.)ResponseEntity$'
+      # `new ResponseEntity<>(..)`.
+      - kind: object_creation_expression
+        has:
+          field: type
+          regex: '^(\w+\.)*ResponseEntity\b'
+      # JAX-RS: a chain from `Response` that reaches `entity`.
+      - kind: method_invocation
+        all:
+          - has:
+              field: name
+              regex: '^entity$'
+          - has:
+              field: object
+              regex: '^(\w+\.)*Response\b'
+  # The response calls that carry text or a body: the JSON calls, and the others.
+  response-call:
+    any:
+      - matches: json-body-call
+      - kind: method_invocation
+        any:
+          # `ProblemDetail.forStatusAndDetail(..)`.
+          - all:
+              - has:
+                  field: name
+                  regex: '^forStatusAndDetail$'
+              - has:
+                  field: object
+                  regex: '(^|\.)ProblemDetail$'
+          - has:
+              field: name
+              regex: '^(setDetail|sendError)$'
+          # `.write(..)`, `.print(..)` and `.println(..)` on a call of `getWriter()`.
+          - all:
+              - has:
+                  field: name
+                  regex: '^(write|print|println)$'
+              - has:
+                  field: object
+                  kind: method_invocation
+                  has:
+                    field: name
+                    regex: '^getWriter$'
+      # `new ResponseStatusException(..)`.
+      - kind: object_creation_expression
+        has:
+          field: type
+          regex: '(^|\.)ResponseStatusException$'
+  # The `e` of a JSON body, in the places where the design says Jackson writes it: the whole
+  # argument of a JSON call, or an argument of `Map.of(..)`, `Map.entry(..)`, `List.of(..)` or
+  # `Collections.singletonMap(..)` that is the whole argument of a JSON call. The identifier is
+  # `$E`. The first argument is the body of a JSON call, so `nthChild: 1` is the place.
+  bare-error:
+    kind: identifier
+    pattern: $E
+    any:
+      - all:
+          - nthChild: 1
+          - inside:
+              kind: argument_list
+              inside:
+                matches: json-body-call
+      - inside:
+          kind: argument_list
+          inside:
+            kind: method_invocation
+            nthChild: 1
+            all:
+              - has:
+                  field: name
+                  regex: '^(of|entry|singletonMap)$'
+              - has:
+                  field: object
+                  regex: '^(Map|List|Collections)$'
+              - inside:
+                  kind: argument_list
+                  inside:
+                    matches: json-body-call

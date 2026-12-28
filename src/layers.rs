@@ -27,9 +27,54 @@ const MAY_IMPORT_KEY: &str = "may-import";
 /// The key of a layer that lists the packages that its files may not import (L3).
 const BANNED_PACKAGES_KEY: &str = "banned-packages";
 
+/// The key of a layer that says what kind of layer it is (docs/design/layer-keyed-rules.md).
+const ROLE_KEY: &str = "role";
+
 /// The keys that a layer holds. This is the one list: the check and the message of an
 /// unknown key both read it.
-const LAYER_KEYS: &[&str] = &[PATHS_KEY, EXCEPT_KEY, MAY_IMPORT_KEY, BANNED_PACKAGES_KEY];
+const LAYER_KEYS: &[&str] = &[
+    PATHS_KEY,
+    EXCEPT_KEY,
+    MAY_IMPORT_KEY,
+    BANNED_PACKAGES_KEY,
+    ROLE_KEY,
+];
+
+/// What kind of layer a layer is. A rule whose registry entry names a role runs only on the
+/// files of the layers that have it (docs/design/layer-keyed-rules.md, "The `role` key").
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Role {
+    /// The domain: the layer of the value objects and the entities.
+    Domain,
+}
+
+impl Role {
+    /// Every role, in the order that the message of a role that proctor does not know lists
+    /// them.
+    pub const ALL: &[Self] = &[Self::Domain];
+
+    /// The word of the role, as the `role` key writes it.
+    #[must_use]
+    pub const fn word(self) -> &'static str {
+        match self {
+            Self::Domain => "domain",
+        }
+    }
+
+    /// The role whose word is `word`, or `None` when no role has it.
+    fn of_word(word: &str) -> Option<Self> {
+        Self::ALL.iter().copied().find(|role| role.word() == word)
+    }
+
+    /// The role whose word is the layer name `name`, in any letter case, or `None`: the role
+    /// of a layer that has no `role` key.
+    fn of_name(name: &str) -> Option<Self> {
+        Self::ALL
+            .iter()
+            .copied()
+            .find(|role| name.eq_ignore_ascii_case(role.word()))
+    }
+}
 
 /// The word of `may-import` that means every layer. No layer may have this name.
 pub(crate) const ANY: &str = "any";
@@ -65,6 +110,9 @@ pub struct Layer {
     /// The packages that the layer's files may not import, each one as the code writes it:
     /// an entry bans its own name and everything under it. Empty when the layer has no list.
     pub banned_packages: Vec<String>,
+    /// What kind of layer it is: the role of its `role` key, or, when it has no `role` key, the
+    /// role whose word is its name in any letter case. `None` when neither gives a role.
+    pub role: Option<Role>,
 }
 
 /// True when `entry`, a name of `banned-packages`, bans `name`, a name as `language` writes it:
@@ -154,11 +202,13 @@ impl LayerMap {
     ///
     /// A message that names the key at fault, when the value is not a table; when a layer
     /// is not a table, has a name that is `any` or holds a character besides ASCII letters,
-    /// digits, `-` and `_`, holds a key besides `paths`, `except` and `may-import`, has no
+    /// digits, `-` and `_`, holds a key besides `paths`, `except`, `may-import`,
+    /// `banned-packages` and `role`, has no
     /// `paths` or an empty list of them, has a glob that is not valid, is absolute, holds
     /// `..` or is empty (in `paths` or in `except`), has no `may-import`, or has one that
     /// is not a list of layer names or the word `any`, or has a `banned-packages` that is not a
-    /// list of text; or when a `may-import` entry names no layer.
+    /// list of text, or has a `role` that is not text or not the word of a [`Role`]; or when a
+    /// `may-import` entry names no layer.
     pub fn from_value(value: &toml::Value) -> Result<Self, String> {
         let Some(table) = value.as_table() else {
             return Err(format!(
@@ -317,6 +367,7 @@ fn read_layer(name: &str, value: &toml::Value) -> Result<Layer, String> {
     let (except, except_globs) = globs(&at, EXCEPT_KEY, table.get(EXCEPT_KEY))?.unwrap_or_default();
     let may_import = may_import(&at, table.get(MAY_IMPORT_KEY))?;
     let banned_packages = banned_packages(&at, table.get(BANNED_PACKAGES_KEY))?;
+    let role = layer_role(name, table)?;
     Ok(Layer {
         name: name.to_owned(),
         paths,
@@ -325,6 +376,65 @@ fn read_layer(name: &str, value: &toml::Value) -> Result<Layer, String> {
         except_globs,
         may_import,
         banned_packages,
+        role,
+    })
+}
+
+/// The layers of the value of the top-level key `layers` that have a role, each with its name
+/// and its role, in the order of their names, which is the order that a `toml::Table` keeps. It
+/// reads the names and the `role` keys and nothing else of the map, for `proctor packs`: a layer that is not a table has no role, and a table
+/// that holds no `role` key has the role of its name, as [`LayerMap::from_value`] gives it
+/// (docs/design/layer-keyed-rules.md, "M1's pack").
+///
+/// # Errors
+///
+/// The message that [`LayerMap::from_value`] gives, when a `role` is not text or not the word
+/// of a [`Role`].
+pub fn roles(value: &toml::Value) -> Result<Vec<(String, Role)>, String> {
+    let Some(table) = value.as_table() else {
+        return Ok(Vec::new());
+    };
+    let mut named = Vec::new();
+    for (name, layer) in table {
+        let Some(layer) = layer.as_table() else {
+            continue;
+        };
+        if let Some(role) = layer_role(name, layer)? {
+            named.push((name.clone(), role));
+        }
+    }
+    Ok(named)
+}
+
+/// The role of the layer `name` with the keys `table`: the role that its `role` key names, or
+/// else the role whose word is its name, or else no role (docs/design/layer-keyed-rules.md,
+/// "The map itself"). [`LayerMap::from_value`] and [`roles`] both read the role here.
+///
+/// # Errors
+///
+/// When the `role` key is not text or not the word of a [`Role`].
+fn layer_role(name: &str, table: &toml::Table) -> Result<Option<Role>, String> {
+    match table.get(ROLE_KEY) {
+        Some(value) => role(&format!("{LAYERS_KEY}.{name}"), value).map(Some),
+        None => Ok(Role::of_name(name)),
+    }
+}
+
+/// The role that the `role` key of a layer names: one word of [`Role::ALL`], as text.
+fn role(at: &str, value: &toml::Value) -> Result<Role, String> {
+    let field = format!("{at}.{ROLE_KEY}");
+    let words: Vec<String> = Role::ALL
+        .iter()
+        .map(|role| format!("{:?}", role.word()))
+        .collect();
+    let roles = word_list(&words);
+    let Some(word) = value.as_str() else {
+        return Err(format!(
+            "{field}: must be text, one word; the roles are {roles}"
+        ));
+    };
+    Role::of_word(word).ok_or_else(|| {
+        format!("{field}: {word:?} is not a role that proctor knows; the roles are {roles}")
     })
 }
 

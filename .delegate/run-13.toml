@@ -1,0 +1,733 @@
+# The thirteenth delegate run of proctor: the rest of the book-library rules.
+# Run 12 built and verified #100 to #106 (run branch delegate/run-12); a
+# rebuild changed ~/.claude/settings.json mid-run, so its other tickets failed
+# at the seal check before any specialist started. This run builds them on
+# top of run 12's run branch.
+# The book-library rules
+# (docs/design/book-rules.md and its six designs): #100 to #131, without the
+# coordinator's tickets #125, #132 and #133.
+# Economy mode, one stack for each design, so each chain gets its gates once
+# and its own verifier with a diff of a reviewable size. Start and resume it
+# with `taskpolicy -b`.
+# Reference: delegate docs/reference/workflow.md.
+
+base-branch = "delegate/run-12"
+run-branch = "delegate/run-13"
+mode = "economy"
+adapter = "claude-code"
+
+# Sonnet builds; the verifier stays at its default tier (Opus).
+[tier-overrides]
+specialist = "standard"
+
+[stacks.java]
+specialist = "proctor-specialist"
+verifier = "proctor-verifier"
+gate-timeout = 60
+agent-timeout = 120
+# The first command builds the dev shell; the second fetches the crates,
+# so no agent command timeout stops either.
+prepare = ["nix develop -c true", "nix develop -c cargo fetch --locked"]
+gates = [
+  { name = "fmt", command = "nix develop -c cargo fmt --check" },
+  { name = "clippy", command = "nix develop -c cargo clippy --all-targets -- -D warnings" },
+  # The neutrality denylist is private and not in the gate; the coordinator
+  # checks the run branch against it before the merge.
+  { name = "nextest", command = "nix develop -c cargo nextest run" },
+  # No per-ticket mutation gate (maintainer, 2026-12-11): it cost about 50
+  # minutes a ticket. The run branch is mutation-tested once, in CI, on its
+  # pull request, before the merge (docs/agents/delegation.md).
+]
+# docs/agents/delegation.md § Hotspots. Cargo.toml and Cargo.lock are not
+# listed: a ticket may add a dependency that an accepted design names
+# (the exception in that section). The verifier checks every change there.
+hotspots = [
+  "flake.nix",
+  "flake.lock",
+  "deny.toml",
+  "clippy.toml",
+  ".envrc",
+  ".github/",
+  "docs/agents/",
+  "docs/foundations.md",
+  "AGENTS.md",
+  "CLAUDE.md",
+  "LICENSE",
+  ".claude/",
+  ".opencode/",
+  ".delegate/",
+]
+specialist-notes = """
+Notes for each proctor ticket:
+- Your working directory is the run worktree. Run git there as plain `git ...`. Never run `git checkout`, `git switch` or `git commit` in another checkout.
+- Read AGENTS.md, docs/agents/delegation.md, docs/foundations.md, the design that the ticket names, and the ticket before you start. The design is the spec.
+- A behaviour change starts with a failing test. Show it red, then green, and put the red output in your report. Tests run the built `proctor` binary (assert_cmd) and check what a user or a harness sees.
+- Run only the tests that your change touches, for example `nix develop -c cargo nextest run --test hook_pre_tool`. The engine runs the full gates after you finish. Mutation testing runs once on the whole run branch, in CI, before the merge: write tests that fail when the behaviour is broken, as if every mutant will be checked.
+- Do not run `nix flake check`, `nix build`, `cargo mutants` or `scripts/mutants-in-diff`. CI runs them on the pull request of the run. `git add` each new file: CI sees only files that git tracks.
+- The design that the ticket names is the spec, and `docs/design/book-rules.md` holds what the six designs share. A `core` rule keeps its working name (for example S1 or J2) in examples and tests until it lands; the ticket that lands it gives it the next free C code in the registry (`docs/design/book-rules.md` § The codes) and uses that code in its findings.
+- Commit each green slice at once. The engine counts only committed work.
+- If you change a script under `scripts/`, change its tests under `scripts/tests/` in the same ticket, and run them: `nix develop -c python -m pytest -p no:cacheprovider scripts/tests/<the test file>`. CI runs them in `nix flake check`.
+- Each loop must end by construction, also when a function it calls gives a wrong value. CI mutation testing counts a test that runs for ever as a failure.
+- Cargo.toml and Cargo.lock: you may add or remove only a dependency that the accepted design names, pinned as the design says, with a one-line reason comment above it. Any other change there is a stop-and-report.
+- The hotspots are coordinator-only (docs/agents/delegation.md § Hotspots), including `.github/workflows/`, `deny.toml` and `flake.nix`. If the ticket needs one, do not edit it: say in your report the exact change it needs.
+- proctor is public. No file holds a personal path, a person's name, a machine name or a private project name, also in tests and fixtures. The coordinator checks every change against a private denylist before the merge.
+- Write reports, commit messages and code comments in ASD-STE100 Simplified Technical English. Help text, finding messages and docs are plain English for their reader.
+"""
+verifier-notes = """
+Notes for each proctor ticket:
+- Check each acceptance criterion of the ticket against the diff and the gate output, and answer the six questions in docs/agents/delegation.md § Review. A finding against one of them is as valid as a failing test.
+- The design that the ticket names is the spec. A departure from it that the design does not record is a finding.
+- Cargo.toml and Cargo.lock: each change must add or remove a dependency that an accepted design names, pinned as the design says, with a reason comment. Any other change there is a finding.
+- No file may hold a personal path, a person's name, a machine name or a private project name.
+- For each behaviour the ticket claims, make a red proof in your proof copy: break the behaviour and see a test fail.
+"""
+
+[stacks.csharp]
+specialist = "proctor-specialist"
+verifier = "proctor-verifier"
+gate-timeout = 60
+agent-timeout = 120
+# The first command builds the dev shell; the second fetches the crates,
+# so no agent command timeout stops either.
+prepare = ["nix develop -c true", "nix develop -c cargo fetch --locked"]
+gates = [
+  { name = "fmt", command = "nix develop -c cargo fmt --check" },
+  { name = "clippy", command = "nix develop -c cargo clippy --all-targets -- -D warnings" },
+  # The neutrality denylist is private and not in the gate; the coordinator
+  # checks the run branch against it before the merge.
+  { name = "nextest", command = "nix develop -c cargo nextest run" },
+  # No per-ticket mutation gate (maintainer, 2026-12-11): it cost about 50
+  # minutes a ticket. The run branch is mutation-tested once, in CI, on its
+  # pull request, before the merge (docs/agents/delegation.md).
+]
+# docs/agents/delegation.md § Hotspots. Cargo.toml and Cargo.lock are not
+# listed: a ticket may add a dependency that an accepted design names
+# (the exception in that section). The verifier checks every change there.
+hotspots = [
+  "flake.nix",
+  "flake.lock",
+  "deny.toml",
+  "clippy.toml",
+  ".envrc",
+  ".github/",
+  "docs/agents/",
+  "docs/foundations.md",
+  "AGENTS.md",
+  "CLAUDE.md",
+  "LICENSE",
+  ".claude/",
+  ".opencode/",
+  ".delegate/",
+]
+specialist-notes = """
+Notes for each proctor ticket:
+- Your working directory is the run worktree. Run git there as plain `git ...`. Never run `git checkout`, `git switch` or `git commit` in another checkout.
+- Read AGENTS.md, docs/agents/delegation.md, docs/foundations.md, the design that the ticket names, and the ticket before you start. The design is the spec.
+- A behaviour change starts with a failing test. Show it red, then green, and put the red output in your report. Tests run the built `proctor` binary (assert_cmd) and check what a user or a harness sees.
+- Run only the tests that your change touches, for example `nix develop -c cargo nextest run --test hook_pre_tool`. The engine runs the full gates after you finish. Mutation testing runs once on the whole run branch, in CI, before the merge: write tests that fail when the behaviour is broken, as if every mutant will be checked.
+- Do not run `nix flake check`, `nix build`, `cargo mutants` or `scripts/mutants-in-diff`. CI runs them on the pull request of the run. `git add` each new file: CI sees only files that git tracks.
+- The design that the ticket names is the spec, and `docs/design/book-rules.md` holds what the six designs share. A `core` rule keeps its working name (for example S1 or J2) in examples and tests until it lands; the ticket that lands it gives it the next free C code in the registry (`docs/design/book-rules.md` § The codes) and uses that code in its findings.
+- Commit each green slice at once. The engine counts only committed work.
+- If you change a script under `scripts/`, change its tests under `scripts/tests/` in the same ticket, and run them: `nix develop -c python -m pytest -p no:cacheprovider scripts/tests/<the test file>`. CI runs them in `nix flake check`.
+- Each loop must end by construction, also when a function it calls gives a wrong value. CI mutation testing counts a test that runs for ever as a failure.
+- Cargo.toml and Cargo.lock: you may add or remove only a dependency that the accepted design names, pinned as the design says, with a one-line reason comment above it. Any other change there is a stop-and-report.
+- The hotspots are coordinator-only (docs/agents/delegation.md § Hotspots), including `.github/workflows/`, `deny.toml` and `flake.nix`. If the ticket needs one, do not edit it: say in your report the exact change it needs.
+- proctor is public. No file holds a personal path, a person's name, a machine name or a private project name, also in tests and fixtures. The coordinator checks every change against a private denylist before the merge.
+- Write reports, commit messages and code comments in ASD-STE100 Simplified Technical English. Help text, finding messages and docs are plain English for their reader.
+"""
+verifier-notes = """
+Notes for each proctor ticket:
+- Check each acceptance criterion of the ticket against the diff and the gate output, and answer the six questions in docs/agents/delegation.md § Review. A finding against one of them is as valid as a failing test.
+- The design that the ticket names is the spec. A departure from it that the design does not record is a finding.
+- Cargo.toml and Cargo.lock: each change must add or remove a dependency that an accepted design names, pinned as the design says, with a reason comment. Any other change there is a finding.
+- No file may hold a personal path, a person's name, a machine name or a private project name.
+- For each behaviour the ticket claims, make a red proof in your proof copy: break the behaviour and see a test fail.
+"""
+
+[stacks.typescript]
+specialist = "proctor-specialist"
+verifier = "proctor-verifier"
+gate-timeout = 60
+agent-timeout = 120
+# The first command builds the dev shell; the second fetches the crates,
+# so no agent command timeout stops either.
+prepare = ["nix develop -c true", "nix develop -c cargo fetch --locked"]
+gates = [
+  { name = "fmt", command = "nix develop -c cargo fmt --check" },
+  { name = "clippy", command = "nix develop -c cargo clippy --all-targets -- -D warnings" },
+  # The neutrality denylist is private and not in the gate; the coordinator
+  # checks the run branch against it before the merge.
+  { name = "nextest", command = "nix develop -c cargo nextest run" },
+  # No per-ticket mutation gate (maintainer, 2026-12-11): it cost about 50
+  # minutes a ticket. The run branch is mutation-tested once, in CI, on its
+  # pull request, before the merge (docs/agents/delegation.md).
+]
+# docs/agents/delegation.md § Hotspots. Cargo.toml and Cargo.lock are not
+# listed: a ticket may add a dependency that an accepted design names
+# (the exception in that section). The verifier checks every change there.
+hotspots = [
+  "flake.nix",
+  "flake.lock",
+  "deny.toml",
+  "clippy.toml",
+  ".envrc",
+  ".github/",
+  "docs/agents/",
+  "docs/foundations.md",
+  "AGENTS.md",
+  "CLAUDE.md",
+  "LICENSE",
+  ".claude/",
+  ".opencode/",
+  ".delegate/",
+]
+specialist-notes = """
+Notes for each proctor ticket:
+- Your working directory is the run worktree. Run git there as plain `git ...`. Never run `git checkout`, `git switch` or `git commit` in another checkout.
+- Read AGENTS.md, docs/agents/delegation.md, docs/foundations.md, the design that the ticket names, and the ticket before you start. The design is the spec.
+- A behaviour change starts with a failing test. Show it red, then green, and put the red output in your report. Tests run the built `proctor` binary (assert_cmd) and check what a user or a harness sees.
+- Run only the tests that your change touches, for example `nix develop -c cargo nextest run --test hook_pre_tool`. The engine runs the full gates after you finish. Mutation testing runs once on the whole run branch, in CI, before the merge: write tests that fail when the behaviour is broken, as if every mutant will be checked.
+- Do not run `nix flake check`, `nix build`, `cargo mutants` or `scripts/mutants-in-diff`. CI runs them on the pull request of the run. `git add` each new file: CI sees only files that git tracks.
+- The design that the ticket names is the spec, and `docs/design/book-rules.md` holds what the six designs share. A `core` rule keeps its working name (for example S1 or J2) in examples and tests until it lands; the ticket that lands it gives it the next free C code in the registry (`docs/design/book-rules.md` § The codes) and uses that code in its findings.
+- Commit each green slice at once. The engine counts only committed work.
+- If you change a script under `scripts/`, change its tests under `scripts/tests/` in the same ticket, and run them: `nix develop -c python -m pytest -p no:cacheprovider scripts/tests/<the test file>`. CI runs them in `nix flake check`.
+- Each loop must end by construction, also when a function it calls gives a wrong value. CI mutation testing counts a test that runs for ever as a failure.
+- Cargo.toml and Cargo.lock: you may add or remove only a dependency that the accepted design names, pinned as the design says, with a one-line reason comment above it. Any other change there is a stop-and-report.
+- The hotspots are coordinator-only (docs/agents/delegation.md § Hotspots), including `.github/workflows/`, `deny.toml` and `flake.nix`. If the ticket needs one, do not edit it: say in your report the exact change it needs.
+- proctor is public. No file holds a personal path, a person's name, a machine name or a private project name, also in tests and fixtures. The coordinator checks every change against a private denylist before the merge.
+- Write reports, commit messages and code comments in ASD-STE100 Simplified Technical English. Help text, finding messages and docs are plain English for their reader.
+"""
+verifier-notes = """
+Notes for each proctor ticket:
+- Check each acceptance criterion of the ticket against the diff and the gate output, and answer the six questions in docs/agents/delegation.md § Review. A finding against one of them is as valid as a failing test.
+- The design that the ticket names is the spec. A departure from it that the design does not record is a finding.
+- Cargo.toml and Cargo.lock: each change must add or remove a dependency that an accepted design names, pinned as the design says, with a reason comment. Any other change there is a finding.
+- No file may hold a personal path, a person's name, a machine name or a private project name.
+- For each behaviour the ticket claims, make a red proof in your proof copy: break the behaviour and see a test fail.
+"""
+
+[stacks.rust]
+specialist = "proctor-specialist"
+verifier = "proctor-verifier"
+gate-timeout = 60
+agent-timeout = 120
+# The first command builds the dev shell; the second fetches the crates,
+# so no agent command timeout stops either.
+prepare = ["nix develop -c true", "nix develop -c cargo fetch --locked"]
+gates = [
+  { name = "fmt", command = "nix develop -c cargo fmt --check" },
+  { name = "clippy", command = "nix develop -c cargo clippy --all-targets -- -D warnings" },
+  # The neutrality denylist is private and not in the gate; the coordinator
+  # checks the run branch against it before the merge.
+  { name = "nextest", command = "nix develop -c cargo nextest run" },
+  # No per-ticket mutation gate (maintainer, 2026-12-11): it cost about 50
+  # minutes a ticket. The run branch is mutation-tested once, in CI, on its
+  # pull request, before the merge (docs/agents/delegation.md).
+]
+# docs/agents/delegation.md § Hotspots. Cargo.toml and Cargo.lock are not
+# listed: a ticket may add a dependency that an accepted design names
+# (the exception in that section). The verifier checks every change there.
+hotspots = [
+  "flake.nix",
+  "flake.lock",
+  "deny.toml",
+  "clippy.toml",
+  ".envrc",
+  ".github/",
+  "docs/agents/",
+  "docs/foundations.md",
+  "AGENTS.md",
+  "CLAUDE.md",
+  "LICENSE",
+  ".claude/",
+  ".opencode/",
+  ".delegate/",
+]
+specialist-notes = """
+Notes for each proctor ticket:
+- Your working directory is the run worktree. Run git there as plain `git ...`. Never run `git checkout`, `git switch` or `git commit` in another checkout.
+- Read AGENTS.md, docs/agents/delegation.md, docs/foundations.md, the design that the ticket names, and the ticket before you start. The design is the spec.
+- A behaviour change starts with a failing test. Show it red, then green, and put the red output in your report. Tests run the built `proctor` binary (assert_cmd) and check what a user or a harness sees.
+- Run only the tests that your change touches, for example `nix develop -c cargo nextest run --test hook_pre_tool`. The engine runs the full gates after you finish. Mutation testing runs once on the whole run branch, in CI, before the merge: write tests that fail when the behaviour is broken, as if every mutant will be checked.
+- Do not run `nix flake check`, `nix build`, `cargo mutants` or `scripts/mutants-in-diff`. CI runs them on the pull request of the run. `git add` each new file: CI sees only files that git tracks.
+- The design that the ticket names is the spec, and `docs/design/book-rules.md` holds what the six designs share. A `core` rule keeps its working name (for example S1 or J2) in examples and tests until it lands; the ticket that lands it gives it the next free C code in the registry (`docs/design/book-rules.md` § The codes) and uses that code in its findings.
+- Commit each green slice at once. The engine counts only committed work.
+- If you change a script under `scripts/`, change its tests under `scripts/tests/` in the same ticket, and run them: `nix develop -c python -m pytest -p no:cacheprovider scripts/tests/<the test file>`. CI runs them in `nix flake check`.
+- Each loop must end by construction, also when a function it calls gives a wrong value. CI mutation testing counts a test that runs for ever as a failure.
+- Cargo.toml and Cargo.lock: you may add or remove only a dependency that the accepted design names, pinned as the design says, with a one-line reason comment above it. Any other change there is a stop-and-report.
+- The hotspots are coordinator-only (docs/agents/delegation.md § Hotspots), including `.github/workflows/`, `deny.toml` and `flake.nix`. If the ticket needs one, do not edit it: say in your report the exact change it needs.
+- proctor is public. No file holds a personal path, a person's name, a machine name or a private project name, also in tests and fixtures. The coordinator checks every change against a private denylist before the merge.
+- Write reports, commit messages and code comments in ASD-STE100 Simplified Technical English. Help text, finding messages and docs are plain English for their reader.
+"""
+verifier-notes = """
+Notes for each proctor ticket:
+- Check each acceptance criterion of the ticket against the diff and the gate output, and answer the six questions in docs/agents/delegation.md § Review. A finding against one of them is as valid as a failing test.
+- The design that the ticket names is the spec. A departure from it that the design does not record is a finding.
+- Cargo.toml and Cargo.lock: each change must add or remove a dependency that an accepted design names, pinned as the design says, with a reason comment. Any other change there is a finding.
+- No file may hold a personal path, a person's name, a machine name or a private project name.
+- For each behaviour the ticket claims, make a red proof in your proof copy: break the behaviour and see a test fail.
+"""
+
+[stacks.values]
+specialist = "proctor-specialist"
+verifier = "proctor-verifier"
+gate-timeout = 60
+agent-timeout = 120
+# The first command builds the dev shell; the second fetches the crates,
+# so no agent command timeout stops either.
+prepare = ["nix develop -c true", "nix develop -c cargo fetch --locked"]
+gates = [
+  { name = "fmt", command = "nix develop -c cargo fmt --check" },
+  { name = "clippy", command = "nix develop -c cargo clippy --all-targets -- -D warnings" },
+  # The neutrality denylist is private and not in the gate; the coordinator
+  # checks the run branch against it before the merge.
+  { name = "nextest", command = "nix develop -c cargo nextest run" },
+  # No per-ticket mutation gate (maintainer, 2026-12-11): it cost about 50
+  # minutes a ticket. The run branch is mutation-tested once, in CI, on its
+  # pull request, before the merge (docs/agents/delegation.md).
+]
+# docs/agents/delegation.md § Hotspots. Cargo.toml and Cargo.lock are not
+# listed: a ticket may add a dependency that an accepted design names
+# (the exception in that section). The verifier checks every change there.
+hotspots = [
+  "flake.nix",
+  "flake.lock",
+  "deny.toml",
+  "clippy.toml",
+  ".envrc",
+  ".github/",
+  "docs/agents/",
+  "docs/foundations.md",
+  "AGENTS.md",
+  "CLAUDE.md",
+  "LICENSE",
+  ".claude/",
+  ".opencode/",
+  ".delegate/",
+]
+specialist-notes = """
+Notes for each proctor ticket:
+- Your working directory is the run worktree. Run git there as plain `git ...`. Never run `git checkout`, `git switch` or `git commit` in another checkout.
+- Read AGENTS.md, docs/agents/delegation.md, docs/foundations.md, the design that the ticket names, and the ticket before you start. The design is the spec.
+- A behaviour change starts with a failing test. Show it red, then green, and put the red output in your report. Tests run the built `proctor` binary (assert_cmd) and check what a user or a harness sees.
+- Run only the tests that your change touches, for example `nix develop -c cargo nextest run --test hook_pre_tool`. The engine runs the full gates after you finish. Mutation testing runs once on the whole run branch, in CI, before the merge: write tests that fail when the behaviour is broken, as if every mutant will be checked.
+- Do not run `nix flake check`, `nix build`, `cargo mutants` or `scripts/mutants-in-diff`. CI runs them on the pull request of the run. `git add` each new file: CI sees only files that git tracks.
+- The design that the ticket names is the spec, and `docs/design/book-rules.md` holds what the six designs share. A `core` rule keeps its working name (for example S1 or J2) in examples and tests until it lands; the ticket that lands it gives it the next free C code in the registry (`docs/design/book-rules.md` § The codes) and uses that code in its findings.
+- Commit each green slice at once. The engine counts only committed work.
+- If you change a script under `scripts/`, change its tests under `scripts/tests/` in the same ticket, and run them: `nix develop -c python -m pytest -p no:cacheprovider scripts/tests/<the test file>`. CI runs them in `nix flake check`.
+- Each loop must end by construction, also when a function it calls gives a wrong value. CI mutation testing counts a test that runs for ever as a failure.
+- Cargo.toml and Cargo.lock: you may add or remove only a dependency that the accepted design names, pinned as the design says, with a one-line reason comment above it. Any other change there is a stop-and-report.
+- The hotspots are coordinator-only (docs/agents/delegation.md § Hotspots), including `.github/workflows/`, `deny.toml` and `flake.nix`. If the ticket needs one, do not edit it: say in your report the exact change it needs.
+- proctor is public. No file holds a personal path, a person's name, a machine name or a private project name, also in tests and fixtures. The coordinator checks every change against a private denylist before the merge.
+- Write reports, commit messages and code comments in ASD-STE100 Simplified Technical English. Help text, finding messages and docs are plain English for their reader.
+"""
+verifier-notes = """
+Notes for each proctor ticket:
+- Check each acceptance criterion of the ticket against the diff and the gate output, and answer the six questions in docs/agents/delegation.md § Review. A finding against one of them is as valid as a failing test.
+- The design that the ticket names is the spec. A departure from it that the design does not record is a finding.
+- Cargo.toml and Cargo.lock: each change must add or remove a dependency that an accepted design names, pinned as the design says, with a reason comment. Any other change there is a finding.
+- No file may hold a personal path, a person's name, a machine name or a private project name.
+- For each behaviour the ticket claims, make a red proof in your proof copy: break the behaviour and see a test fail.
+"""
+
+[stacks.database]
+specialist = "proctor-specialist"
+verifier = "proctor-verifier"
+gate-timeout = 60
+agent-timeout = 120
+# The first command builds the dev shell; the second fetches the crates,
+# so no agent command timeout stops either.
+prepare = ["nix develop -c true", "nix develop -c cargo fetch --locked"]
+gates = [
+  { name = "fmt", command = "nix develop -c cargo fmt --check" },
+  { name = "clippy", command = "nix develop -c cargo clippy --all-targets -- -D warnings" },
+  # The neutrality denylist is private and not in the gate; the coordinator
+  # checks the run branch against it before the merge.
+  { name = "nextest", command = "nix develop -c cargo nextest run" },
+  # No per-ticket mutation gate (maintainer, 2026-12-11): it cost about 50
+  # minutes a ticket. The run branch is mutation-tested once, in CI, on its
+  # pull request, before the merge (docs/agents/delegation.md).
+]
+# docs/agents/delegation.md § Hotspots. Cargo.toml and Cargo.lock are not
+# listed: a ticket may add a dependency that an accepted design names
+# (the exception in that section). The verifier checks every change there.
+hotspots = [
+  "flake.nix",
+  "flake.lock",
+  "deny.toml",
+  "clippy.toml",
+  ".envrc",
+  ".github/",
+  "docs/agents/",
+  "docs/foundations.md",
+  "AGENTS.md",
+  "CLAUDE.md",
+  "LICENSE",
+  ".claude/",
+  ".opencode/",
+  ".delegate/",
+]
+specialist-notes = """
+Notes for each proctor ticket:
+- Your working directory is the run worktree. Run git there as plain `git ...`. Never run `git checkout`, `git switch` or `git commit` in another checkout.
+- Read AGENTS.md, docs/agents/delegation.md, docs/foundations.md, the design that the ticket names, and the ticket before you start. The design is the spec.
+- A behaviour change starts with a failing test. Show it red, then green, and put the red output in your report. Tests run the built `proctor` binary (assert_cmd) and check what a user or a harness sees.
+- Run only the tests that your change touches, for example `nix develop -c cargo nextest run --test hook_pre_tool`. The engine runs the full gates after you finish. Mutation testing runs once on the whole run branch, in CI, before the merge: write tests that fail when the behaviour is broken, as if every mutant will be checked.
+- Do not run `nix flake check`, `nix build`, `cargo mutants` or `scripts/mutants-in-diff`. CI runs them on the pull request of the run. `git add` each new file: CI sees only files that git tracks.
+- The design that the ticket names is the spec, and `docs/design/book-rules.md` holds what the six designs share. A `core` rule keeps its working name (for example S1 or J2) in examples and tests until it lands; the ticket that lands it gives it the next free C code in the registry (`docs/design/book-rules.md` § The codes) and uses that code in its findings.
+- Commit each green slice at once. The engine counts only committed work.
+- If you change a script under `scripts/`, change its tests under `scripts/tests/` in the same ticket, and run them: `nix develop -c python -m pytest -p no:cacheprovider scripts/tests/<the test file>`. CI runs them in `nix flake check`.
+- Each loop must end by construction, also when a function it calls gives a wrong value. CI mutation testing counts a test that runs for ever as a failure.
+- Cargo.toml and Cargo.lock: you may add or remove only a dependency that the accepted design names, pinned as the design says, with a one-line reason comment above it. Any other change there is a stop-and-report.
+- The hotspots are coordinator-only (docs/agents/delegation.md § Hotspots), including `.github/workflows/`, `deny.toml` and `flake.nix`. If the ticket needs one, do not edit it: say in your report the exact change it needs.
+- proctor is public. No file holds a personal path, a person's name, a machine name or a private project name, also in tests and fixtures. The coordinator checks every change against a private denylist before the merge.
+- Write reports, commit messages and code comments in ASD-STE100 Simplified Technical English. Help text, finding messages and docs are plain English for their reader.
+"""
+verifier-notes = """
+Notes for each proctor ticket:
+- Check each acceptance criterion of the ticket against the diff and the gate output, and answer the six questions in docs/agents/delegation.md § Review. A finding against one of them is as valid as a failing test.
+- The design that the ticket names is the spec. A departure from it that the design does not record is a finding.
+- Cargo.toml and Cargo.lock: each change must add or remove a dependency that an accepted design names, pinned as the design says, with a reason comment. Any other change there is a finding.
+- No file may hold a personal path, a person's name, a machine name or a private project name.
+- For each behaviour the ticket claims, make a red proof in your proof copy: break the behaviour and see a test fail.
+"""
+
+[stacks.http]
+specialist = "proctor-specialist"
+verifier = "proctor-verifier"
+gate-timeout = 60
+agent-timeout = 120
+# The first command builds the dev shell; the second fetches the crates,
+# so no agent command timeout stops either.
+prepare = ["nix develop -c true", "nix develop -c cargo fetch --locked"]
+gates = [
+  { name = "fmt", command = "nix develop -c cargo fmt --check" },
+  { name = "clippy", command = "nix develop -c cargo clippy --all-targets -- -D warnings" },
+  # The neutrality denylist is private and not in the gate; the coordinator
+  # checks the run branch against it before the merge.
+  { name = "nextest", command = "nix develop -c cargo nextest run" },
+  # No per-ticket mutation gate (maintainer, 2026-12-11): it cost about 50
+  # minutes a ticket. The run branch is mutation-tested once, in CI, on its
+  # pull request, before the merge (docs/agents/delegation.md).
+]
+# docs/agents/delegation.md § Hotspots. Cargo.toml and Cargo.lock are not
+# listed: a ticket may add a dependency that an accepted design names
+# (the exception in that section). The verifier checks every change there.
+hotspots = [
+  "flake.nix",
+  "flake.lock",
+  "deny.toml",
+  "clippy.toml",
+  ".envrc",
+  ".github/",
+  "docs/agents/",
+  "docs/foundations.md",
+  "AGENTS.md",
+  "CLAUDE.md",
+  "LICENSE",
+  ".claude/",
+  ".opencode/",
+  ".delegate/",
+]
+specialist-notes = """
+Notes for each proctor ticket:
+- Your working directory is the run worktree. Run git there as plain `git ...`. Never run `git checkout`, `git switch` or `git commit` in another checkout.
+- Read AGENTS.md, docs/agents/delegation.md, docs/foundations.md, the design that the ticket names, and the ticket before you start. The design is the spec.
+- A behaviour change starts with a failing test. Show it red, then green, and put the red output in your report. Tests run the built `proctor` binary (assert_cmd) and check what a user or a harness sees.
+- Run only the tests that your change touches, for example `nix develop -c cargo nextest run --test hook_pre_tool`. The engine runs the full gates after you finish. Mutation testing runs once on the whole run branch, in CI, before the merge: write tests that fail when the behaviour is broken, as if every mutant will be checked.
+- Do not run `nix flake check`, `nix build`, `cargo mutants` or `scripts/mutants-in-diff`. CI runs them on the pull request of the run. `git add` each new file: CI sees only files that git tracks.
+- The design that the ticket names is the spec, and `docs/design/book-rules.md` holds what the six designs share. A `core` rule keeps its working name (for example S1 or J2) in examples and tests until it lands; the ticket that lands it gives it the next free C code in the registry (`docs/design/book-rules.md` § The codes) and uses that code in its findings.
+- Commit each green slice at once. The engine counts only committed work.
+- If you change a script under `scripts/`, change its tests under `scripts/tests/` in the same ticket, and run them: `nix develop -c python -m pytest -p no:cacheprovider scripts/tests/<the test file>`. CI runs them in `nix flake check`.
+- Each loop must end by construction, also when a function it calls gives a wrong value. CI mutation testing counts a test that runs for ever as a failure.
+- Cargo.toml and Cargo.lock: you may add or remove only a dependency that the accepted design names, pinned as the design says, with a one-line reason comment above it. Any other change there is a stop-and-report.
+- The hotspots are coordinator-only (docs/agents/delegation.md § Hotspots), including `.github/workflows/`, `deny.toml` and `flake.nix`. If the ticket needs one, do not edit it: say in your report the exact change it needs.
+- proctor is public. No file holds a personal path, a person's name, a machine name or a private project name, also in tests and fixtures. The coordinator checks every change against a private denylist before the merge.
+- Write reports, commit messages and code comments in ASD-STE100 Simplified Technical English. Help text, finding messages and docs are plain English for their reader.
+"""
+verifier-notes = """
+Notes for each proctor ticket:
+- Check each acceptance criterion of the ticket against the diff and the gate output, and answer the six questions in docs/agents/delegation.md § Review. A finding against one of them is as valid as a failing test.
+- The design that the ticket names is the spec. A departure from it that the design does not record is a finding.
+- Cargo.toml and Cargo.lock: each change must add or remove a dependency that an accepted design names, pinned as the design says, with a reason comment. Any other change there is a finding.
+- No file may hold a personal path, a person's name, a machine name or a private project name.
+- For each behaviour the ticket claims, make a red proof in your proof copy: break the behaviour and see a test fail.
+"""
+
+[stacks.domain-model]
+specialist = "proctor-specialist"
+verifier = "proctor-verifier"
+gate-timeout = 60
+agent-timeout = 120
+# The first command builds the dev shell; the second fetches the crates,
+# so no agent command timeout stops either.
+prepare = ["nix develop -c true", "nix develop -c cargo fetch --locked"]
+gates = [
+  { name = "fmt", command = "nix develop -c cargo fmt --check" },
+  { name = "clippy", command = "nix develop -c cargo clippy --all-targets -- -D warnings" },
+  # The neutrality denylist is private and not in the gate; the coordinator
+  # checks the run branch against it before the merge.
+  { name = "nextest", command = "nix develop -c cargo nextest run" },
+  # No per-ticket mutation gate (maintainer, 2026-12-11): it cost about 50
+  # minutes a ticket. The run branch is mutation-tested once, in CI, on its
+  # pull request, before the merge (docs/agents/delegation.md).
+]
+# docs/agents/delegation.md § Hotspots. Cargo.toml and Cargo.lock are not
+# listed: a ticket may add a dependency that an accepted design names
+# (the exception in that section). The verifier checks every change there.
+hotspots = [
+  "flake.nix",
+  "flake.lock",
+  "deny.toml",
+  "clippy.toml",
+  ".envrc",
+  ".github/",
+  "docs/agents/",
+  "docs/foundations.md",
+  "AGENTS.md",
+  "CLAUDE.md",
+  "LICENSE",
+  ".claude/",
+  ".opencode/",
+  ".delegate/",
+]
+specialist-notes = """
+Notes for each proctor ticket:
+- Your working directory is the run worktree. Run git there as plain `git ...`. Never run `git checkout`, `git switch` or `git commit` in another checkout.
+- Read AGENTS.md, docs/agents/delegation.md, docs/foundations.md, the design that the ticket names, and the ticket before you start. The design is the spec.
+- A behaviour change starts with a failing test. Show it red, then green, and put the red output in your report. Tests run the built `proctor` binary (assert_cmd) and check what a user or a harness sees.
+- Run only the tests that your change touches, for example `nix develop -c cargo nextest run --test hook_pre_tool`. The engine runs the full gates after you finish. Mutation testing runs once on the whole run branch, in CI, before the merge: write tests that fail when the behaviour is broken, as if every mutant will be checked.
+- Do not run `nix flake check`, `nix build`, `cargo mutants` or `scripts/mutants-in-diff`. CI runs them on the pull request of the run. `git add` each new file: CI sees only files that git tracks.
+- The design that the ticket names is the spec, and `docs/design/book-rules.md` holds what the six designs share. A `core` rule keeps its working name (for example S1 or J2) in examples and tests until it lands; the ticket that lands it gives it the next free C code in the registry (`docs/design/book-rules.md` § The codes) and uses that code in its findings.
+- Commit each green slice at once. The engine counts only committed work.
+- If you change a script under `scripts/`, change its tests under `scripts/tests/` in the same ticket, and run them: `nix develop -c python -m pytest -p no:cacheprovider scripts/tests/<the test file>`. CI runs them in `nix flake check`.
+- Each loop must end by construction, also when a function it calls gives a wrong value. CI mutation testing counts a test that runs for ever as a failure.
+- Cargo.toml and Cargo.lock: you may add or remove only a dependency that the accepted design names, pinned as the design says, with a one-line reason comment above it. Any other change there is a stop-and-report.
+- The hotspots are coordinator-only (docs/agents/delegation.md § Hotspots), including `.github/workflows/`, `deny.toml` and `flake.nix`. If the ticket needs one, do not edit it: say in your report the exact change it needs.
+- proctor is public. No file holds a personal path, a person's name, a machine name or a private project name, also in tests and fixtures. The coordinator checks every change against a private denylist before the merge.
+- Write reports, commit messages and code comments in ASD-STE100 Simplified Technical English. Help text, finding messages and docs are plain English for their reader.
+"""
+verifier-notes = """
+Notes for each proctor ticket:
+- Check each acceptance criterion of the ticket against the diff and the gate output, and answer the six questions in docs/agents/delegation.md § Review. A finding against one of them is as valid as a failing test.
+- The design that the ticket names is the spec. A departure from it that the design does not record is a finding.
+- Cargo.toml and Cargo.lock: each change must add or remove a dependency that an accepted design names, pinned as the design says, with a reason comment. Any other change there is a finding.
+- No file may hold a personal path, a person's name, a machine name or a private project name.
+- For each behaviour the ticket claims, make a red proof in your proof copy: break the behaviour and see a test fail.
+"""
+
+[stacks.complexity]
+specialist = "proctor-specialist"
+verifier = "proctor-verifier"
+gate-timeout = 60
+agent-timeout = 120
+# The first command builds the dev shell; the second fetches the crates,
+# so no agent command timeout stops either.
+prepare = ["nix develop -c true", "nix develop -c cargo fetch --locked"]
+gates = [
+  { name = "fmt", command = "nix develop -c cargo fmt --check" },
+  { name = "clippy", command = "nix develop -c cargo clippy --all-targets -- -D warnings" },
+  # The neutrality denylist is private and not in the gate; the coordinator
+  # checks the run branch against it before the merge.
+  { name = "nextest", command = "nix develop -c cargo nextest run" },
+  # No per-ticket mutation gate (maintainer, 2026-12-11): it cost about 50
+  # minutes a ticket. The run branch is mutation-tested once, in CI, on its
+  # pull request, before the merge (docs/agents/delegation.md).
+]
+# docs/agents/delegation.md § Hotspots. Cargo.toml and Cargo.lock are not
+# listed: a ticket may add a dependency that an accepted design names
+# (the exception in that section). The verifier checks every change there.
+hotspots = [
+  "flake.nix",
+  "flake.lock",
+  "deny.toml",
+  "clippy.toml",
+  ".envrc",
+  ".github/",
+  "docs/agents/",
+  "docs/foundations.md",
+  "AGENTS.md",
+  "CLAUDE.md",
+  "LICENSE",
+  ".claude/",
+  ".opencode/",
+  ".delegate/",
+]
+specialist-notes = """
+Notes for each proctor ticket:
+- Your working directory is the run worktree. Run git there as plain `git ...`. Never run `git checkout`, `git switch` or `git commit` in another checkout.
+- Read AGENTS.md, docs/agents/delegation.md, docs/foundations.md, the design that the ticket names, and the ticket before you start. The design is the spec.
+- A behaviour change starts with a failing test. Show it red, then green, and put the red output in your report. Tests run the built `proctor` binary (assert_cmd) and check what a user or a harness sees.
+- Run only the tests that your change touches, for example `nix develop -c cargo nextest run --test hook_pre_tool`. The engine runs the full gates after you finish. Mutation testing runs once on the whole run branch, in CI, before the merge: write tests that fail when the behaviour is broken, as if every mutant will be checked.
+- Do not run `nix flake check`, `nix build`, `cargo mutants` or `scripts/mutants-in-diff`. CI runs them on the pull request of the run. `git add` each new file: CI sees only files that git tracks.
+- The design that the ticket names is the spec, and `docs/design/book-rules.md` holds what the six designs share. A `core` rule keeps its working name (for example S1 or J2) in examples and tests until it lands; the ticket that lands it gives it the next free C code in the registry (`docs/design/book-rules.md` § The codes) and uses that code in its findings.
+- Commit each green slice at once. The engine counts only committed work.
+- If you change a script under `scripts/`, change its tests under `scripts/tests/` in the same ticket, and run them: `nix develop -c python -m pytest -p no:cacheprovider scripts/tests/<the test file>`. CI runs them in `nix flake check`.
+- Each loop must end by construction, also when a function it calls gives a wrong value. CI mutation testing counts a test that runs for ever as a failure.
+- Cargo.toml and Cargo.lock: you may add or remove only a dependency that the accepted design names, pinned as the design says, with a one-line reason comment above it. Any other change there is a stop-and-report.
+- The hotspots are coordinator-only (docs/agents/delegation.md § Hotspots), including `.github/workflows/`, `deny.toml` and `flake.nix`. If the ticket needs one, do not edit it: say in your report the exact change it needs.
+- proctor is public. No file holds a personal path, a person's name, a machine name or a private project name, also in tests and fixtures. The coordinator checks every change against a private denylist before the merge.
+- Write reports, commit messages and code comments in ASD-STE100 Simplified Technical English. Help text, finding messages and docs are plain English for their reader.
+"""
+verifier-notes = """
+Notes for each proctor ticket:
+- Check each acceptance criterion of the ticket against the diff and the gate output, and answer the six questions in docs/agents/delegation.md § Review. A finding against one of them is as valid as a failing test.
+- The design that the ticket names is the spec. A departure from it that the design does not record is a finding.
+- Cargo.toml and Cargo.lock: each change must add or remove a dependency that an accepted design names, pinned as the design says, with a reason comment. Any other change there is a finding.
+- No file may hold a personal path, a person's name, a machine name or a private project name.
+- For each behaviour the ticket claims, make a red proof in your proof copy: break the behaviour and see a test fail.
+"""
+
+[[tickets]]
+id = "issue-107"
+text-file = "run-13/issue-107.md"
+stack = "csharp"
+blocked-by = []
+
+[[tickets]]
+id = "issue-108"
+text-file = "run-13/issue-108.md"
+stack = "csharp"
+blocked-by = []
+
+[[tickets]]
+id = "issue-109"
+text-file = "run-13/issue-109.md"
+stack = "csharp"
+blocked-by = []
+
+[[tickets]]
+id = "issue-110"
+text-file = "run-13/issue-110.md"
+stack = "typescript"
+blocked-by = []
+
+[[tickets]]
+id = "issue-111"
+text-file = "run-13/issue-111.md"
+stack = "typescript"
+blocked-by = []
+
+[[tickets]]
+id = "issue-112"
+text-file = "run-13/issue-112.md"
+stack = "typescript"
+blocked-by = []
+
+[[tickets]]
+id = "issue-113"
+text-file = "run-13/issue-113.md"
+stack = "rust"
+blocked-by = []
+
+[[tickets]]
+id = "issue-114"
+text-file = "run-13/issue-114.md"
+stack = "values"
+blocked-by = []
+# A stronger tier: an engine piece that the later tickets build on.
+tier = "strong"
+
+[[tickets]]
+id = "issue-115"
+text-file = "run-13/issue-115.md"
+stack = "values"
+blocked-by = ["issue-114"]
+
+[[tickets]]
+id = "issue-116"
+text-file = "run-13/issue-116.md"
+stack = "values"
+blocked-by = ["issue-115"]
+
+[[tickets]]
+id = "issue-117"
+text-file = "run-13/issue-117.md"
+stack = "values"
+blocked-by = []
+
+[[tickets]]
+id = "issue-118"
+text-file = "run-13/issue-118.md"
+stack = "values"
+blocked-by = []
+
+[[tickets]]
+id = "issue-119"
+text-file = "run-13/issue-119.md"
+stack = "values"
+blocked-by = []
+
+[[tickets]]
+id = "issue-120"
+text-file = "run-13/issue-120.md"
+stack = "database"
+blocked-by = []
+# A stronger tier: an engine piece that the later tickets build on.
+tier = "strong"
+
+[[tickets]]
+id = "issue-121"
+text-file = "run-13/issue-121.md"
+stack = "database"
+blocked-by = ["issue-120"]
+# A stronger tier: an engine piece that the later tickets build on.
+tier = "strong"
+
+[[tickets]]
+id = "issue-122"
+text-file = "run-13/issue-122.md"
+stack = "database"
+blocked-by = ["issue-120", "issue-121"]
+
+[[tickets]]
+id = "issue-123"
+text-file = "run-13/issue-123.md"
+stack = "database"
+blocked-by = ["issue-120", "issue-121", "issue-122"]
+
+[[tickets]]
+id = "issue-124"
+text-file = "run-13/issue-124.md"
+stack = "database"
+blocked-by = ["issue-123"]
+
+[[tickets]]
+id = "issue-126"
+text-file = "run-13/issue-126.md"
+stack = "http"
+blocked-by = []
+
+[[tickets]]
+id = "issue-127"
+text-file = "run-13/issue-127.md"
+stack = "domain-model"
+blocked-by = []
+# A stronger tier: an engine piece that the later tickets build on.
+tier = "strong"
+
+[[tickets]]
+id = "issue-128"
+text-file = "run-13/issue-128.md"
+stack = "domain-model"
+blocked-by = ["issue-127"]
+
+[[tickets]]
+id = "issue-129"
+text-file = "run-13/issue-129.md"
+stack = "complexity"
+blocked-by = []
+# A stronger tier: an engine piece that the later tickets build on.
+tier = "strong"
+
+[[tickets]]
+id = "issue-130"
+text-file = "run-13/issue-130.md"
+stack = "complexity"
+blocked-by = ["issue-129"]
+
+[[tickets]]
+id = "issue-131"
+text-file = "run-13/issue-131.md"
+stack = "complexity"
+blocked-by = ["issue-129"]

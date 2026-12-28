@@ -103,7 +103,7 @@ A Rust name counts as a method, as a plain function, and after its crate's path,
 A **repository field** is declared in the file, outside any function, with a type whose name is a repository's:
 
 - Java: a field (`private final OrderRepository orders;`).
-- C#: a field or a property, or a parameter of a primary constructor (`class OrderService(IOrderRepository orders)`).
+- C#: a field or a property, or a parameter of a class's primary constructor (`class OrderService(IOrderRepository orders)`). A record's or a struct's primary constructor doesn't count: a service that holds a repository is a class.
 - TypeScript and TSX: a class property, or a constructor parameter with `private`, `protected`, `public` or `readonly` (NestJS's `@InjectRepository(Order) private orders: Repository<Order>`).
 
 **A repository's type name** is `<Prefix>Repository`, `<Prefix>Repo` or `<Prefix>Dao`, where the prefix is at least one letter (`OrderRepository`, `IOrderRepository`, `OrderDao`), or `Repository<…>` and `IRepository<…>` with a type argument (TypeORM, the generic repository of .NET). A bare `Repository`, as git2, JGit and many domain models name a git or code-hosting repository, doesn't count.
@@ -155,7 +155,7 @@ A read inside a lambda inside a loop body still counts: `orderRepository.findByI
 **Not flagged:**
 
 - **A page read.** The loop that reads a page at a time is the right way to walk a large table. A read is a page read when its chain holds text with `OFFSET`, `FETCH NEXT`, or `LIMIT` followed by a parameter (`LIMIT ?`, `LIMIT $2`, `LIMIT :size`, `LIMIT @size`; a `LIMIT 1` is one row and doesn't count); when its chain holds `setFirstResult(..)` (JPA), `Skip(..)` (C#), `.skip(..)` (a TypeORM query builder) or `.offset(..)` (Diesel); when an argument is a call of `PageRequest.of(..)` (Spring Data); or when an argument is an object written in place with a `skip` or `offset` key (Prisma, TypeORM, Sequelize). The text of the read's chain counts; text given in an earlier statement, as JDBC's `prepareStatement`, isn't seen.
-- **A Mockito stub:** a read that is the argument of `when(..)` or `given(..)`. It sets up a fake; it reads nothing.
+- **A Mockito stub:** a read that is the argument of `when(..)` or `given(..)`. It sets up a fake; it reads nothing. This holds in Java (Mockito) and in TypeScript and TSX (ts-mockito, which has the same `when(..)`). C# has no Mockito, and its mock libraries take a lambda (`Setup(r => r.FindById(1))`), which no D1 shape counts, so the C# pattern has no stub exclusion.
 - **A write.** An `INSERT` or `UPDATE` per row is also a round trip per row, but the books' rule is about reads ("never do repeated queries on the same table to get multiple rows"), and a write per row is often the only way to give each row its own values. The read text above sorts the two, also for Cypher writes that start with `MATCH` and SQL writes that start with `WITH`. A batch write (`UNWIND` in Cypher, a multi-row `INSERT` in SQL) is a different question.
 
 **False alarms, named, each with its answer:**
@@ -193,6 +193,82 @@ A read inside a lambda inside a loop body still counts: `orderRepository.findByI
 - Message: "this database read runs once for each pass of the loop". Fix: "load the rows for every pass with one query before the loop".
 - Agent message: "this database read runs once for each pass of the loop, so N items cost N round trips". Agent fix: "load the rows for every pass with one query before the loop, such as `WHERE id IN (..)`, and look each one up in memory; if this is a page loop, a retry or a loop over a short fixed list, say so in your report".
 
+### Cost on a large Java file
+
+On pull request #134, the speed guard showed that D1 took 180 ms on Linux against a median of 43.5 ms (limit: 4 medians). #131 cut `READ_SHAPE_REPEATS` from 10 to 5 to keep it inside. Ticket #137 measured where the time goes, so that a later ticket can take the repeats back to 10. It changed no rule and no test.
+
+**How it was measured.** The large Java file of the speed guard, written out at 5, 10 and 20 repeats. An Apple-silicon laptop with 10 cores, macOS, at background priority, load average 10 to 18, so wall times moved by a factor of 2 between runs. The tables use CPU time (user plus system) of the process, which moved by about 5%, from the median of 3 to 5 runs. "Release" is `cargo build --release`; "debug" is the build that the speed guard runs. For the ablations, a throw-away test (not committed) read D1's Java YAML from a file and timed one `Pattern::find` on the file, as the median of 3 rounds (release) or 2 rounds (debug), with the process start and the file read taken out. The ablation copies were never committed. All times are for the Java rule only, with no other rule on.
+
+**The ratio that the guard checks**, D1 against the median of the 22 Java rules in the same session, on the debug build (the guard's build; on this machine its wall ratio at 5 repeats, 4.3, is near the 4.1 of #134):
+
+| Repeats | File | Median rule, CPU | D1, CPU | D1 ÷ median, CPU (wall) | D1 with the change below, CPU | ÷ median, CPU (wall) |
+|---|---|---|---|---|---|---|
+| 5 | 231 KB | 0.73 s | 2.67 s | 3.64 (4.29) | 1.85 s | 2.53 (3.31) |
+| 10 | 248 KB | 0.80 s | 2.90 s | 3.65 (3.96) | 2.10 s | 2.64 (3.00) |
+| 20 | 283 KB | 0.94 s | 3.83 s | 4.08 (3.54) | 2.65 s | 2.83 (2.68) |
+
+On the release build the ratio is lower, because the fixed cost of a run is a larger part of it: D1 is 1.95, 2.01 and 2.09 times the median (CPU) at 5, 10 and 20 repeats, and 1.52, 1.71 and 1.76 with the change below.
+
+**Scaling.** CPU time of one `find` on the release build, in ms. The floor is the same run with D1's rule, its uses and its names switched off, that is the parse and the walk of the tree. D1's own part is D1 minus the floor.
+
+| File | D1 | Floor | D1's own part |
+|---|---|---|---|
+| Guard file, 5 repeats, 231 KB | 232 | 100 | 132 |
+| 10 repeats, 248 KB | 275 | 107 | 168 |
+| 20 repeats, 283 KB | 329 | 122 | 207 |
+| 5 repeats, other units cut to 136 KB | 135 | 58 | 77 |
+| 5 repeats, other units doubled, 420 KB | 442 | 205 | 237 |
+| 5 repeats, other units ×3.5, 800 KB | 827 | 356 | 471 |
+| D1's units only, 111 KB | 222 | 61 | 161 |
+| the same, padded with other code to 200 KB | 294 | 96 | 197 |
+| the same, padded to 400 KB | 427 | 168 | 259 |
+| the same, padded to 800 KB | 669 | 307 | 362 |
+
+D1's own part grows in a straight line with the size of the file: 0.56 to 0.59 ms for each KB of the guard file at 5 repeats, 0.29 ms for each KB of plain code added to D1's units. It does not grow faster than the file. Each repeat adds 3 to 5 ms, so the repeats are not what makes D1 slow: about 110 ms of D1's 168 ms at 10 repeats is paid for the size of the file, whatever it holds.
+
+**Ablation**, one change at a time, on the 10-repeat file (248 KB). CPU time of one `find`, in ms. A change that alters the findings has its count beside it.
+
+| Change | Release | Debug |
+|---|---|---|
+| none (25 findings) | 278 | 2511 |
+| floor: parse and walk only | 117 | 842 |
+| `rule` and `uses` off, `names` on | 161 | 1193 |
+| `rule` off, `uses` and `names` on | 223 | 1886 |
+| `uses` off, `rule` and `names` on | 216 | 2006 |
+| `names` off | 249 | 2155 |
+| all four import gates always match | 284 | 2547 |
+| each one of the four gates alone | 266 to 284 | not measured |
+| `in-a-loop` never matches (0 findings) | 261 | 2505 |
+| `in-a-loop` always matches (138 findings) | 285 | 2577 |
+| `in-a-library-read-chain` never matches | 268 | 2597 |
+| the receiver check before `in-a-loop` (approximation in the YAML) | 256 | 2434 |
+| `uses` off, and `rule` has `read-name` before `inside` (compare `uses` off, above) | 190 | 1669 |
+| `rule` off, and `uses` has `read-method` before `inside` (compare `rule` off, above) | 171 | 1335 |
+| both orders changed (25 findings, the same ones) | 203 | 1760 |
+
+The probes for the cause, in the same units, each on top of the floor of the run: the rule `kind: identifier` alone adds 1 ms (release) and 66 ms (debug); with `inside: { field: name, kind: method_invocation }` it adds 31 and 478; with the `read-name` regex in its place it adds 1 and 76.
+
+**The cause.** Both of the two suspects are wrong. The four import gates cost nothing that the noise shows: a gate runs only on a call that has already passed the shape check, which is a handful of calls. The `in-a-loop` climb costs nothing either: removing it, or making it always true, leaves the time where it was. The receiver check is within the noise too (-3% in debug).
+
+What costs is the order of the first checks in `rule` and in `imported.uses` of `java.yml`. Both start with `kind: identifier`, and then `inside: { field: name, kind: method_invocation }`, and only then the check of the name (`read-name`, `read-method`). ast-grep runs an `all` in the order that it is written, and it has no cost model. So `inside` runs on every identifier of the file, and an identifier is most of the nodes, while the cheap check of the text of the name would have thrown out about all of them first. In debug, `kind: identifier` alone costs 66 ms over the floor and `inside` after it costs 412 ms more, where the regex on the name costs 10 ms more. The change takes 337 of the 813 ms that `rule` adds, and 551 of the 693 ms that `uses` adds. The comment above `rule` ("the cheap checks come first") is wrong about `inside`. The third pass over every identifier is `imported.names`, which costs 350 ms in debug; it is also an `inside` on every identifier, and it is not changed by the proposal. We believe that the lookup of the parent node is the expensive step. This ticket did not test that.
+
+**Where it is.** In D1's own rule files, not in the engine. The engine does what the YAML says. The C# rule (`inside` before `read-name`, and `uses` with `inside` before `read-method`) and the TypeScript `uses` (`inside` before `read-method`) have the same order, by reading the YAML; only Java was measured. The TypeScript `rule` and the Rust rule already put `read-name` first. No rule other than D1 was measured. The `names` pass is in the engine (`Pattern::find` in `src/pattern.rs`), so every pattern with an `imported` block pays it: D1 and `no-sleep-to-wait` in TypeScript.
+
+**The change that is proposed.** In `java.yml`, move `- matches: read-name` to the line after `- kind: identifier` in `rule`, and `- matches: read-method` to the line after `- kind: identifier` in the first alternative of `imported.uses`. Do the same in `csharp.yml` (`rule` and `uses`) and `typescript.yml` (`uses`), and correct the comment. An `all` is a conjunction, so no finding changes. This was checked on the Java file: `proctor check` gives the same 25 findings byte for byte at 5, 10 and 20 repeats and on a file of D1's units only; and `tests/no_query_in_loop.rs`, `tests/import_gates.rs` and `tests/rule_examples.rs` pass (53 tests). The change takes D1's own part from 1670 ms to 920 ms in debug (-45%) and from 161 ms to 86 ms in release (-47%). The whole run falls by 28% in debug, because the floor stays. With it, D1 at 10 repeats is 3.0 times the median (wall; 2.6 by CPU time) on this machine, where D1 at 5 repeats today is 4.3 (3.6). A ticket that applies it should take `READ_SHAPE_REPEATS` back to 10 only if the speed guard on CI agrees. A second step, if it is ever needed, is the `names` pass: collect the names only when a use candidate exists, or from the field declarations only. It is a change to `src/pattern.rs`, and the measurements here do not show that it is needed.
+
+**After the change (ticket #138).** The change is applied as proposed: `read-name` or `read-method` now comes right after `kind: identifier` in `rule` and `uses` of `java.yml` and `csharp.yml`, and in `uses` of `typescript.yml`. No `rule.rs` and no engine file changed. `READ_SHAPE_REPEATS` is back at 10, and `LIMIT_IN_MEDIANS` and `RUN_LIMIT` are as they were. `tests/no_query_in_loop.rs`, `tests/import_gates.rs` and `tests/rule_examples.rs` (53 tests) and the speed guard pass with no edit. The guard measures wall time on the debug build, with the large Java file at 10 repeats, on the same laptop as above, at background priority, load average 6 to 7. Five runs of the guard, D1 against the median of the Java rules in the same session:
+
+| Run | D1 | Median rule | D1 ÷ median |
+|---|---|---|---|
+| 1 | 2.64 s | 1.13 s | 2.34 |
+| 2 | 2.67 s | 1.05 s | 2.55 |
+| 3 | 2.73 s | 1.09 s | 2.51 |
+| 4 | 2.86 s | 1.10 s | 2.59 |
+| 5 | 2.68 s | 1.07 s | 2.50 |
+| median | 2.68 s | 1.09 s | 2.50 |
+
+The limit is 4. At 10 repeats D1 was 3.0 times the median (wall) with the change in the table above, and 3.96 before it. The ratio here is a little lower than that 3.0 because the guard takes the median over every Java rule, and the load of the machine was lower. The `names` pass of the engine is not changed: the ratio shows that it is not needed.
+
 ## D2 `no-sql-string-concatenation`
 
 **The rule in one line:** the query text of a database call is built from a value. Recommended level: `flagged`. Pack: `database`, edition 2. Languages: Java, TypeScript, TSX, C# and Rust.
@@ -221,6 +297,7 @@ A finding starts at the start of the built text, and its fingerprint holds that 
 - **A C# constant in PascalCase,** such as `" WHERE status = " + Status.Active`. The answer is a parameter, which costs nothing here, or an `allow`.
 - **A Cypher path bound built from a number,** such as `"…*1.." + depth + "]…"`. From general knowledge, Cypher doesn't take a parameter as a path bound. The answer is an `allow` that says the value is a whole number.
 - **Test code that writes a test value into the text.** It isn't a risk, but it's the same code the rule exists for, and the fix is cheap. The answer is the fix. 7 cases on the monorepo, all of them in test code.
+- **A format string that mixes a name and a constant,** such as `String.format("SELECT * FROM %s WHERE n = %d", table, MAX_ROWS)`. The rule judges a format string as a whole, not each placeholder with its argument: it is not a finding when each placeholder is straight after `FROM`, `JOIN`, `INTO`, `UPDATE` or `TABLE`, or when no argument is a variable, and any other mix is a finding. The answer is to write the constant into the text, or an `allow`.
 
 **Missed, by design:**
 
@@ -229,6 +306,7 @@ A finding starts at the start of the built text, and its fingerprint holds that 
 - **Text whose first part isn't a literal,** such as `columns + " FROM t"`.
 - **Rust's `+`** (`"SELECT …".to_owned() + &id`), which is rare; a library not on the list; an import the gate doesn't see.
 - **A text call inside a Rust macro call** (limits, flags and sleeps, "One miss that applies to every rule").
+- **A locale form,** `String.format(Locale.ROOT, "SELECT …", ..)`, where the literal is not the first argument, and ADO.NET's object initializer, `new SqlCommand { CommandText = "…" + id }`, which is not `<x>.CommandText = ..`.
 
 **Existing linters** (from general knowledge): SpotBugs (`SQL_NONCONSTANT_STRING_PASSED_TO_EXECUTE`, `SQL_PREPARED_STATEMENT_GENERATED_FROM_NONCONSTANT_STRING`) and Error Prone in Java; Roslyn's CA2100 and EF Core's EF1002 in C#; Sonar's S2077 and S3649; Semgrep; `eslint-plugin-security` in TypeScript; ruff's S608 and Bandit's B608 in Python. Clippy has none. Each covers one language, and most need a build or bytecode. D2 covers four languages from the source alone, and a repository that already runs one of these can leave D2 off.
 
@@ -264,6 +342,7 @@ A literal that holds `shortestPath(` or `allShortestPaths(` isn't flagged at all
 - **Exploration in tests, notebooks and scripts.** Gosnell: "For developmental purposes, the ability to explore and discover makes sense." The answer is an `allow`, or `check.exclude` for a folder of scripts.
 - **A Cypher path written as test data,** in a string of the test code of a tool like proctor itself. The answer is an `allow`, or test data read from a file the repository excludes.
 - **Text that looks like a Cypher path and isn't one,** such as a diagram in a help string. The answer is an `allow`.
+- **A C# or Rust interpolation with a format specifier in the range,** such as `*1..{depth:N}`. The rule can't tell `{depth:N}` from a property map, `{since: 2020}`: both are a brace, a name and a colon. The answer is to format the number before it goes into the text, or an `allow`.
 
 **Missed, by design:**
 
@@ -308,7 +387,7 @@ database (edition 3): code that reads or writes a SQL or graph database
 
 Through the built binary, as the other rules are tested:
 
-1. **The example test passes** for each rule in each of its languages. Each form that this design lists in its tables or text has a marked line in `bad`, and so does each name on the list: the `bad` file of each language holds one marked line for each read call (D1) or text call (D2) of each library, with its import. So the example test fails for any name the YAML loses. The report shows one red run for each mark in each language, and one for each form of the D1 loop table, D2's build table and D3's shape table, not one per name.
+1. **The example test passes** for each rule in each of its languages. Each form that this design lists in its tables or text has a marked line in `bad`, and so does each name on the list: the `bad` file of each language holds one marked line for each read call (D1) or text call (D2) of each library, with its import. So the example test fails for any name the YAML loses. A Java text block cannot carry a marker, because its opening line ends with `"""`, so the text block forms (`.formatted` and `+`) are proved through the binary instead, with the line and column of the finding. The report shows one red run for each mark in each language, and one for each form of the D1 loop table, D2's build table and D3's shape table, not one per name.
 2. **D1's near misses** in `good`: a read in a loop's header (the iterable of an enhanced `for`, a `for…of` over an awaited query, a `while` condition); a prepare call in a loop whose run call is outside it; a write in a loop (`INSERT`, `executeUpdate`, `save`), a Cypher `MATCH … SET` and a SQL `WITH … DELETE`; a `SELECT … FOR UPDATE` in the `bad` file, as a read; each page form; a Mockito `when(repo.findById(..))`; `Optional.map(..)` with a repository read in it; a read call in a file that doesn't import the library (`findMany` with no Prisma, `fetch_one` with no sqlx); `Object.groupBy(..)` in a file that imports Prisma; `AtomicUsize::load(Ordering::SeqCst)` in a file that uses Diesel; a call on a field of type `Repository` (bare), on a local of type `OrderRepository`, and of `getReferenceById`; a Rust `repo.find_commit(..)` in a loop; a `SELECT … FOR NO KEY UPDATE` in the `bad` file, as a read; `MATCH(n:Person)` and `(SELECT …)` in the `bad` file, as read texts; a Java method reference `orders::findById` in a stream `map` in the `bad` file; a read before the loop and its result used inside it. The `bad` files add a read inside a lambda inside a loop, a method reference in a stream `map`, a chain over many lines, and the two-statement JDBC, ADO.NET and rusqlite forms.
 3. **D2's near misses** in `good`: a literal; a text block with no `.formatted`; text joined from constants in capitals; a name after `FROM`, `JOIN`, `INTO`, `UPDATE` and `TABLE`; a `sql` tagged template; C#'s `FromSql($"…")` and `ExecuteSqlInterpolated`; Rust's `sqlx::query!`; `logger.info("Select " + name)`; `executor.execute(task)`, `` child_process.exec(`create-react-app ${name}`) ``, `Task.Run(..)` and `cache.update("Updated " + key)`; a `@Query` annotation that joins constants; a text built in a variable (missed by design, so a change that starts flagging it is noticed). The `bad` files add `` String.raw`SELECT … ${id}` ``, `EXEC` and `EXECUTE`.
 4. **D3's near misses** in `good`: each "Not flagged" row of its table; a bounded path inside a text block; a path inside `shortestPath(..)`; `[*1..$depth]`; the regex `"(\\d+)-[*+]"`.
@@ -316,7 +395,7 @@ Through the built binary, as the other rules are tested:
 6. **One finding for one read.** In a loop, `sqlx::query("SELECT …").fetch_one(&pool)`, `em.createQuery("SELECT …").getResultList()` and the two-statement JDBC form each give one D1 finding, at the read.
 7. **The pack.** `proctor explain database` lists D1, D2 and D3 with their recommended levels and editions. `proctor explain no-query-in-loop` prints `pack: database (edition 1); recommended level: flagged`, and ends with the shared section on the import gates, as does `proctor explain no-sql-string-concatenation`. `proctor packs` prints the `database` block in the order the packs were added, and its snapshot changes with the ticket that creates the pack. The editions test passes with `database` at 1, 2 and 3. `registry_problems` passes with the shared files in D1's folder.
 8. **One list** (ticket 4, the second user of the shared file). A test removes one library from the shared file and sees both D1's and D2's examples fail. Ticket 2, which has no user yet, proves the merge with a unit test instead.
-9. **proctor's own code** passes all three. proctor holds no database code, and D1 has no mark 3 in Rust, so its test git repositories (`repo.read(..)` in a loop) aren't reads. D3 reads Rust strings too: a proctor test that needs an unbounded Cypher path as data either reads it from the excluded examples folder or holds an `allow` with the reason, and the D3 ticket says which.
+9. **proctor's own code** passes all three. proctor holds no database code, and D1 has no mark 3 in Rust, so its test git repositories (`repo.read(..)` in a loop) aren't reads. D3 reads Rust strings too: a proctor test that needs an unbounded Cypher path as data either reads it from the excluded examples folder or holds an `allow` with the reason, and the D3 ticket says which. The D3 ticket (#124) took a third way: the tests and the speed guard make each path at run time from two literals, a prefix and a range, so no literal of proctor's own code holds a whole path, and the paths that are written whole are in the examples folder.
 
 The speed guard (`tests/rule_speed.rs`) reads the registry, so it covers the three rules with no edit. D3 runs a regex on every string literal, so the speed guard is the check that it stays cheap.
 

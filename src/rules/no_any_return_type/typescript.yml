@@ -1,0 +1,58 @@
+# C12 no-any-return-type, in TypeScript and TSX: a function whose written return type is `any` or
+# `Promise<any>`. TypeScript and TSX read this one file: the grammars give the same node kinds for
+# what it matches. The words of a finding are in rule.rs. The examples are the tests.
+#
+# A function type (`() => any`) is a `function_type`, which no rule below names, so it is never
+# matched. A function with no written return type has no `return_type` field.
+#
+# The finding starts at the name of a declaration, a method or a signature, so a decorator or a
+# modifier before the name does not move it. An arrow function has no name, and a function
+# expression starts at its `function` keyword, also when it has a name: `const f = function
+# named(): any {}` is found at `function`. Design: language-rules.md, "Where the first
+# implementation differs from this text".
+#
+# The return type is a `type_annotation`. Its type is `any`, or a generic `Promise` whose one type
+# argument is `any`: `Promise<any[]>` and `Promise<Promise<any>>` have another type argument.
+utils:
+  any-type-annotation:
+    kind: type_annotation
+    has:
+      any:
+        - kind: predefined_type
+          regex: ^any$
+        - kind: generic_type
+          all:
+            - has:
+                field: name
+                kind: type_identifier
+                regex: ^Promise$
+            - has:
+                field: type_arguments
+                has:
+                  kind: predefined_type
+                  regex: ^any$
+rule:
+  any:
+    - any:
+        - kind: identifier
+        - kind: property_identifier
+        - kind: private_property_identifier
+        - kind: string
+        - kind: computed_property_name
+      inside:
+        field: name
+        any:
+          - kind: function_declaration
+          - kind: method_definition
+          - kind: function_signature
+          - kind: method_signature
+          - kind: abstract_method_signature
+        has:
+          field: return_type
+          matches: any-type-annotation
+    - any:
+        - kind: arrow_function
+        - kind: function_expression
+      has:
+        field: return_type
+        matches: any-type-annotation

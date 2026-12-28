@@ -193,6 +193,14 @@ fn notes(output: &Output) -> String {
     lines.iter().flat_map(|line| [*line, "\n"]).collect()
 }
 
+/// The note when `reviewed` is `reviewed` and a Rust file puts C14 `no-unsafe-without-safety-comment`
+/// (edition 15) and C15 `no-hardcoded-secret` (edition 16) on trial: it names those two rules.
+fn rust_trial_note(reviewed: u32) -> String {
+    format!(
+        "proctor: core is at edition 19 and you reviewed edition {reviewed}. On trial, running report-only: no-unsafe-without-safety-comment, no-hardcoded-secret, no-float-literal-equality. See its findings with `proctor check --include-report-only`, then set packs.core.reviewed = 19\n"
+    )
+}
+
 fn example(file: &str) -> String {
     fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(file)).unwrap()
 }
@@ -375,7 +383,18 @@ fn an_allow_that_names_c1_covers_c1_only() {
 
 const CATCH_ALL_IN_JAVA: &str = "class Job {\n    void run() {\n        try {\n            work();\n        } catch (Exception e) {\n            fallback();\n        }\n    }\n}\n";
 
-const TRIAL_NOTE: &str = "proctor: core is at edition 2 and you reviewed edition 1. On trial, running report-only: no-catch-all. See its findings with `proctor check --include-report-only`, then set packs.core.reviewed = 2\n";
+// A Java file puts C2 `no-wait-outside-loop` (edition 3), C3 `no-unsafe-double-checked-locking`
+// (edition 4), C4 `no-interrupt-swallow` (edition 5), C5 `no-lock-without-finally-unlock` (edition 6) and C6 `no-equals-without-hashcode` (edition 7) on trial too, with C1. A TSX file is
+// in the languages of C1 only.
+const TRIAL_NOTE: &str = "proctor: core is at edition 19 and you reviewed edition 1. On trial, running report-only: no-catch-all, no-wait-outside-loop, no-unsafe-double-checked-locking, no-interrupt-swallow, no-lock-without-finally-unlock, no-equals-without-hashcode, no-hardcoded-secret, no-return-null-collection, no-float-literal-equality, no-assertion-side-effects. See its findings with `proctor check --include-report-only`, then set packs.core.reviewed = 19\n";
+
+const TRIAL_NOTE_TSX: &str = "proctor: core is at edition 19 and you reviewed edition 1. On trial, running report-only: no-catch-all, no-object-wrapper-types, no-any-return-type, no-object-literal-assertion, no-hardcoded-secret, no-return-null-collection, no-float-literal-equality. See its findings with `proctor check --include-report-only`, then set packs.core.reviewed = 19\n";
+
+/// The note of a repository that reviewed edition 2: C1 has left the note, and C2 to C6 are on trial.
+const TRIAL_NOTE_AT_2: &str = "proctor: core is at edition 19 and you reviewed edition 2. On trial, running report-only: no-wait-outside-loop, no-unsafe-double-checked-locking, no-interrupt-swallow, no-lock-without-finally-unlock, no-equals-without-hashcode, no-hardcoded-secret, no-return-null-collection, no-float-literal-equality, no-assertion-side-effects. See its findings with `proctor check --include-report-only`, then set packs.core.reviewed = 19\n";
+
+/// The note of a repository that reviewed edition 1, and where the `[rules]` table names C1.
+const TRIAL_NOTE_WITHOUT_C1: &str = "proctor: core is at edition 19 and you reviewed edition 1. On trial, running report-only: no-wait-outside-loop, no-unsafe-double-checked-locking, no-interrupt-swallow, no-lock-without-finally-unlock, no-equals-without-hashcode, no-hardcoded-secret, no-return-null-collection, no-float-literal-equality, no-assertion-side-effects. See its findings with `proctor check --include-report-only`, then set packs.core.reviewed = 19\n";
 
 #[test]
 fn with_core_reviewed_at_1_a_catch_all_is_not_printed_is_in_the_log_and_exits_0() {
@@ -442,7 +461,8 @@ fn with_core_reviewed_at_2_the_note_no_longer_names_the_rule() {
 
     assert_eq!(output.status.code(), Some(0));
     assert_eq!(stdout(&output), "");
-    assert_eq!(notes(&output), "");
+    // Editions 3 to 7 hold C2 to C6, so the note stays, and it names them alone.
+    assert_eq!(notes(&output), TRIAL_NOTE_AT_2);
 }
 
 #[test]
@@ -474,7 +494,7 @@ fn a_rules_line_beats_the_trial_and_the_note_stops_listing_the_rule() {
         stdout(&output),
         concise_at("required", "src/Job.java", &[(5, 11)])
     );
-    assert_eq!(notes(&output), "");
+    assert_eq!(notes(&output), TRIAL_NOTE_WITHOUT_C1);
 }
 
 #[test]
@@ -486,7 +506,7 @@ fn a_rules_line_of_off_turns_the_rule_off_and_the_note_stops_listing_the_rule() 
 
     assert_eq!(output.status.code(), Some(0));
     assert_eq!(stdout(&output), "");
-    assert_eq!(notes(&output), "");
+    assert_eq!(notes(&output), TRIAL_NOTE_WITHOUT_C1);
     assert_eq!(repo.logged_findings().len(), 0);
 }
 
@@ -505,13 +525,15 @@ fn a_repository_with_no_packs_table_does_not_run_the_rule_and_prints_no_note() {
 #[test]
 fn proctor_packs_shows_the_rule_on_trial_in_the_core_block() {
     let repo = Repo::with_core_reviewed(1, "");
+    repo.track("src/Job.java", "class Job {}\n");
 
     let output = repo.run("packs", &[]);
 
     assert_eq!(output.status.code(), Some(0));
     assert!(
-        stdout(&output)
-            .contains("  here: on, level required, reviewed 1; on trial: no-catch-all\n"),
+        stdout(&output).contains(
+            "  here: on, level required, reviewed 1; on trial: no-catch-all, no-wait-outside-loop, no-unsafe-double-checked-locking, no-interrupt-swallow, no-lock-without-finally-unlock, no-equals-without-hashcode, no-hardcoded-secret, no-return-null-collection, no-float-literal-equality, no-assertion-side-effects\n"
+        ),
         "{}",
         stdout(&output)
     );
@@ -529,6 +551,141 @@ fn proctor_packs_shows_no_trial_at_reviewed_2() {
         "{}",
         stdout(&output)
     );
+}
+
+// The trial filter by language (docs/design/language-rules.md, "The policy"): C1 has patterns
+// for Java, TypeScript, TSX and C#, and none for Rust.
+
+#[test]
+fn in_a_repository_with_only_rust_files_the_rule_is_not_on_trial_and_no_note_names_it() {
+    let repo = Repo::with_core_reviewed(1, "");
+    repo.track("src/lib.rs", "pub fn f() {}\n");
+
+    let check = repo.check(&[]);
+    let packs = repo.run("packs", &[]);
+
+    assert_eq!(check.status.code(), Some(0), "{}", stderr(&check));
+    assert_eq!(notes(&check), rust_trial_note(1));
+    assert!(
+        stdout(&packs).contains(
+            "  here: on, level required, reviewed 1; on trial: no-unsafe-without-safety-comment, no-hardcoded-secret, no-float-literal-equality\n"
+        ),
+        "{}",
+        stdout(&packs)
+    );
+}
+
+#[test]
+fn a_java_file_under_check_exclude_does_not_put_the_rule_on_trial() {
+    let repo = Repo::with_config(
+        "[packs]\ncore = { level = \"required\", reviewed = 1 }\n\n[check]\nexclude = [\"vendor/**\"]\n",
+    );
+    repo.track("src/lib.rs", "pub fn f() {}\n");
+    repo.track("vendor/Job.java", CATCH_ALL_IN_JAVA);
+
+    let check = repo.check(&["--include-report-only"]);
+    let packs = repo.run("packs", &[]);
+
+    assert_eq!(check.status.code(), Some(0), "{}", stderr(&check));
+    assert_eq!(stdout(&check), "");
+    assert_eq!(notes(&check), rust_trial_note(1));
+    assert!(
+        stdout(&packs).contains(
+            "  here: on, level required, reviewed 1; on trial: no-unsafe-without-safety-comment, no-hardcoded-secret, no-float-literal-equality\n"
+        ),
+        "{}",
+        stdout(&packs)
+    );
+}
+
+#[test]
+fn a_java_file_that_git_ignores_does_not_put_the_rule_on_trial() {
+    let repo = Repo::with_core_reviewed(1, "");
+    repo.track(".gitignore", "build/\n");
+    repo.track("src/lib.rs", "pub fn f() {}\n");
+    repo.dir
+        .child("build/Job.java")
+        .write_str(CATCH_ALL_IN_JAVA)
+        .unwrap();
+
+    let check = repo.check(&["--include-report-only"]);
+    let packs = repo.run("packs", &[]);
+
+    assert_eq!(check.status.code(), Some(0), "{}", stderr(&check));
+    assert_eq!(stdout(&check), "");
+    assert_eq!(notes(&check), rust_trial_note(1));
+    assert!(
+        stdout(&packs).contains(
+            "  here: on, level required, reviewed 1; on trial: no-unsafe-without-safety-comment, no-hardcoded-secret, no-float-literal-equality\n"
+        ),
+        "{}",
+        stdout(&packs)
+    );
+}
+
+#[test]
+fn the_first_committable_java_file_puts_the_rule_on_trial_on_the_next_run() {
+    let repo = Repo::with_core_reviewed(1, "");
+    repo.track("src/lib.rs", "pub fn f() {}\n");
+    assert_eq!(notes(&repo.check(&[])), rust_trial_note(1));
+
+    // A new file that git would commit, not yet staged.
+    repo.dir
+        .child("src/Job.java")
+        .write_str(CATCH_ALL_IN_JAVA)
+        .unwrap();
+    let check = repo.check(&["--include-report-only"]);
+    let packs = repo.run("packs", &[]);
+
+    assert_eq!(check.status.code(), Some(0), "{}", stderr(&check));
+    assert_eq!(
+        notes(&check),
+        TRIAL_NOTE.replace(
+            ", no-hardcoded-secret, no-return-null-collection, no-float-literal-equality, no-assertion-side-effects. See its",
+            ", no-unsafe-without-safety-comment, no-hardcoded-secret, no-return-null-collection, no-float-literal-equality, no-assertion-side-effects. See its"
+        )
+    );
+    assert_eq!(
+        stdout(&check),
+        concise_at("report-only", "src/Job.java", &[(5, 11)])
+    );
+    assert!(
+        stdout(&packs).contains(
+            "  here: on, level required, reviewed 1; on trial: no-catch-all, no-wait-outside-loop, no-unsafe-double-checked-locking, no-interrupt-swallow, no-lock-without-finally-unlock, no-equals-without-hashcode, no-unsafe-without-safety-comment, no-hardcoded-secret, no-return-null-collection, no-float-literal-equality, no-assertion-side-effects\n"
+        ),
+        "{}",
+        stdout(&packs)
+    );
+}
+
+#[test]
+fn a_file_in_any_one_of_the_languages_of_the_rule_puts_it_on_trial() {
+    let repo = Repo::with_core_reviewed(1, "");
+    repo.track("src/view.tsx", "export const view = () => <p />;\n");
+
+    let check = repo.check(&[]);
+    let packs = repo.run("packs", &[]);
+
+    assert_eq!(notes(&check), TRIAL_NOTE_TSX);
+    assert!(
+        stdout(&packs)
+            .contains("; on trial: no-catch-all, no-object-wrapper-types, no-any-return-type, no-object-literal-assertion, no-hardcoded-secret, no-return-null-collection, no-float-literal-equality\n"),
+        "{}",
+        stdout(&packs)
+    );
+}
+
+#[test]
+fn a_rules_line_runs_the_rule_in_a_repository_with_no_file_of_its_languages_with_no_note_and_no_error()
+ {
+    let repo = Repo::with_rules(C1_REQUIRED);
+    repo.track("src/lib.rs", "pub fn f() {}\n");
+
+    let output = repo.check(&[]);
+
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    assert_eq!(stdout(&output), "");
+    assert_eq!(notes(&output), "");
 }
 
 #[test]
@@ -565,7 +722,9 @@ fn explain_prints_the_pack_and_edition_of_the_rule_and_says_why_rust_has_no_patt
     let text = explain("no-catch-all");
 
     assert!(
-        text.starts_with("pack: core (edition 2); recommended level: report-only\n\n"),
+        text.starts_with(
+            "pack: core (edition 2); recommended level: report-only; languages: Java, TypeScript, TSX, C#\n\n"
+        ),
         "{text}"
     );
     assert!(text.contains("\n# no-catch-all (C1)\n"), "{text}");
@@ -582,9 +741,11 @@ fn explain_prints_the_pack_and_edition_of_the_rule_and_says_why_rust_has_no_patt
 fn explain_core_lists_the_rule_at_edition_2() {
     let text = explain("core");
 
-    assert!(text.starts_with("core (edition 2): "), "{text}");
+    assert!(text.starts_with("core (edition 19): "), "{text}");
     assert!(
-        text.ends_with("  C1 no-catch-all: recommended level report-only, edition 2\n"),
+        text.contains(
+            "  C1 no-catch-all: recommended level report-only, edition 2; languages: Java, TypeScript, TSX, C#\n"
+        ),
         "{text}"
     );
 }

@@ -1,0 +1,42 @@
+# The import gates of the database libraries in Java (docs/design/data-access.md, "The import
+# gate"). The rules of the `database` pack that read a library's calls share this file: each one
+# names the file as its `shared_utils` in rule.rs, and uses a gate with `matches` on the node that
+# it matches. The node counts only in a file that imports the library. The explanation of the
+# gates is in imports.md.
+#
+# A file imports a library when an `import` names the library's package or a package below it:
+# one type, an on-demand `.*`, or an `import static`. A fully qualified name in the code with no
+# import, and a class in the same package, don't count.
+utils:
+  # JDBC: `java.sql`.
+  gate-jdbc:
+    inside:
+      kind: program
+      stopBy: end
+      has:
+        kind: import_declaration
+        regex: '^import\s+(static\s+)?java\.sql(\.|\s*;)'
+  # Spring JDBC: `org.springframework.jdbc`.
+  gate-spring-jdbc:
+    inside:
+      kind: program
+      stopBy: end
+      has:
+        kind: import_declaration
+        regex: '^import\s+(static\s+)?org\.springframework\.jdbc(\.|\s*;)'
+  # JPA and Hibernate: `jakarta.persistence`, `javax.persistence` and `org.hibernate`.
+  gate-jpa:
+    inside:
+      kind: program
+      stopBy: end
+      has:
+        kind: import_declaration
+        regex: '^import\s+(static\s+)?(jakarta\.persistence|javax\.persistence|org\.hibernate)(\.|\s*;)'
+  # The Neo4j driver: `org.neo4j.driver`.
+  gate-neo4j-driver:
+    inside:
+      kind: program
+      stopBy: end
+      has:
+        kind: import_declaration
+        regex: '^import\s+(static\s+)?org\.neo4j\.driver(\.|\s*;)'

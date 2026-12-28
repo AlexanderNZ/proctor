@@ -1,0 +1,121 @@
+# The import gates of the database libraries in Rust (docs/design/data-access.md, "The import
+# gate"). The rules of the `database` pack that read a library's calls share this file: each one
+# names the file as its `shared_utils` in rule.rs, and uses a gate with `matches` on the node that
+# it matches. The node counts only in a file that uses the crate. The explanation of the gates is
+# in imports.md.
+#
+# A file uses a crate when it has `use <crate>::…` (grouped, `pub use`, or with a leading `::`),
+# `use <crate>;`, `extern crate <crate>`, or any path in the file that starts with `<crate>::`,
+# such as `sqlx::query(..)` or `sqlx::Pool<Postgres>`. A crate renamed in `Cargo.toml` doesn't
+# count.
+utils:
+  # `sqlx`.
+  gate-sqlx:
+    inside:
+      kind: source_file
+      stopBy: end
+      has:
+        stopBy: end
+        any:
+          # A path that starts at the crate: `use sqlx::…;`, `use ::sqlx::{…};`, `use sqlx::*;`,
+          # and a path in the code.
+          - any:
+              - kind: scoped_identifier
+              - kind: scoped_type_identifier
+              - kind: scoped_use_list
+              - kind: use_wildcard
+            regex: '^(::)?sqlx::'
+          # `use sqlx;` and `use sqlx as …;`, also with `pub` or a leading `::`.
+          - kind: use_declaration
+            regex: '^(pub(\([^)]*\))?\s+)?use\s+(::)?sqlx\s*(;|as\s)'
+          # `extern crate sqlx;`.
+          - kind: extern_crate_declaration
+            regex: '^(pub(\([^)]*\))?\s+)?extern\s+crate\s+sqlx\b'
+  # `postgres` and `tokio_postgres`.
+  gate-postgres:
+    inside:
+      kind: source_file
+      stopBy: end
+      has:
+        stopBy: end
+        any:
+          # A path that starts at the crate: `use postgres::…;`, `use ::postgres::{…};`, `use postgres::*;`,
+          # and a path in the code.
+          - any:
+              - kind: scoped_identifier
+              - kind: scoped_type_identifier
+              - kind: scoped_use_list
+              - kind: use_wildcard
+            regex: '^(::)?(postgres|tokio_postgres)::'
+          # `use postgres;` and `use postgres as …;`, also with `pub` or a leading `::`.
+          - kind: use_declaration
+            regex: '^(pub(\([^)]*\))?\s+)?use\s+(::)?(postgres|tokio_postgres)\s*(;|as\s)'
+          # `extern crate postgres;`.
+          - kind: extern_crate_declaration
+            regex: '^(pub(\([^)]*\))?\s+)?extern\s+crate\s+(postgres|tokio_postgres)\b'
+  # `rusqlite`.
+  gate-rusqlite:
+    inside:
+      kind: source_file
+      stopBy: end
+      has:
+        stopBy: end
+        any:
+          # A path that starts at the crate: `use rusqlite::…;`, `use ::rusqlite::{…};`, `use rusqlite::*;`,
+          # and a path in the code.
+          - any:
+              - kind: scoped_identifier
+              - kind: scoped_type_identifier
+              - kind: scoped_use_list
+              - kind: use_wildcard
+            regex: '^(::)?rusqlite::'
+          # `use rusqlite;` and `use rusqlite as …;`, also with `pub` or a leading `::`.
+          - kind: use_declaration
+            regex: '^(pub(\([^)]*\))?\s+)?use\s+(::)?rusqlite\s*(;|as\s)'
+          # `extern crate rusqlite;`.
+          - kind: extern_crate_declaration
+            regex: '^(pub(\([^)]*\))?\s+)?extern\s+crate\s+rusqlite\b'
+  # `diesel`.
+  gate-diesel:
+    inside:
+      kind: source_file
+      stopBy: end
+      has:
+        stopBy: end
+        any:
+          # A path that starts at the crate: `use diesel::…;`, `use ::diesel::{…};`, `use diesel::*;`,
+          # and a path in the code.
+          - any:
+              - kind: scoped_identifier
+              - kind: scoped_type_identifier
+              - kind: scoped_use_list
+              - kind: use_wildcard
+            regex: '^(::)?diesel::'
+          # `use diesel;` and `use diesel as …;`, also with `pub` or a leading `::`.
+          - kind: use_declaration
+            regex: '^(pub(\([^)]*\))?\s+)?use\s+(::)?diesel\s*(;|as\s)'
+          # `extern crate diesel;`.
+          - kind: extern_crate_declaration
+            regex: '^(pub(\([^)]*\))?\s+)?extern\s+crate\s+diesel\b'
+  # `neo4rs`.
+  gate-neo4rs:
+    inside:
+      kind: source_file
+      stopBy: end
+      has:
+        stopBy: end
+        any:
+          # A path that starts at the crate: `use neo4rs::…;`, `use ::neo4rs::{…};`, `use neo4rs::*;`,
+          # and a path in the code.
+          - any:
+              - kind: scoped_identifier
+              - kind: scoped_type_identifier
+              - kind: scoped_use_list
+              - kind: use_wildcard
+            regex: '^(::)?neo4rs::'
+          # `use neo4rs;` and `use neo4rs as …;`, also with `pub` or a leading `::`.
+          - kind: use_declaration
+            regex: '^(pub(\([^)]*\))?\s+)?use\s+(::)?neo4rs\s*(;|as\s)'
+          # `extern crate neo4rs;`.
+          - kind: extern_crate_declaration
+            regex: '^(pub(\([^)]*\))?\s+)?extern\s+crate\s+neo4rs\b'

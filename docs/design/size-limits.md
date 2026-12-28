@@ -223,7 +223,7 @@ The cases that are easy to argue about, decided:
 | Rust | `function_item`, `function_signature_item` (a trait method with no body), a `closure_expression` in the `value` of a `let_declaration`; not inside a `declaration_list` of an `impl_item` that has a `trait` field, not inside a `foreign_mod_item`, not with an `extern_modifier` | each `parameter` child of `parameters`; each named child of `closure_parameters`, which holds bare patterns (`\|a, b\|`) as well as `parameter` nodes | `self_parameter`; a `parameter` whose `pattern` field is `self` (a typed receiver); `variadic_parameter`; `attribute_item` |
 | Java | `method_declaration`, `constructor_declaration`, a `lambda_expression` in the `value` of a `variable_declarator`; not with a `marker_annotation` `@Override` among its modifiers, not with the `native` modifier | each `formal_parameter` and `spread_parameter` of `formal_parameters`; for a lambda, the same, or each `identifier` of `inferred_parameters`, or the lambda's single bare `identifier` | `receiver_parameter`; the `parameters` of a `record_declaration` |
 | C# | `method_declaration`, `constructor_declaration`, `local_function_statement`, `delegate_declaration`, a `class_declaration` or `struct_declaration` with a `parameter_list` child, a `lambda_expression` in a variable's value; not with the `override` or `extern` modifier, not with an `explicit_interface_specifier`, not a `partial` method that has a body | each `parameter` of the `parameter_list`; the `params` array, which grammar 0.23 doesn't wrap in a `parameter` node: the list holds the `params` keyword, its type and its name directly, and they count as one; a lambda's `implicit_parameter` | a `parameter` with a `modifier` child whose text is `this`; the `parameter_list` of a `record_declaration` |
-| TypeScript and TSX | `function_declaration`, `generator_function_declaration`, `method_definition` in a `class_body`, the first `method_signature` of each name in an `interface_body` or an `object_type`, `abstract_method_signature`, an `arrow_function` or `function_expression` in the `value` of a `variable_declarator` or a `public_field_definition`; not with an `override_modifier`, not inside an `ambient_declaration` | each `required_parameter` and `optional_parameter` of `formal_parameters`; an arrow function's single bare `parameter` | one whose `pattern` field is `this`; a `function_signature` (a function's overload); a `method_signature` in a `class_body` (a method's or constructor's overload); a `function_type`; a `method_definition` in an `object`, and any lambda in a `pair` |
+| TypeScript and TSX | `function_declaration`, `generator_function_declaration`, `method_definition` in a `class_body`, the first `method_signature` of each name in an `interface_body` or an `object_type`, `abstract_method_signature`, an `arrow_function` or `function_expression` in the `value` of a `variable_declarator` or a `public_field_definition`; not with an `override_modifier`, not inside an `ambient_declaration` | each `required_parameter` and `optional_parameter` of `formal_parameters` | one whose `pattern` field is `this`; an arrow function's single bare `parameter` (`x => x`), which gets no list because one parameter can never pass the lowest threshold, 1; a `function_signature` (a function's overload); a `method_signature` in a `class_body` (a method's or constructor's overload); a `function_type`; a `method_definition` in an `object`, and any lambda in a `pair` |
 
 ### Where a finding is, and what it says
 
@@ -339,6 +339,37 @@ The coordinator (the maintainer's lead agent, which alone may change these files
 - **A threshold for each language.**
 - **Complexity measures** (cyclomatic, cognitive). They count something else, and the linters above already do.
 - **The thresholds in `proctor packs`.** The `here` line says whether the pack is on, not what it counts. A later design can add them if people ask, and with them a stop on a bad `[thresholds]`.
+
+## Where the first implementation differs from this text (#129)
+
+Ticket 1 built X1 and the measure kind. Each point below is a choice of that implementation, and a change to one is a change to this list.
+
+- **The facts line names X1's languages.** A measure rule holds its languages as a list in the registry, as a pattern rule does through its patterns, so `proctor explain no-long-parameter-list` prints `pack: complexity (edition 1); recommended level: flagged; languages: Rust, Java, TypeScript, TSX, C#`, then `threshold: 7 by default`. Test 8 quotes the line without the languages part. The same list lets the trial filter of [rules for one language](language-rules.md) § The policy read a measure rule.
+- **A Rust closure counts each pattern between its bars, not each named child.** The wildcard `_` is a token in the grammar, not a named node, so `|a, _|` would count one. The count takes every child of `closure_parameters` except `|`, `,` and comments.
+- **Java's `@Override` is read in its two written forms,** `@Override` and `@java.lang.Override`, as a marker annotation or as an annotation.
+- **The fingerprint holds the name and the list, and also the rule, the file and the function around the name,** as every fingerprint does (check-engine.md, "The fingerprint"). The function around a method's name is the method itself, and around a closure's or a lambda's name, the function that holds the variable.
+- **Two TypeScript forms that the table does not name are not counted:** a function with no name after `export default`, which has no name for the finding to start at, and a generator function expression (`function*`) that is the value of a variable or a field. `explain.md` lists both in "What it misses, by design".
+- **A C# `partial` class or struct is counted at its primary constructor.** Only a `partial` method has a declaration with no body beside one with a body, so only the body of a `partial` method is left out.
+
+## Where the second implementation differs from this text (#130)
+
+Ticket 2 built `[thresholds]`. Each point below is a choice of that implementation, and a change to one is a change to this list.
+
+- **The messages list the rules that take a threshold in alphabetical order,** not in the order of the registry, so that the list reads as the table "When the table is wrong" writes it: `no-deep-nesting and no-long-parameter-list`. Until X2 lands, the list holds `no-long-parameter-list` alone.
+- **A rule's registry entry holds the words of its range,** in the field `limit_is` of its measure (`the most parameters a function may take`), beside its default. The message of a value out of range reads them, so a rule that takes a threshold has no other words to write for it.
+- **The top of the range is one function,** `Measure::top_threshold`, and the bottom is one constant, `Measure::LOWEST_THRESHOLD`. The check, the messages and `proctor explain` read both.
+- **The table is read in `src/thresholds.rs`,** as the layer map is read in `src/layers.rs`. `proctor check` hands it to the count as it hands over the layer map, and a rule with no line counts by its default.
+
+## Where the third implementation differs from this text (#131)
+
+Ticket 3 built X2. Each point below is a choice of that implementation, and a change to one is a change to this list.
+
+- **The `let … else` is the `else` block, not the declaration.** The count treats the `block` in the `alternative` field of a `let_declaration` as the block that adds a level, and starts the finding at the `let` keyword. The result is the one the table gives: the value of the `let` and the code after it are at the level of the `let`, and the code in the `else` is one level below. The `let_declaration` kind is in no table.
+- **A Java `class_body` restarts the count wherever it is,** not only inside a function. Outside a function the count is at 0 already, so the result is the same, and the list has one rule less. The `block` child of a `class_body` (an initializer block) is not a kind of its own: the `class_body` around it restarts the count.
+- **Some restart kinds change no count that an example can show.** A method, a constructor, a destructor, an operator, a property, an indexer and an accessor can stand in no function, and the count is at 0 at each of them already, so no `good` example can show that the count needs them. They stay in the tables as the design lists them. The unit test that takes each kind out of the tables names only the kinds that can stand inside a function (Rust: `fn`, closure, `async` block; Java: lambda, `class_body`; C#: lambda, anonymous method, local function; TypeScript and TSX: each kind of the table).
+- **A C# field initialiser and an expression-bodied property have no `bad` line.** Neither can hold a block that adds a level: a lambda in them restarts the count, and a `switch` expression adds none. The `bad` file holds the other C# cases of test 3: top-level statements, and the body of an accessor, which counts from 0.
+- **The finding covers the head of the block.** Its width is the first line of the head, such as `if order.is_paid()`, so the `full` format underlines the head, and the fingerprint holds the same text.
+- **The walk keeps its own stack.** A source nested a thousand levels deep gives one finding and does not overflow the stack of a thread.
 
 ## Questions for the maintainer
 

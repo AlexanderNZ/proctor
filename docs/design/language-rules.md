@@ -185,9 +185,9 @@ The finding starts at `synchronized`. The order matters (§ How a pattern ties t
 |---|---|
 | a `catch` of `InterruptedException` (alone, in a multi-catch, or as `java.lang.InterruptedException`) with no `throw` in its body, in a method with no call named `interrupt` | a body with any `throw`, also `throw new X(e)` |
 | an empty one, or one that only logs (R1 flags it too) | a call named `interrupt` anywhere in the method, such as `Thread.currentThread().interrupt()` in the `catch` or in a later `finally` |
-| | any `catch` in a class that `extends Thread` |
+| | a `catch` whose nearest class body is that of a class that `extends Thread`, or of `new Thread() { … }` |
 
-**The shape.** A `catch_clause` whose `catch_type` holds `InterruptedException`, whose body has no `throw_statement`, and whose nearest enclosing `method_declaration`, `constructor_declaration` or `lambda_expression` has no `method_invocation` named `interrupt`. Not flagged inside the `class_body` of a class whose superclass is `Thread`. The finding starts at `catch`, as R1's does.
+**The shape.** A `catch_clause` whose `catch_type` holds `InterruptedException`, whose body has no `throw_statement`, and whose nearest enclosing `method_declaration`, `constructor_declaration` or `lambda_expression` has no `method_invocation` named `interrupt`. Not flagged when the nearest enclosing `class_body` is that of a class whose superclass is `Thread` or `java.lang.Thread`, or of `new Thread() { … }`. Only the nearest class body counts: a nested class or an anonymous class inside a `Thread` subclass is judged by its own superclass, because its code can run on another thread, where the book's exception doesn't hold. The finding starts at `catch`, as R1's does.
 
 **Why.** JCIP 5.4 and 7.1.3: "General-purpose task and library code should never swallow interruption requests." The interrupt is how the code above asks this thread to stop. Catching it clears the flag, so unless the `catch` sets it again, nobody above can see it: "you must catch InterruptedException and restore the interrupted status by calling interrupt on the current thread, so that code higher up the call stack can see that an interrupt was issued".
 
@@ -197,15 +197,17 @@ The finding starts at `synchronized`. The order matters (§ How a pattern ties t
 
 - Summary: "a caught interrupt that isn't restored is lost, so the code that asked the thread to stop never learns it".
 - Message: "this `catch` swallows the interrupt, so the code that asked this thread to stop can't see it". Fix: "call `Thread.currentThread().interrupt()` in the `catch`, or rethrow".
-- Agent message: "this `catch` clears the thread's interrupt and doesn't restore it". Agent fix: "call `Thread.currentThread().interrupt()` in the `catch`, or rethrow the exception".
+- Agent message: "this `catch` clears the thread's interrupt and doesn't restore it". Agent fix: "call `Thread.currentThread().interrupt()` in the `catch`, or rethrow it". The agent text can't hold the word "exception", which is one of the words that offer a way out (`tests/agent_and_sarif.rs`), so the agent fix says "rethrow it".
 
-**False alarms, named:** a `Runnable` or loop that implements its thread's interruption policy without extending `Thread`. JCIP: "Only code that implements a thread's interruption policy may swallow an interruption request." The answer is to restore the interrupt anyway, which costs one line and is right on any thread.
+**False alarms, named:**
+
+- A `Runnable` or loop that implements its thread's interruption policy without extending `Thread`. JCIP: "Only code that implements a thread's interruption policy may swallow an interruption request." The answer is to restore the interrupt anyway, which costs one line and is right on any thread.
+- A `catch` that stores the exception and rethrows it later. Its body has no `throw`, so the rule flags it, though the interrupt isn't lost. The answer is to restore the interrupt too, or an `allow` that says where the rethrow is.
 
 **Missed, by design:**
 
 - A `catch (Exception e)` that takes an `InterruptedException` with everything else. That's C1's question.
 - A call named `interrupt` on another thread, which counts as a restore. The rule sees names, not receivers.
-- A `catch` that stores the exception and rethrows it later.
 
 **Other tools** (from general knowledge): SonarQube S2142, and an IntelliJ inspection.
 
@@ -231,7 +233,7 @@ The finding starts at `synchronized`. The order matters (§ How a pattern ties t
 
 - Summary: "a lock released outside a `finally` stays held when the code it guards throws".
 - Message: "this lock isn't released in a `finally`, so an exception leaves it held". Fix: "follow `lock()` with `try { … } finally { unlock(); }`".
-- Agent message: "an exception between `lock()` and `unlock()` leaves this lock held for good". Agent fix: "put the guarded code in a `try` right after `lock()`, and call `unlock()` in its `finally`; if another method releases this lock on purpose, say so in your report".
+- Agent message: "a throw between `lock()` and `unlock()` leaves this lock held for good". Agent fix: "put the guarded code in a `try` right after `lock()`, and call `unlock()` in its `finally`; if another method releases this lock on purpose, say so in your report". The agent text can't hold the word "exception", which is one of the words that offer a way out (`tests/agent_and_sarif.rs`), so the agent message says "a throw".
 
 **Allowed by the book:** a lock released in another method. Hand-over-hand and other non-block locking is what explicit locks are for. The answer is an `allow` that names the method that releases it.
 
@@ -355,7 +357,7 @@ A record is flagged too. The findings note that records "do not need the pair", 
 
 - Summary: "rethrowing a caught exception by name replaces its stack trace with this line".
 - Message: "this `throw` starts the stack trace again here, so the place the error began is lost". Fix: "rethrow with `throw;`".
-- Agent message: "rethrowing the caught exception by name drops its original stack trace". Agent fix: "rethrow with `throw;`, or wrap it in a new exception that takes it as the inner exception".
+- Agent message: "rethrowing the caught error by name drops its original stack trace". Agent fix: "rethrow with `throw;`, or wrap it in a new error that takes this one as its inner error". The agent text can't hold the word "exception", which is one of the words that offer a way out (`tests/agent_and_sarif.rs`), so the agent words say "error".
 
 **Allowed by the book:** none. The book's further advice, an exception filter in place of catch-and-rethrow, is a style and not a defect, so it's not in the rule.
 
@@ -613,6 +615,14 @@ The coordinator makes these edits when the design is accepted:
 - **[Pattern rules](pattern-rules.md), § Languages.** The same four reasons replace "The one exception …", and the second exception names Java beside Rust and TypeScript.
 - **[Packs](packs.md), "What a pack is".** The line that `proctor explain <rule>` prints gains `; languages: …` for a pattern rule, and each rule's line in `proctor explain <pack>` gains the same.
 - **[The check engine](check-engine.md), § Explaining a rule.** The same.
+
+## Where the first implementation differs from this text (#110, #111)
+
+Tickets 11 and 12 built TS1 and TS2. The patterns read the syntax tree, so some forms of the tables are narrower or placed differently. Each point below is a choice of that implementation, and a change to one is a change to this list.
+
+- **TS1: the last part of a qualified name is not a use, except through `globalThis`.** The shape of § TS1 flags each `type_identifier` of the five names that is not the `name` of a declaration. The pattern also lets the `name` of a `nested_type_identifier` go, so `glyphs.Symbol` and `lib.String` give no finding: a qualified name is another type, and the book's advice is about the global wrapper types. The one qualifier that does not make another type is the bare `globalThis`. `globalThis.String` is the global wrapper type, so it is a finding, at the name. A longer qualifier, such as `globalThis.lib.String`, is another type.
+- **TS1: more kinds of declaration name are let go.** Beside `interface_declaration`, `class_declaration` and `type_alias_declaration`, the pattern lets the name of an `abstract_class_declaration` and of a `class` expression go, because each declares a type of its own. An `enum_declaration` needs no entry: its name is an `identifier` in the grammar, never a `type_identifier`.
+- **TS2: a function expression starts at `function`, not at its name.** § TS2 says the finding starts "at the function's name, or at the arrow function". The name of a function expression is a name that only the function sees, and the pattern reads the keyword, so `const f = function named(): any {}` is found at `function`. A declaration, a method and a signature start at their names as the design says, and so does an arrow function at its start.
 
 ## Questions for the maintainer
 

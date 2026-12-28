@@ -1,0 +1,86 @@
+# C14 no-unsafe-without-safety-comment, in Rust: an `unsafe` block or an `unsafe impl` with no
+# `SAFETY:` comment where the shape says. The words of a finding are in rule.rs. The examples
+# are the tests.
+rule:
+  all:
+    - any:
+        - kind: unsafe_block
+        # `unsafe impl`: the `unsafe` keyword is the first word of the impl item. An attribute
+        # before it is a separate sibling node.
+        - kind: impl_item
+          regex: '^unsafe\b'
+    # 1. The proof is among the comments and attributes just before the node itself.
+    - not:
+        matches: proof-before
+    # 2. The proof is before the nearest enclosing statement, `let`, item or match arm. The
+    #    `stopBy` ends the search at that nearest node, so a farther one is not read. A block-like
+    #    statement that ends its block (`unsafe { … }`, `if …`, `for …` with nothing after it but
+    #    comments) is a tail expression, not a statement: it is read, and the search goes on past
+    #    it. The `precedes` skips the comments after the statement and tests the first other
+    #    sibling: a statement with another statement after its comments is not a tail.
+    - not:
+        inside:
+          stopBy:
+            any:
+              - matches: item-or-arm
+              - kind: expression_statement
+                not:
+                  precedes:
+                    stopBy:
+                      not:
+                        any:
+                          - kind: line_comment
+                          - kind: block_comment
+                    regex: '^\}$'
+          all:
+            - matches: statement-or-item
+            - matches: proof-before
+    # 3. The proof is the first thing in the block.
+    - not:
+        has:
+          kind: block
+          has:
+            stopBy: neighbor
+            all:
+              - matches: safety-comment
+              - nthChild: 1
+
+utils:
+  # A comment whose text, after `//` or `/*` and spaces, starts with `SAFETY:`.
+  safety-comment:
+    any:
+      - kind: line_comment
+      - kind: block_comment
+    regex: '^(//|/\*)\s*SAFETY:'
+  # A node that a `SAFETY:` comment before it covers: the comment is among the siblings just
+  # before the node. The search passes comments and attributes and stops at the first other
+  # sibling, which it still reads. Blank lines are not nodes, so they do not stop it.
+  proof-before:
+    follows:
+      matches: safety-comment
+      stopBy:
+        not:
+          any:
+            - kind: line_comment
+            - kind: block_comment
+            - kind: attribute_item
+  # A `let`, an item or a match arm.
+  item-or-arm:
+    any:
+      - kind: let_declaration
+      - kind: match_arm
+      - kind: function_item
+      - kind: impl_item
+      - kind: trait_item
+      - kind: mod_item
+      - kind: const_item
+      - kind: static_item
+      - kind: struct_item
+      - kind: enum_item
+      - kind: union_item
+      - kind: type_item
+  # The nodes that a proof can sit before when it is not before the block itself.
+  statement-or-item:
+    any:
+      - kind: expression_statement
+      - matches: item-or-arm

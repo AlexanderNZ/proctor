@@ -1,0 +1,77 @@
+# C6 no-equals-without-hashcode, in Java: a class or a record whose own body declares
+# `equals(Object)` with a body, and no `hashCode()`. The words of a finding are in rule.rs.
+# The examples are the tests.
+#
+# The finding starts at the name of the `equals` method. Each part is one item of an
+# explicit `all`, run in the order written, and the cheap tests come first: the name, then
+# the parameter, and only then the search of the class body for `hashCode`. The search is
+# of the direct members of the class body, so a nested class is judged by its own body.
+rule:
+  kind: identifier
+  regex: '^equals$'
+  all:
+    - inside:
+        kind: method_declaration
+        field: name
+        all:
+          # 1. It has a body: an `abstract` method defines no equality.
+          - has:
+              field: body
+              kind: block
+          # 2. Its one parameter has the type `Object`, also `final Object`,
+          #    `@Nullable Object` and `java.lang.Object`. A second parameter, a varargs
+          #    parameter and an array type make it another method.
+          - has:
+              field: parameters
+              kind: formal_parameters
+              all:
+                - has:
+                    kind: formal_parameter
+                    has:
+                      field: type
+                      any:
+                        - kind: type_identifier
+                          regex: '^Object$'
+                        - kind: scoped_type_identifier
+                          regex: '^java\.lang\.Object$'
+                - not:
+                    has:
+                      any:
+                        - kind: formal_parameter
+                        - kind: spread_parameter
+                        - kind: receiver_parameter
+                      follows:
+                        any:
+                          - kind: formal_parameter
+                          - kind: spread_parameter
+                          - kind: receiver_parameter
+                        stopBy: end
+          # 3. The method is a member of the body of a class or a record. An anonymous
+          #    class has a class body too, but its parent is not a declaration.
+          - inside:
+              kind: class_body
+              all:
+                - inside:
+                    any:
+                      - kind: class_declaration
+                      - kind: record_declaration
+                # 4. The body has no `hashCode()`. A `hashCode` with a parameter is
+                #    another method. This is last: it runs only for an `equals` that
+                #    passed the tests above.
+                - not:
+                    has:
+                      kind: method_declaration
+                      all:
+                        - has:
+                            field: name
+                            kind: identifier
+                            regex: '^hashCode$'
+                        - has:
+                            field: parameters
+                            kind: formal_parameters
+                            not:
+                              has:
+                                any:
+                                  - kind: formal_parameter
+                                  - kind: spread_parameter
+                                  - kind: receiver_parameter

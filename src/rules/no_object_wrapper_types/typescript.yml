@@ -1,0 +1,34 @@
+# C11 no-object-wrapper-types, in TypeScript and TSX: `String`, `Number`, `Boolean`, `Symbol` or
+# `BigInt` written as a type. TypeScript and TSX read this one file: the grammars give the same
+# node kinds for what it matches. The words of a finding are in rule.rs. The examples are the
+# tests.
+#
+# A value is an `identifier` node, so `String(x)`, `new Number(x)` and `String.raw` never match.
+# The finding starts at the name of the type.
+#
+# The name of a declaration is not a use of the type. That covers `declare global { interface
+# String { … } }`, the one way to type an addition to a built-in prototype, and a file's own type
+# of the same name. The first `not` key lets the `name` of a declaration go. The second lets the
+# last part of a qualified name go, as in `glyphs.Symbol`: that is another type. The one
+# qualifier that does not make another type is `globalThis`: `globalThis.String` is the global
+# wrapper type, so it is a finding. Design: language-rules.md, "Where the first implementation
+# differs from this text".
+rule:
+  kind: type_identifier
+  regex: ^(String|Number|Boolean|Symbol|BigInt)$
+  not:
+    any:
+      - inside:
+          field: name
+          any:
+            - kind: interface_declaration
+            - kind: class_declaration
+            - kind: abstract_class_declaration
+            - kind: class
+            - kind: type_alias_declaration
+      - inside:
+          kind: nested_type_identifier
+          not:
+            has:
+              field: module
+              regex: ^globalThis$

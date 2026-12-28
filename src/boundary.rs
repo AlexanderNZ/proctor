@@ -447,7 +447,7 @@ pub fn find<'a>(
         .iter()
         .filter_map(|entry| match entry.rule.kind {
             RuleKind::Boundary(boundary) => Some((*entry, boundary)),
-            RuleKind::Pattern(_) | RuleKind::Allow => None,
+            RuleKind::Pattern(_) | RuleKind::Measure(_) | RuleKind::Allow => None,
         })
         .collect();
     let of_kind = |kind: Reads| -> Vec<EnabledRule> {

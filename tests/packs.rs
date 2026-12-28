@@ -15,11 +15,14 @@ use assert_fs::TempDir;
 use assert_fs::prelude::*;
 
 /// The block of `core`, up to its `here` line. The `found` line and the closing line follow.
-const CORE_HEAD: &str = "core (edition 2): any code in a supported language\n  needs: nothing\n";
+const CORE_HEAD: &str = "core (edition 19): any code in a supported language\n  needs: nothing\n";
 
-/// The `found` line of `core`, the block of `layers` when it is off, and the closing line of the
-/// output, as the designs give them (docs/design/layers.md, "The `layers` pack").
-const CORE_TAIL: &str = "  found: nothing to set up\n\nlayers (edition 4): a repository that names its layers\n  needs: [layers]\n  here: off\n  found: nothing found\n\nA maintainer switches a pack on in .proctor/config.toml. proctor never does. An agent shows this list to the maintainer.\n";
+/// The `found` line of `core`, the blocks of `layers`, `domain-model`, `database`, `http` and
+/// `complexity` when they are off, and the closing line of the output, as the designs give them
+/// (docs/design/layers.md, "The `layers` pack"; docs/design/data-access.md, "The `database`
+/// pack"; docs/design/stack-trace-in-response.md, "The `http` pack";
+/// docs/design/size-limits.md, "The `complexity` pack").
+const CORE_TAIL: &str = "  found: nothing to set up\n\nlayers (edition 4): a repository that names its layers\n  needs: [layers]\n  here: off\n  found: nothing found\n\ndomain-model (edition 1): a repository that models its domain with value objects and entities\n  needs: [layers], with a layer that is the domain\n  here: off\n  found: nothing found\n\ndatabase (edition 3): code that reads or writes a SQL or graph database\n  needs: nothing\n  here: off\n  found: nothing to set up\n\nhttp (edition 1): code that serves HTTP responses: an API or pages\n  needs: nothing\n  here: off\n  found: nothing to set up\n\ncomplexity (edition 2): any code in a supported language, where a team wants a limit on how big a function grows\n  needs: nothing\n  here: off\n  found: nothing to set up\n\nA maintainer switches a pack on in .proctor/config.toml. proctor never does. An agent shows this list to the maintainer.\n";
 
 /// The whole output of `proctor packs` when the `here` line of `core` is `here`.
 fn core_output(here: &str) -> String {
@@ -141,15 +144,35 @@ fn core_is_off_with_a_proctor_folder_that_has_no_configuration_file() {
 #[test]
 fn the_output_is_exactly_the_text_of_the_design() {
     let expected = "\
-core (edition 2): any code in a supported language
+core (edition 19): any code in a supported language
   needs: nothing
-  here: on, level required, reviewed 1; on trial: no-catch-all
+  here: on, level required, reviewed 1
   found: nothing to set up
 
 layers (edition 4): a repository that names its layers
   needs: [layers]
   here: off
   found: nothing found
+
+domain-model (edition 1): a repository that models its domain with value objects and entities
+  needs: [layers], with a layer that is the domain
+  here: off
+  found: nothing found
+
+database (edition 3): code that reads or writes a SQL or graph database
+  needs: nothing
+  here: off
+  found: nothing to set up
+
+http (edition 1): code that serves HTTP responses: an API or pages
+  needs: nothing
+  here: off
+  found: nothing to set up
+
+complexity (edition 2): any code in a supported language, where a team wants a limit on how big a function grows
+  needs: nothing
+  here: off
+  found: nothing to set up
 
 A maintainer switches a pack on in .proctor/config.toml. proctor never does. An agent shows this list to the maintainer.
 ";
@@ -163,7 +186,7 @@ A maintainer switches a pack on in .proctor/config.toml. proctor never does. An 
 #[test]
 fn the_layers_block_comes_after_core_with_its_here_line_and_nothing_found_in_an_empty_repository() {
     let expected = "\
-core (edition 2): any code in a supported language
+core (edition 19): any code in a supported language
   needs: nothing
   here: off
   found: nothing to set up
@@ -172,6 +195,26 @@ layers (edition 4): a repository that names its layers
   needs: [layers]
   here: on, level flagged, reviewed 1; on trial: no-undeclared-layer-import (Java), no-layer-cycle, no-banned-package-import
   found: nothing found
+
+domain-model (edition 1): a repository that models its domain with value objects and entities
+  needs: [layers], with a layer that is the domain
+  here: off
+  found: nothing found
+
+database (edition 3): code that reads or writes a SQL or graph database
+  needs: nothing
+  here: off
+  found: nothing to set up
+
+http (edition 1): code that serves HTTP responses: an API or pages
+  needs: nothing
+  here: off
+  found: nothing to set up
+
+complexity (edition 2): any code in a supported language, where a team wants a limit on how big a function grows
+  needs: nothing
+  here: off
+  found: nothing to set up
 
 A maintainer switches a pack on in .proctor/config.toml. proctor never does. An agent shows this list to the maintainer.
 ";
@@ -348,6 +391,13 @@ fn a_configuration_with_other_tables_and_no_packs_table_leaves_core_off() {
 }
 
 #[test]
+fn a_check_table_with_test_paths_and_drop_test_paths_does_not_stop_it() {
+    let config = "[check]\ntest-paths = [\"spec/**\"]\ndrop-test-paths = [\"**/fixtures/**\"]\n";
+
+    assert_eq!(packs_with(config), core_output("off"));
+}
+
+#[test]
 fn a_rule_named_in_rules_follows_the_level_of_a_pack_that_is_on() {
     let config = "[packs]\ncore = { level = \"required\", reviewed = 2 }\n\n[rules]\nno-endless-loop = \"required\"\n";
 
@@ -382,14 +432,14 @@ fn several_named_rules_are_in_the_order_of_the_registry_with_the_level_each_line
 
 #[test]
 fn a_reviewed_ahead_of_this_proctor_is_printed_as_the_file_has_it() {
-    let config = "[packs]\ncore = { level = \"flagged\", reviewed = 7 }\n";
+    let config = "[packs]\ncore = { level = \"flagged\", reviewed = 15 }\n";
 
     let output = Repo::with_config(config).packs();
 
     assert_eq!(output.status.code(), Some(0));
     assert_eq!(
         stdout(&output),
-        core_output("on, level flagged, reviewed 7")
+        core_output("on, level flagged, reviewed 15")
     );
     // The command has one output: the note of `check` about this goes to no stream here.
     assert_eq!(stderr(&output), "");
@@ -572,6 +622,8 @@ fn a_bad_check_table_stops_it_with_the_error_of_check_because_the_found_line_cou
         format!("{rules}\n[check]\nexlude = [\"x\"]\n"),
         format!("{rules}\n[check]\nexclude = \"not a list\"\n"),
         format!("{rules}\n[check]\nexclude = [\"[\"]\n"),
+        format!("{rules}\n[check]\ntest-paths = [\"[\"]\n"),
+        format!("{rules}\n[check]\ndrop-test-paths = [\"**/fixture/**\"]\n"),
         format!("check = 3\n\n{rules}"),
     ] {
         assert_stops_with_the_error_of_check(&config);

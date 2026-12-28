@@ -1,0 +1,61 @@
+# C17 no-float-literal-equality, in C#: `==` or `!=` with a floating-point literal, other than
+# zero, on one side. The words of a finding are in rule.rs. The examples are the tests.
+#
+# The finding starts at the comparison. The literal may be negated (`-0.5`, a
+# `prefix_unary_expression`) or in parentheses, to three levels. A literal whose digits are all zero
+# is never flagged.
+#
+# A literal is a `real_literal` (`0.1`, `1.5f`, `2.0d`, `1e-3`) that does not end in `m` or `M`:
+# `decimal` is exact, so `==` is right for it. The first regex asks for a digit that is not zero in
+# the digits before any exponent or suffix: `0.0`, `0f` and `0e5` are not flagged.
+utils:
+  float-literal:
+    any:
+      - kind: real_literal
+        all:
+          - regex: '^[0-9_.]*[1-9]'
+          - not:
+              regex: '[mM]$'
+  operand-1:
+    any:
+      - matches: float-literal
+      - kind: parenthesized_expression
+        has:
+          matches: float-literal
+      - kind: prefix_unary_expression
+        regex: '^-'
+        has:
+          matches: float-literal
+  operand-2:
+    any:
+      - matches: operand-1
+      - kind: parenthesized_expression
+        has:
+          matches: operand-1
+      - kind: prefix_unary_expression
+        regex: '^-'
+        has:
+          matches: operand-1
+  operand-3:
+    any:
+      - matches: operand-2
+      - kind: parenthesized_expression
+        has:
+          matches: operand-2
+      - kind: prefix_unary_expression
+        regex: '^-'
+        has:
+          matches: operand-2
+rule:
+  kind: binary_expression
+  all:
+    - has:
+        field: operator
+        regex: '^(?:==|!=)$'
+    - any:
+        - has:
+            field: left
+            matches: operand-3
+        - has:
+            field: right
+            matches: operand-3

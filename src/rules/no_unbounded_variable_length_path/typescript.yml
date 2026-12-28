@@ -1,0 +1,16 @@
+# D3 no-unbounded-variable-length-path, in TypeScript and TSX: a string or a template literal that
+# holds a Cypher variable-length path with no upper bound. The words of a finding are in rule.rs.
+# The examples are the tests (docs/design/data-access.md, "D3 `no-unbounded-variable-length-path`").
+#
+# The rule reads every string and every template literal, with its text parts and its `${..}`
+# holes, tagged or not. The shape and the exception for `shortestPath(..)` are in the shared file
+# `path.yml`. A finding starts at the literal, and its fingerprint holds the literal
+# (`OffendingCode::Matched`).
+rule:
+  all:
+    - any:
+        - kind: string
+        - kind: template_string
+    - matches: unbounded-path
+    - not:
+        matches: stops-at-first-match

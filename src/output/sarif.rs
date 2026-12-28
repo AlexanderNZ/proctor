@@ -106,3 +106,32 @@ fn uri(path: &str) -> String {
     }
     uri
 }
+
+#[cfg(test)]
+mod tests {
+    //! A unit test of a pure function: the list of rules comes from the registry, and no rule
+    //! of it skips test code yet (docs/design/values-and-secrets.md, § The work, ticket 1).
+
+    use super::*;
+    use crate::rules::no_swallowed_error;
+
+    #[test]
+    fn the_help_of_a_rule_that_skips_test_code_holds_the_line_of_the_test_paths() {
+        let rule = RuleSpec {
+            skips_test_code: true,
+            ..no_swallowed_error::rule::RULE
+        };
+
+        let help = &descriptor(&rule)["help"];
+
+        for form in ["text", "markdown"] {
+            let lines: Vec<&str> = help[form].as_str().unwrap_or_default().lines().collect();
+            assert!(
+                lines.get(1).is_some_and(|line| line.starts_with(
+                    "skips test code: the default test paths, with check.test-paths added and check.drop-test-paths taken away; by default **/test/**, "
+                )),
+                "{form}: {lines:?}"
+            );
+        }
+    }
+}

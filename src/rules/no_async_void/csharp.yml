@@ -1,0 +1,106 @@
+# C7 no-async-void, in C#: a method or a local function that has the `async` modifier and
+# the return type `void`, and is not an event handler or an override. The words of a finding
+# are in rule.rs. The examples are the tests.
+#
+# The finding starts at the name of the method or the local function. A lambda has no written
+# return type, so it is not read. The two kinds of node name their return type with different
+# fields: `returns` for a method, `type` for a local function.
+rule:
+  kind: identifier
+  inside:
+    field: name
+    any:
+      - kind: method_declaration
+        all:
+          - has:
+              field: returns
+              kind: predefined_type
+              regex: '^void$'
+          - matches: async-and-not-exempt
+      - kind: local_function_statement
+        all:
+          - has:
+              field: type
+              kind: predefined_type
+              regex: '^void$'
+          - matches: async-and-not-exempt
+
+utils:
+  # The `async` modifier, and none of the two exemptions.
+  async-and-not-exempt:
+    all:
+      - has:
+          kind: modifier
+          regex: '^async$'
+      # An override: the base class fixes the signature.
+      - not:
+          has:
+            kind: modifier
+            regex: '^override$'
+      # An event handler.
+      - not:
+          has:
+            field: parameters
+            kind: parameter_list
+            matches: event-handler-parameters
+
+  # Exactly two parameters, and the name of the type of the second ends in `EventArgs`. The name
+  # is the last name of the type: type arguments, a `?` and a qualifier do not count. `nthChild`
+  # counts the parameters only, so an attribute on a parameter does not move them.
+  event-handler-parameters:
+    all:
+      - has:
+          kind: parameter
+          nthChild:
+            position: 2
+            ofRule:
+              kind: parameter
+          has:
+            field: type
+            matches: type-named-event-args
+      - not:
+          has:
+            kind: parameter
+            nthChild:
+              position: 3
+              ofRule:
+                kind: parameter
+
+  # A type whose name ends in `EventArgs`, with or without a `?`.
+  type-named-event-args:
+    any:
+      - matches: plain-type-named-event-args
+      - kind: nullable_type
+        has:
+          matches: plain-type-named-event-args
+
+  # `EventArgs`, `DataEventArgs<string>`, `System.EventArgs` or `System.DataEventArgs<string>`.
+  # The type arguments are not a child of the identifier, so `Wrapper<EventArgs>` does not match.
+  plain-type-named-event-args:
+    any:
+      - kind: identifier
+        regex: 'EventArgs$'
+      - kind: generic_name
+        has:
+          kind: identifier
+          regex: 'EventArgs$'
+      # A qualifier is a `qualified_name` (`System.EventArgs`) or an `alias_qualified_name`
+      # (`global::EventArgs`). The field `name` is the last name in both.
+      - kind: qualified_name
+        has:
+          field: name
+          matches: last-name-event-args
+      - kind: alias_qualified_name
+        has:
+          field: name
+          matches: last-name-event-args
+
+  # The last name of a qualified type: an identifier or a generic name that ends in `EventArgs`.
+  last-name-event-args:
+    any:
+      - kind: identifier
+        regex: 'EventArgs$'
+      - kind: generic_name
+        has:
+          kind: identifier
+          regex: 'EventArgs$'

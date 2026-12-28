@@ -1,0 +1,36 @@
+# C13 no-object-literal-assertion, in TypeScript: an object literal, or an array literal with
+# an element, that `as` or `<T>` asserts to a type. The words of a finding are in rule.rs. The
+# examples are the tests.
+rule:
+  any:
+    - kind: object
+    - kind: array
+      has:
+        nthChild:
+          position: 1
+          ofRule:
+            not:
+              kind: comment
+  inside:
+    stopBy:
+      not:
+        kind: parenthesized_expression
+    any:
+      - kind: as_expression
+        not:
+          any:
+            - has:
+                kind: predefined_type
+                regex: ^unknown$
+            - has:
+                regex: ^const$
+      - kind: type_assertion
+        not:
+          has:
+            kind: type_arguments
+            any:
+              - has:
+                  kind: predefined_type
+                  regex: ^unknown$
+              - has:
+                  regex: ^const$

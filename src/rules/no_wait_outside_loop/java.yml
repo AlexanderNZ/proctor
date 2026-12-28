@@ -1,0 +1,36 @@
+# C2 no-wait-outside-loop, in Java: a call of `wait` that no loop of its method
+# encloses. The words of a finding are in rule.rs. The examples are the tests.
+#
+# The match is the name of the call, so a finding starts at `wait`, not at the
+# receiver. The cheap tests run first: an identifier whose text is `wait`.
+rule:
+  kind: identifier
+  regex: '^wait$'
+  all:
+    # The name of a call that takes up to two arguments: `wait()`, `wait(ms)` and
+    # `wait(ms, ns)`. A third argument is another method, not `Object.wait`.
+    - inside:
+        kind: method_invocation
+        field: name
+        has:
+          field: arguments
+          kind: argument_list
+          not:
+            has:
+              nthChild: 3
+    # No loop between the call and the nearest method, constructor, lambda or class
+    # body. A lambda and a class body stop the search: their code runs when someone
+    # calls it, not once for each turn of the loop around them.
+    - not:
+        inside:
+          any:
+            - kind: while_statement
+            - kind: do_statement
+            - kind: for_statement
+            - kind: enhanced_for_statement
+          stopBy:
+            any:
+              - kind: method_declaration
+              - kind: constructor_declaration
+              - kind: lambda_expression
+              - kind: class_body

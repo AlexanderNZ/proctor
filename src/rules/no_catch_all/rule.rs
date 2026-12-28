@@ -27,11 +27,14 @@ pub const RULE: RuleSpec = RuleSpec {
         recommended: Level::ReportOnly,
         later_languages: &[],
     }),
+    skips_test_code: false,
+    role: None,
     kind: RuleKind::Pattern(&[
         LanguagePattern {
             language: Language::Java,
             yaml: include_str!("java.yml"),
             offending_code: OffendingCode::Matched,
+            shared_utils: None,
         },
         // TypeScript and TSX share one YAML: their grammars give the same node
         // kinds for what the rule matches, and each has its own examples.
@@ -39,16 +42,19 @@ pub const RULE: RuleSpec = RuleSpec {
             language: Language::TypeScript,
             yaml: include_str!("typescript.yml"),
             offending_code: OffendingCode::Matched,
+            shared_utils: None,
         },
         LanguagePattern {
             language: Language::Tsx,
             yaml: include_str!("typescript.yml"),
             offending_code: OffendingCode::Matched,
+            shared_utils: None,
         },
         LanguagePattern {
             language: Language::CSharp,
             yaml: include_str!("csharp.yml"),
             offending_code: OffendingCode::Matched,
+            shared_utils: None,
         },
     ]),
 };

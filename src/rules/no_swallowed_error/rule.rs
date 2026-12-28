@@ -22,16 +22,20 @@ pub const RULE: RuleSpec = RuleSpec {
         recommended: Level::Required,
         later_languages: &[],
     }),
+    skips_test_code: false,
+    role: None,
     kind: RuleKind::Pattern(&[
         LanguagePattern {
             language: Language::Rust,
             yaml: include_str!("rust.yml"),
             offending_code: OffendingCode::Matched,
+            shared_utils: None,
         },
         LanguagePattern {
             language: Language::Java,
             yaml: include_str!("java.yml"),
             offending_code: OffendingCode::Matched,
+            shared_utils: None,
         },
         // TypeScript and TSX share one YAML: their grammars give the same node
         // kinds for what the rule matches, and each has its own examples.
@@ -41,6 +45,7 @@ pub const RULE: RuleSpec = RuleSpec {
             // The promise `.catch(..)` match is the word `catch`: two of them in one
             // function are two findings, so the fingerprint holds the whole call.
             offending_code: OffendingCode::EnclosingCall,
+            shared_utils: None,
         },
         LanguagePattern {
             language: Language::Tsx,
@@ -48,11 +53,13 @@ pub const RULE: RuleSpec = RuleSpec {
             // The promise `.catch(..)` match is the word `catch`: two of them in one
             // function are two findings, so the fingerprint holds the whole call.
             offending_code: OffendingCode::EnclosingCall,
+            shared_utils: None,
         },
         LanguagePattern {
             language: Language::CSharp,
             yaml: include_str!("csharp.yml"),
             offending_code: OffendingCode::Matched,
+            shared_utils: None,
         },
     ]),
 };

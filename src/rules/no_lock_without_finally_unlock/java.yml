@@ -1,0 +1,78 @@
+# C5 no-lock-without-finally-unlock, in Java: a `lock()` statement that no `try` with a
+# `finally` that unlocks follows. The words of a finding are in rule.rs. The examples are
+# the tests.
+#
+# The finding starts at the name of the call, `lock` or `lockInterruptibly`. The receiver
+# is `$X`, and a metavariable keeps the first value it binds, so the order of the parts
+# matters (docs/design/language-rules.md, "How a pattern ties two names"): each part is one
+# item of an explicit `all`, run in the order written. The statement binds `$X` first,
+# with an atomic `pattern`, and only then do the two `not` items look for an `unlock` of
+# `$X`. With `$X` unbound, a `finally` that unlocks another lock would pass.
+rule:
+  kind: identifier
+  regex: '^(lock|lockInterruptibly)$'
+  all:
+    # 1. The name of a call with no arguments that is a statement: `x.lock();`. This binds
+    #    `$X`.
+    - inside:
+        kind: method_invocation
+        field: name
+        inside:
+          any:
+            - pattern: $X.lock();
+            - pattern: $X.lockInterruptibly();
+    # 2. Not followed by a `try` with a `finally` that unlocks `$X`. The search of the
+    #    following statements passes comments and ends, inclusively, at the first other
+    #    statement, so the `try` must be the next statement.
+    - not:
+        inside:
+          kind: method_invocation
+          field: name
+          inside:
+            kind: expression_statement
+            precedes:
+              any:
+                - kind: try_statement
+                - kind: try_with_resources_statement
+              has:
+                kind: finally_clause
+                has:
+                  pattern: $X.unlock()
+                  stopBy: end
+              stopBy:
+                not:
+                  any:
+                    - kind: line_comment
+                    - kind: block_comment
+    # 3. Not in the body of a `try` with a `finally` that unlocks `$X`. A `catch`, a
+    #    `finally`, a lambda, a method and a class body end the search: they are not the
+    #    body of the `try`, and a lambda or a method runs when someone calls it.
+    - not:
+        inside:
+          any:
+            - kind: try_statement
+            - kind: try_with_resources_statement
+          has:
+            kind: finally_clause
+            has:
+              pattern: $X.unlock()
+              stopBy: end
+          stopBy:
+            any:
+              - kind: catch_clause
+              - kind: finally_clause
+              - kind: lambda_expression
+              - kind: method_declaration
+              - kind: constructor_declaration
+              - kind: class_body
+    # 4. The file imports `java.util.concurrent.locks` or a type from it. This is last: the
+    #    search of the file runs only for a `lock()` that already lacks its `finally`. It
+    #    keeps out the `lock()` methods of the domain, such as `account.lock()`.
+    - inside:
+        kind: program
+        stopBy: end
+        has:
+          kind: import_declaration
+          has:
+            kind: scoped_identifier
+            regex: '^java\.util\.concurrent\.locks(\.|$)'

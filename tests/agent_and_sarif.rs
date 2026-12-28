@@ -513,6 +513,20 @@ fn rule_slugs() -> Vec<String> {
     slugs
 }
 
+/// The lines that follow the `[rules]` lines of a repository for the rule `slug`: a layer
+/// `domain` that holds every file of `src` for a rule keyed on the role `domain`
+/// (docs/design/layer-keyed-rules.md, "The `role` key"), and nothing for another rule.
+fn domain_layer(slug: &str) -> &'static str {
+    let keyed = proctor::rules::REGISTRY
+        .iter()
+        .any(|rule| rule.id == slug && rule.role.is_some());
+    if keyed {
+        "\n\n[layers.domain]\npaths = [\"src/**\"]\nmay-import = []"
+    } else {
+        ""
+    }
+}
+
 /// The `bad` example of the first language that the rule in `folder` has one for, and its file
 /// extension. Rust comes first, but a rule can have no Rust pattern (C1).
 fn first_bad_example(folder: &str) -> (String, &'static str) {
@@ -558,7 +572,7 @@ fn the_agent_format_never_says_how_to_switch_off_or_allow_a_rule_for_any_rule() 
     let mut texts: Vec<(String, String)> = Vec::new();
     for slug in &slugs {
         let folder = slug.replace('-', "_");
-        let repo = Repo::with_rules(&format!("{slug} = \"required\""));
+        let repo = Repo::with_rules(&format!("{slug} = \"required\"{}", domain_layer(slug)));
         if let Some(example) = first_example_repository(&folder) {
             // A boundary rule: a copy of its example repository, with its layer map.
             repo.dir.copy_from(&example, &["**/*"]).unwrap();
@@ -584,7 +598,10 @@ fn the_agent_format_never_says_how_to_switch_off_or_allow_a_rule_for_any_rule() 
         .map(|slug| format!("{slug} = \"required\""))
         .collect::<Vec<_>>()
         .join("\n");
-    let repo = Repo::with_rules(&every_rule);
+    // A rule keyed on a role needs a layer that has the role: the one file is in it.
+    let repo = Repo::with_rules(&format!(
+        "{every_rule}\n\n[layers.domain]\npaths = [\"src/comments.rs\"]\nmay-import = []"
+    ));
     repo.track(
         "src/comments.rs",
         "fn a() {\n    // proctor: allow no-swallowed-error\n    f();\n}\n\
@@ -738,6 +755,176 @@ const ONE_FINDING_SARIF: &str = r#"{
             },
             {
               "help": {
+                "markdown": "@explain:no-wait-outside-loop@",
+                "text": "@explain:no-wait-outside-loop@"
+              },
+              "id": "no-wait-outside-loop",
+              "shortDescription": {
+                "text": "a `wait` outside a loop can return before the condition it waits for holds"
+              }
+            },
+            {
+              "help": {
+                "markdown": "@explain:no-unsafe-double-checked-locking@",
+                "text": "@explain:no-unsafe-double-checked-locking@"
+              },
+              "id": "no-unsafe-double-checked-locking",
+              "shortDescription": {
+                "text": "double-checked locking on a field that isn't `volatile` can hand out an object before it's built"
+              }
+            },
+            {
+              "help": {
+                "markdown": "@explain:no-interrupt-swallow@",
+                "text": "@explain:no-interrupt-swallow@"
+              },
+              "id": "no-interrupt-swallow",
+              "shortDescription": {
+                "text": "a caught interrupt that isn't restored is lost, so the code that asked the thread to stop never learns it"
+              }
+            },
+            {
+              "help": {
+                "markdown": "@explain:no-lock-without-finally-unlock@",
+                "text": "@explain:no-lock-without-finally-unlock@"
+              },
+              "id": "no-lock-without-finally-unlock",
+              "shortDescription": {
+                "text": "a lock released outside a `finally` stays held when the code it guards throws"
+              }
+            },
+            {
+              "help": {
+                "markdown": "@explain:no-equals-without-hashcode@",
+                "text": "@explain:no-equals-without-hashcode@"
+              },
+              "id": "no-equals-without-hashcode",
+              "shortDescription": {
+                "text": "a class that overrides `equals` without `hashCode` breaks every hash-based collection"
+              }
+            },
+            {
+              "help": {
+                "markdown": "@explain:no-async-void@",
+                "text": "@explain:no-async-void@"
+              },
+              "id": "no-async-void",
+              "shortDescription": {
+                "text": "an `async void` method can't be awaited, so its errors reach no caller"
+              }
+            },
+            {
+              "help": {
+                "markdown": "@explain:no-lock-on-public-object@",
+                "text": "@explain:no-lock-on-public-object@"
+              },
+              "id": "no-lock-on-public-object",
+              "shortDescription": {
+                "text": "a `lock` on an object that other code can reach can deadlock with code you don't control"
+              }
+            },
+            {
+              "help": {
+                "markdown": "@explain:no-throw-ex@",
+                "text": "@explain:no-throw-ex@"
+              },
+              "id": "no-throw-ex",
+              "shortDescription": {
+                "text": "rethrowing a caught exception by name replaces its stack trace with this line"
+              }
+            },
+            {
+              "help": {
+                "markdown": "@explain:no-throw-in-dispose-or-finalizer@",
+                "text": "@explain:no-throw-in-dispose-or-finalizer@"
+              },
+              "id": "no-throw-in-dispose-or-finalizer",
+              "shortDescription": {
+                "text": "an exception thrown from `Dispose` or a finalizer hides the error that was already on its way, or ends the process"
+              }
+            },
+            {
+              "help": {
+                "markdown": "@explain:no-object-wrapper-types@",
+                "text": "@explain:no-object-wrapper-types@"
+              },
+              "id": "no-object-wrapper-types",
+              "shortDescription": {
+                "text": "`String`, `Number` and the other wrapper types are object types, not the primitive types the code means"
+              }
+            },
+            {
+              "help": {
+                "markdown": "@explain:no-any-return-type@",
+                "text": "@explain:no-any-return-type@"
+              },
+              "id": "no-any-return-type",
+              "shortDescription": {
+                "text": "a function that returns `any` turns off type checking in every caller"
+              }
+            },
+            {
+              "help": {
+                "markdown": "@explain:no-object-literal-assertion@",
+                "text": "@explain:no-object-literal-assertion@"
+              },
+              "id": "no-object-literal-assertion",
+              "shortDescription": {
+                "text": "a type assertion on a literal stops the type checker from checking it"
+              }
+            },
+            {
+              "help": {
+                "markdown": "@explain:no-unsafe-without-safety-comment@",
+                "text": "@explain:no-unsafe-without-safety-comment@"
+              },
+              "id": "no-unsafe-without-safety-comment",
+              "shortDescription": {
+                "text": "an `unsafe` block or `unsafe impl` with no comment that says why it is sound"
+              }
+            },
+            {
+              "help": {
+                "markdown": "@explain:no-hardcoded-secret@",
+                "text": "@explain:no-hardcoded-secret@"
+              },
+              "id": "no-hardcoded-secret",
+              "shortDescription": {
+                "text": "a secret is written in the code, so everyone who can read the code can read the secret"
+              }
+            },
+            {
+              "help": {
+                "markdown": "@explain:no-return-null-collection@",
+                "text": "@explain:no-return-null-collection@"
+              },
+              "id": "no-return-null-collection",
+              "shortDescription": {
+                "text": "a method that returns a collection returns `null`, so every caller needs a null check, and one of them will forget"
+              }
+            },
+            {
+              "help": {
+                "markdown": "@explain:no-float-literal-equality@",
+                "text": "@explain:no-float-literal-equality@"
+              },
+              "id": "no-float-literal-equality",
+              "shortDescription": {
+                "text": "a floating-point value is compared to a literal with `==` or `!=`, and floating-point values that should be equal often aren't"
+              }
+            },
+            {
+              "help": {
+                "markdown": "@explain:no-assertion-side-effects@",
+                "text": "@explain:no-assertion-side-effects@"
+              },
+              "id": "no-assertion-side-effects",
+              "shortDescription": {
+                "text": "an assertion changes state, so the program does something different when assertions are off"
+              }
+            },
+            {
+              "help": {
                 "markdown": "@explain:no-undeclared-layer-import@",
                 "text": "@explain:no-undeclared-layer-import@"
               },
@@ -764,6 +951,76 @@ const ONE_FINDING_SARIF: &str = r#"{
               "id": "no-banned-package-import",
               "shortDescription": {
                 "text": "a layer imports a package that its `banned-packages` list names"
+              }
+            },
+            {
+              "help": {
+                "markdown": "@explain:no-query-in-loop@",
+                "text": "@explain:no-query-in-loop@"
+              },
+              "id": "no-query-in-loop",
+              "shortDescription": {
+                "text": "a database read inside a loop costs one round trip for each pass, where one query could load every row"
+              }
+            },
+            {
+              "help": {
+                "markdown": "@explain:no-sql-string-concatenation@",
+                "text": "@explain:no-sql-string-concatenation@"
+              },
+              "id": "no-sql-string-concatenation",
+              "shortDescription": {
+                "text": "a query text built from values is compiled again on every call, and a value in it can change what the query does"
+              }
+            },
+            {
+              "help": {
+                "markdown": "@explain:no-unbounded-variable-length-path@",
+                "text": "@explain:no-unbounded-variable-length-path@"
+              },
+              "id": "no-unbounded-variable-length-path",
+              "shortDescription": {
+                "text": "a variable-length path with no upper bound can walk the whole graph"
+              }
+            },
+            {
+              "help": {
+                "markdown": "@explain:no-stack-trace-in-response@",
+                "text": "@explain:no-stack-trace-in-response@"
+              },
+              "id": "no-stack-trace-in-response",
+              "shortDescription": {
+                "text": "a response carries an error's stack trace or full text, which tells the caller how the server is built"
+              }
+            },
+            {
+              "help": {
+                "markdown": "@explain:no-public-setter-on-value-equal-class@",
+                "text": "@explain:no-public-setter-on-value-equal-class@"
+              },
+              "id": "no-public-setter-on-value-equal-class",
+              "shortDescription": {
+                "text": "a domain class that compares by value can be changed by other code, so a copy that someone holds, or a key in a hash map, changes under them"
+              }
+            },
+            {
+              "help": {
+                "markdown": "@explain:no-long-parameter-list@",
+                "text": "@explain:no-long-parameter-list@"
+              },
+              "id": "no-long-parameter-list",
+              "shortDescription": {
+                "text": "a function with more parameters than the limit is hard to call correctly, and changes each time it needs more data"
+              }
+            },
+            {
+              "help": {
+                "markdown": "@explain:no-deep-nesting@",
+                "text": "@explain:no-deep-nesting@"
+              },
+              "id": "no-deep-nesting",
+              "shortDescription": {
+                "text": "blocks nested deeper than the limit in one function are hard to follow; return early, or move the inner part out"
               }
             },
             {

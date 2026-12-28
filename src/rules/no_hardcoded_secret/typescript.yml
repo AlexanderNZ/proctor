@@ -1,0 +1,190 @@
+# C15 no-hardcoded-secret in TypeScript, with its three forms: a string literal that a name that says
+# secret is given (the named form), a whole PEM private key (the private key form), and an
+# `Authorization` value with its credential (the header form). The words of a finding are in
+# rule.rs. The examples are the tests. (docs/design/values-and-secrets.md, "S1 `no-hardcoded-secret`".)
+rule:
+  all:
+    - any:
+        - kind: string
+        - kind: template_string
+          not:
+            has:
+              kind: template_substitution
+    - any:
+        # the named form
+        - all:
+            - any:
+                - matches: secret-value
+            - not:
+                matches: placeholder
+        # the private key form
+        - matches: private-key
+        # the header form
+        - matches: header
+
+utils:
+  secret-name:
+    regex: |-
+      (?:(?:^['"]?|[_.\-])(?:password|passwd|pwd|passphrase|secret|token|apikey|api[_.\-]+key|api[_.\-]+Key|apiKey|api[_.\-]+KEy|apiKEy|api[_.\-]+KEY|apiKEY|access[_.\-]+key|access[_.\-]+Key|accessKey|access[_.\-]+KEy|accessKEy|access[_.\-]+KEY|accessKEY|private[_.\-]+key|private[_.\-]+Key|privateKey|private[_.\-]+KEy|privateKEy|private[_.\-]+KEY|privateKEY|secret[_.\-]+key|secret[_.\-]+Key|secretKey|secret[_.\-]+KEy|secretKEy|secret[_.\-]+KEY|secretKEY|signing[_.\-]+key|signing[_.\-]+Key|signingKey|signing[_.\-]+KEy|signingKEy|signing[_.\-]+KEY|signingKEY|encryption[_.\-]+key|encryption[_.\-]+Key|encryptionKey|encryption[_.\-]+KEy|encryptionKEy|encryption[_.\-]+KEY|encryptionKEY)|(?:^['"]?|[_.\-]|[a-z0-9])(?:Password|PAssword|PASsword|PASSword|PASSWord|PASSWOrd|PASSWORd|PASSWORD|Passwd|PAsswd|PASswd|PASSwd|PASSWd|PASSWD|Pwd|PWd|PWD|Passphrase|PAssphrase|PASsphrase|PASSphrase|PASSPhrase|PASSPHrase|PASSPHRase|PASSPHRAse|PASSPHRASe|PASSPHRASE|Secret|SEcret|SECret|SECRet|SECREt|SECRET|Token|TOken|TOKen|TOKEn|TOKEN|Apikey|APikey|APIkey|APIKey|APIKEy|APIKEY|Api[_.\-]+key|Api[_.\-]+Key|ApiKey|Api[_.\-]+KEy|ApiKEy|Api[_.\-]+KEY|ApiKEY|APi[_.\-]+key|APi[_.\-]+Key|APiKey|APi[_.\-]+KEy|APiKEy|APi[_.\-]+KEY|APiKEY|API[_.\-]+key|API[_.\-]+Key|API[_.\-]+KEy|API[_.\-]+KEY|Access[_.\-]+key|Access[_.\-]+Key|AccessKey|Access[_.\-]+KEy|AccessKEy|Access[_.\-]+KEY|AccessKEY|ACcess[_.\-]+key|ACcess[_.\-]+Key|ACcessKey|ACcess[_.\-]+KEy|ACcessKEy|ACcess[_.\-]+KEY|ACcessKEY|ACCess[_.\-]+key|ACCess[_.\-]+Key|ACCessKey|ACCess[_.\-]+KEy|ACCessKEy|ACCess[_.\-]+KEY|ACCessKEY|ACCEss[_.\-]+key|ACCEss[_.\-]+Key|ACCEssKey|ACCEss[_.\-]+KEy|ACCEssKEy|ACCEss[_.\-]+KEY|ACCEssKEY|ACCESs[_.\-]+key|ACCESs[_.\-]+Key|ACCESsKey|ACCESs[_.\-]+KEy|ACCESsKEy|ACCESs[_.\-]+KEY|ACCESsKEY|ACCESS[_.\-]+key|ACCESS[_.\-]+Key|ACCESS[_.\-]+KEy|ACCESS[_.\-]+KEY|Private[_.\-]+key|Private[_.\-]+Key|PrivateKey|Private[_.\-]+KEy|PrivateKEy|Private[_.\-]+KEY|PrivateKEY|PRivate[_.\-]+key|PRivate[_.\-]+Key|PRivateKey|PRivate[_.\-]+KEy|PRivateKEy|PRivate[_.\-]+KEY|PRivateKEY|PRIvate[_.\-]+key|PRIvate[_.\-]+Key|PRIvateKey|PRIvate[_.\-]+KEy|PRIvateKEy|PRIvate[_.\-]+KEY|PRIvateKEY|PRIVate[_.\-]+key|PRIVate[_.\-]+Key|PRIVateKey|PRIVate[_.\-]+KEy|PRIVateKEy|PRIVate[_.\-]+KEY|PRIVateKEY|PRIVAte[_.\-]+key|PRIVAte[_.\-]+Key|PRIVAteKey|PRIVAte[_.\-]+KEy|PRIVAteKEy|PRIVAte[_.\-]+KEY|PRIVAteKEY|PRIVATe[_.\-]+key|PRIVATe[_.\-]+Key|PRIVATeKey|PRIVATe[_.\-]+KEy|PRIVATeKEy|PRIVATe[_.\-]+KEY|PRIVATeKEY|PRIVATE[_.\-]+key|PRIVATE[_.\-]+Key|PRIVATE[_.\-]+KEy|PRIVATE[_.\-]+KEY|Secret[_.\-]+key|Secret[_.\-]+Key|SecretKey|Secret[_.\-]+KEy|SecretKEy|Secret[_.\-]+KEY|SecretKEY|SEcret[_.\-]+key|SEcret[_.\-]+Key|SEcretKey|SEcret[_.\-]+KEy|SEcretKEy|SEcret[_.\-]+KEY|SEcretKEY|SECret[_.\-]+key|SECret[_.\-]+Key|SECretKey|SECret[_.\-]+KEy|SECretKEy|SECret[_.\-]+KEY|SECretKEY|SECRet[_.\-]+key|SECRet[_.\-]+Key|SECRetKey|SECRet[_.\-]+KEy|SECRetKEy|SECRet[_.\-]+KEY|SECRetKEY|SECREt[_.\-]+key|SECREt[_.\-]+Key|SECREtKey|SECREt[_.\-]+KEy|SECREtKEy|SECREt[_.\-]+KEY|SECREtKEY|SECRET[_.\-]+key|SECRET[_.\-]+Key|SECRET[_.\-]+KEy|SECRET[_.\-]+KEY|Signing[_.\-]+key|Signing[_.\-]+Key|SigningKey|Signing[_.\-]+KEy|SigningKEy|Signing[_.\-]+KEY|SigningKEY|SIgning[_.\-]+key|SIgning[_.\-]+Key|SIgningKey|SIgning[_.\-]+KEy|SIgningKEy|SIgning[_.\-]+KEY|SIgningKEY|SIGning[_.\-]+key|SIGning[_.\-]+Key|SIGningKey|SIGning[_.\-]+KEy|SIGningKEy|SIGning[_.\-]+KEY|SIGningKEY|SIGNing[_.\-]+key|SIGNing[_.\-]+Key|SIGNingKey|SIGNing[_.\-]+KEy|SIGNingKEy|SIGNing[_.\-]+KEY|SIGNingKEY|SIGNIng[_.\-]+key|SIGNIng[_.\-]+Key|SIGNIngKey|SIGNIng[_.\-]+KEy|SIGNIngKEy|SIGNIng[_.\-]+KEY|SIGNIngKEY|SIGNINg[_.\-]+key|SIGNINg[_.\-]+Key|SIGNINgKey|SIGNINg[_.\-]+KEy|SIGNINgKEy|SIGNINg[_.\-]+KEY|SIGNINgKEY|SIGNING[_.\-]+key|SIGNING[_.\-]+Key|SIGNING[_.\-]+KEy|SIGNING[_.\-]+KEY|Encryption[_.\-]+key|Encryption[_.\-]+Key|EncryptionKey|Encryption[_.\-]+KEy|EncryptionKEy|Encryption[_.\-]+KEY|EncryptionKEY|ENcryption[_.\-]+key|ENcryption[_.\-]+Key|ENcryptionKey|ENcryption[_.\-]+KEy|ENcryptionKEy|ENcryption[_.\-]+KEY|ENcryptionKEY|ENCryption[_.\-]+key|ENCryption[_.\-]+Key|ENCryptionKey|ENCryption[_.\-]+KEy|ENCryptionKEy|ENCryption[_.\-]+KEY|ENCryptionKEY|ENCRyption[_.\-]+key|ENCRyption[_.\-]+Key|ENCRyptionKey|ENCRyption[_.\-]+KEy|ENCRyptionKEy|ENCRyption[_.\-]+KEY|ENCRyptionKEY|ENCRYption[_.\-]+key|ENCRYption[_.\-]+Key|ENCRYptionKey|ENCRYption[_.\-]+KEy|ENCRYptionKEy|ENCRYption[_.\-]+KEY|ENCRYptionKEY|ENCRYPtion[_.\-]+key|ENCRYPtion[_.\-]+Key|ENCRYPtionKey|ENCRYPtion[_.\-]+KEy|ENCRYPtionKEy|ENCRYPtion[_.\-]+KEY|ENCRYPtionKEY|ENCRYPTion[_.\-]+key|ENCRYPTion[_.\-]+Key|ENCRYPTionKey|ENCRYPTion[_.\-]+KEy|ENCRYPTionKEy|ENCRYPTion[_.\-]+KEY|ENCRYPTionKEY|ENCRYPTIon[_.\-]+key|ENCRYPTIon[_.\-]+Key|ENCRYPTIonKey|ENCRYPTIon[_.\-]+KEy|ENCRYPTIonKEy|ENCRYPTIon[_.\-]+KEY|ENCRYPTIonKEY|ENCRYPTIOn[_.\-]+key|ENCRYPTIOn[_.\-]+Key|ENCRYPTIOnKey|ENCRYPTIOn[_.\-]+KEy|ENCRYPTIOnKEy|ENCRYPTIOn[_.\-]+KEY|ENCRYPTIOnKEY|ENCRYPTION[_.\-]+key|ENCRYPTION[_.\-]+Key|ENCRYPTION[_.\-]+KEy|ENCRYPTION[_.\-]+KEY))['"]?$
+  # The name of a setter: `set`, then a name that says secret.
+  setter-name:
+    all:
+      - regex: '(^|\.)set[A-Z_][^.]*$'
+      - matches: secret-name
+  # A node that is the value of a name that says secret.
+  secret-slot:
+    any:
+      # a `const`, `let` or `var`
+      - inside:
+          field: value
+          kind: variable_declarator
+          has:
+            field: name
+            matches: secret-name
+      # a class field
+      - inside:
+          field: value
+          kind: public_field_definition
+          has:
+            field: name
+            matches: secret-name
+      # an assignment, also to a member
+      - inside:
+          field: right
+          kind: assignment_expression
+          has:
+            field: left
+            matches: secret-name
+      # `||=` and `??=`
+      - inside:
+          field: right
+          kind: augmented_assignment_expression
+          all:
+            - has:
+                field: operator
+                regex: '^(\|\||\?\?)=$'
+            - has:
+                field: left
+                matches: secret-name
+      # an object literal key, a name or a string
+      - inside:
+          field: value
+          kind: pair
+          has:
+            field: key
+            matches: secret-name
+      # a parameter default
+      - inside:
+          field: value
+          kind: required_parameter
+          has:
+            field: pattern
+            matches: secret-name
+      # a default in a destructuring pattern
+      - inside:
+          field: right
+          kind: object_assignment_pattern
+          has:
+            field: left
+            matches: secret-name
+      # a setter `setX(..)` with one argument
+      - inside:
+          kind: arguments
+          not:
+            has:
+              nthChild: 2
+          inside:
+            field: arguments
+            kind: call_expression
+            has:
+              field: function
+              matches: setter-name
+  # A node that is that value, or the fallback of an expression that is that value.
+  secret-value:
+    any:
+      - matches: secret-slot
+      # the right side of `||` and `??`
+      - inside:
+          field: right
+          kind: binary_expression
+          all:
+            - has:
+                field: operator
+                regex: '^(\|\||\?\?)$'
+            - matches: secret-slot
+  # The eight filters of a value that is not a secret: the text of the literal is
+  # read as the text inside its quotes.
+  placeholder:
+    any:
+      # 1. no letter or digit
+      - regex: |-
+          ^(?:"|'|`)(?:[^\p{L}0-9]*)(?:"|'|`)$
+      # 2. holds white space
+      - regex: |-
+          ^(?:'(?:[^'\\]|\\.)*\s(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*\s(?:[^"\\]|\\.)*"|`(?s:.*)\s(?s:.*)`)$
+      # 3. a name, a key or a label, with no digit in a word
+      - regex: |-
+          ^(?:"|'|`)(?:[\p{L}_\-.:@/]+\*?)(?:"|'|`)$
+      # 3. a name, a key or a label, with a digit at the end of a word of a dotted or colon value
+      - all:
+          - regex: |-
+              ^(?:"|'|`)(?:(?:[\p{L}_\-.:@/]|[A-Za-z][0-9]+[.:])*(?:[A-Za-z][0-9]+)?\*?)(?:"|'|`)$
+          - regex: |-
+              [.:]
+      # 4. the name of an environment variable
+      - regex: |-
+          ^(?:"|'|`)(?:[A-Z0-9_]*_[A-Z0-9_]*)(?:"|'|`)$
+      # 5. a placeholder wrapper or a variable reference
+      - regex: |-
+          ^(?:"|'|`)(?:<[A-Za-z0-9_.\-]+>|\{[A-Za-z0-9_.\-]+\}|\{\{[A-Za-z0-9_.\-]+\}\}|%[A-Za-z0-9_.\-]+%|#\{[A-Za-z0-9_.\-]+\}|\$\([A-Za-z0-9_.\-]+\)|\$[A-Za-z0-9_]+|\$\{[A-Za-z0-9_.\-]+:?\})(?:"|'|`)$
+      # 6. one filler
+      - regex: |-
+          ^(?:"|'|`)(?:(?:[xX]+|[0\-]+))(?:"|'|`)$
+      # 7. a value word that says the value is not real
+      - matches: not-real-word
+      # 8. a URL with no @, or a path
+      - regex: |-
+          ^(?:"|'|`)(?:(?:https?://[^@]*|(?:/|\./)[a-z0-9/\-_.:{}]*))(?:"|'|`)$
+  # The private key form: a whole PEM private key. A header, then at least one line of key, then a
+  # footer. A line break is a real one or an escaped one (`\n`, `\r\n`). A header alone, a public
+  # key and a certificate are not flagged.
+  private-key:
+    regex: |-
+      -----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----(?:[ \t]*(?:\r?\n|\\(?:r\\)?n))+[ \t]*[A-Za-z0-9+/=](?s:.*?)(?:\r?\n|\\(?:r\\)?n)[ \t]*-----END (?:[A-Z0-9]+ )*PRIVATE KEY-----
+  # The header form: `Bearer` or `Basic`, in any case, and a credential of 16 characters or more
+  # from `A-Z a-z 0-9 . _ ~ + / - =`, with a letter and a digit, and no value word that says the
+  # value is not real (filter 7). A credential of one filler (filter 6) has no letter or no digit.
+  header:
+    all:
+      - regex: |-
+          ^(?:"|'|`)(?i:bearer|basic) [A-Za-z0-9._~+/=\-]{16,}(?:"|'|`)$
+      - regex: |-
+          ^(?:"|'|`)(?i:bearer|basic) [^ ]*[A-Za-z]
+      - regex: |-
+          ^(?:"|'|`)(?i:bearer|basic) [^ ]*[0-9]
+      - not:
+          matches: not-real-word
+      - not:
+          matches: documents-example
+  # A value word that says the value is not real, in any case (filter 7).
+  not-real-word:
+    regex: |-
+      (?:[^A-Za-z\x{80}-\x{10FFFF}](?:test|tests|fake|dummy|example|sample|placeholder|changeme|mock|stub|redacted|your)(?:[^A-Za-z\x{80}-\x{10FFFF}]|[A-Z])|(?:[^A-Za-z\x{80}-\x{10FFFF}]|[a-z])(?:Test|TEst|TESt|Tests|TEsts|TESts|TESTs|Fake|FAke|FAKe|Dummy|DUmmy|DUMmy|DUMMy|Example|EXample|EXAmple|EXAMple|EXAMPle|EXAMPLe|Sample|SAmple|SAMple|SAMPle|SAMPLe|Placeholder|PLaceholder|PLAceholder|PLACeholder|PLACEholder|PLACEHolder|PLACEHOlder|PLACEHOLder|PLACEHOLDer|PLACEHOLDEr|Changeme|CHangeme|CHAngeme|CHANgeme|CHANGeme|CHANGEme|CHANGEMe|Mock|MOck|MOCk|Stub|STub|STUb|Redacted|REdacted|REDacted|REDActed|REDACted|REDACTed|REDACTEd|Your|YOur|YOUr)(?:[^A-Za-z\x{80}-\x{10FFFF}]|[A-Z])|(?:[^A-Za-z\x{80}-\x{10FFFF}]|[a-z])(?:TEST|TESTS|FAKE|DUMMY|EXAMPLE|SAMPLE|PLACEHOLDER|CHANGEME|MOCK|STUB|REDACTED|YOUR)[^A-Za-z\x{80}-\x{10FFFF}])
+  # A literal that is the value of a key called `example` or `examples`, written as a name or as a
+  # string, alone or in the brackets of an array.
+  documents-example:
+    any:
+      - inside:
+          field: value
+          kind: pair
+          has:
+            field: key
+            regex: '^(?:examples?|"examples?"|''examples?'')$'
+      - inside:
+          kind: array
+          inside:
+            field: value
+            kind: pair
+            has:
+              field: key
+              regex: '^(?:examples?|"examples?"|''examples?'')$'

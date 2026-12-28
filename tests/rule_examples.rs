@@ -1,12 +1,14 @@
 //! The example test of the pattern rules (docs/design/pattern-rules.md, "What
-//! a rule is made of"). The YAML is the rule and the example files are its
+//! a rule is made of") and of the measure rules (docs/design/size-limits.md, "How a rule
+//! with a number is built"). The YAML is the rule and the example files are its
 //! tests: each rule's YAML runs on its `bad` and `good` examples, in each
-//! language that the rule claims.
+//! language that the rule claims. A measure rule counts on its examples at its default
+//! threshold in the same way.
 //!
 //! - The `bad` and `good` files exist.
-//! - The lines that the YAML flags in `bad` are exactly the lines that end
+//! - The lines that the rule flags in `bad` are exactly the lines that end
 //!   with the expect marker.
-//! - The YAML flags nothing in `good`.
+//! - The rule flags nothing in `good`.
 //!
 //! It also checks that each rule folder has a registry entry, and each entry a
 //! folder. The other tests break a copy of the rules, to show that each check
@@ -25,8 +27,8 @@ use std::path::{Path, PathBuf};
 use assert_fs::TempDir;
 use assert_fs::prelude::*;
 use proctor::language::Language;
-use proctor::pattern::{LanguagePattern, OffendingCode};
-use proctor::rules::{REGISTRY, RuleKind, RuleSpec};
+use proctor::pattern::{LanguagePattern, OffendingCode, SharedUtils};
+use proctor::rules::{Measure, REGISTRY, RuleKind, RuleSpec};
 
 /// The comment that ends each line a `bad` example must flag.
 const EXPECT: &str = "// proctor: expect";
@@ -58,12 +60,18 @@ fn rule_problems(registry: &[RuleSpec], rules_dir: &Path) -> Vec<String> {
     for rule in registry {
         let patterns = match rule.kind {
             RuleKind::Pattern(patterns) => patterns,
+            RuleKind::Measure(measure) => {
+                for &language in measure.languages {
+                    problems.extend(measure_problems(rule, measure, language, rules_dir));
+                }
+                continue;
+            }
             // The examples of a boundary rule are example repositories, which its own test file
             // runs through `proctor check` (docs/design/layers.md, "How boundary rules are tested").
             RuleKind::Boundary(_) => continue,
             RuleKind::Allow => {
                 problems.push(format!(
-                    "{}: the registry holds pattern and boundary rules only",
+                    "{}: the registry holds pattern, measure and boundary rules only",
                     rule.id
                 ));
                 continue;
@@ -110,11 +118,42 @@ fn pattern_problems(
     language_pattern: &LanguagePattern,
     rules_dir: &Path,
 ) -> Vec<String> {
-    let language = language_pattern.language;
     let pattern = match language_pattern.compile() {
         Ok(pattern) => pattern,
         Err(error) => return vec![format!("{}: {error}", rule.id)],
     };
+    flag_problems(rule, language_pattern.language, rules_dir, |source| {
+        pattern
+            .find(source)
+            .into_iter()
+            .map(|found| found.line)
+            .collect()
+    })
+}
+
+/// The problems of one measure rule in one language, counted at its default threshold.
+fn measure_problems(
+    rule: &RuleSpec,
+    measure: Measure,
+    language: Language,
+    rules_dir: &Path,
+) -> Vec<String> {
+    flag_problems(rule, language, rules_dir, |source| {
+        (measure.find)(language, source, measure.default_threshold)
+            .into_iter()
+            .map(|measured| measured.at.line)
+            .collect()
+    })
+}
+
+/// The problems of the `bad` and `good` examples of `rule` in `language`, where `flagged` gives
+/// the lines that the rule flags in a source.
+fn flag_problems(
+    rule: &RuleSpec,
+    language: Language,
+    rules_dir: &Path,
+    flagged: impl Fn(&str) -> BTreeSet<usize>,
+) -> Vec<String> {
     let mut problems = Vec::new();
     for (name, must_flag) in [("bad", true), ("good", false)] {
         let file = example_file(rule, language, name);
@@ -141,11 +180,7 @@ fn pattern_problems(
         if must_flag && expected.is_empty() {
             problems.push(format!("{}: {file} has no line marked `{EXPECT}`", rule.id));
         }
-        let flagged: BTreeSet<usize> = pattern
-            .find(&source)
-            .into_iter()
-            .map(|found| found.line)
-            .collect();
+        let flagged = flagged(&source);
         problems.extend(
             expected
                 .difference(&flagged)
@@ -343,7 +378,7 @@ fn a_registry_entry_that_is_not_a_pattern_rule_fails() {
 
     assert_eq!(
         rule_problems(&registry, &rules_dir()),
-        ["no-swallowed-error: the registry holds pattern and boundary rules only"]
+        ["no-swallowed-error: the registry holds pattern, measure and boundary rules only"]
     );
 }
 
@@ -358,6 +393,7 @@ fn problems_with_yaml(language: Language, yaml: &'static str) -> Vec<String> {
         language,
         yaml,
         offending_code: OffendingCode::Matched,
+        shared_utils: None,
     }]));
     let registry = [RuleSpec {
         kind: RuleKind::Pattern(patterns),
@@ -540,6 +576,7 @@ fn the_typescript_examples_hold_a_catch_with_a_truly_empty_body() {
         language: Language::TypeScript,
         yaml: typescript_yaml_for_empty_bodies_only(),
         offending_code: OffendingCode::Matched,
+        shared_utils: None,
     }
     .compile()
     .unwrap();
@@ -547,6 +584,7 @@ fn the_typescript_examples_hold_a_catch_with_a_truly_empty_body() {
         language: Language::Tsx,
         yaml: typescript_yaml_for_empty_bodies_only(),
         offending_code: OffendingCode::Matched,
+        shared_utils: None,
     }
     .compile()
     .unwrap();
@@ -573,5 +611,82 @@ fn the_typescript_examples_hold_a_catch_with_a_truly_empty_body() {
 
         assert!(flagged.is_subset(&marked), "{file}: {flagged:?}");
         assert_eq!(flagged.len(), empty_catches, "{file}: {flagged:?}");
+    }
+}
+
+/// The shared file of import gates `shared`, with the entry `gate` turned off: the entry stays,
+/// and matches nothing, so each rule that uses it still compiles.
+fn shared_with_gate_off(shared: SharedUtils, gate: &str) -> SharedUtils {
+    let key = format!("  {gate}:");
+    let mut yaml = String::new();
+    let mut in_entry = false;
+    for line in shared.yaml.lines() {
+        if in_entry && line.starts_with("    ") {
+            continue;
+        }
+        in_entry = line == key;
+        yaml.push_str(line);
+        yaml.push('\n');
+        if in_entry {
+            yaml.push_str("    not:\n      pattern: $A\n");
+        }
+    }
+    assert!(
+        yaml != shared.yaml,
+        "the shared file of {} has no entry {gate}",
+        shared.path
+    );
+    SharedUtils {
+        path: shared.path,
+        yaml: Box::leak(yaml.into_boxed_str()),
+    }
+}
+
+/// The problems of the examples of the rule `rule_id` in `language` when the gate `gate` of its
+/// shared file of import gates is turned off.
+fn problems_with_gate_off(rule_id: &str, language: Language, gate: &str) -> Vec<String> {
+    let rule = REGISTRY.iter().find(|rule| rule.id == rule_id).unwrap();
+    assert!(
+        matches!(rule.kind, RuleKind::Pattern(_)),
+        "{rule_id} is not a pattern rule"
+    );
+    let RuleKind::Pattern(patterns) = rule.kind else {
+        unreachable!("the assertion above holds")
+    };
+    let own = patterns
+        .iter()
+        .find(|pattern| pattern.language == language)
+        .unwrap();
+    let shared = own.shared_utils.unwrap();
+    let changed = LanguagePattern {
+        shared_utils: Some(shared_with_gate_off(shared, gate)),
+        ..*own
+    };
+    pattern_problems(rule, &changed, &rules_dir())
+}
+
+#[test]
+fn a_library_that_the_shared_gates_lose_fails_the_examples_of_both_rules_that_use_them() {
+    // "One list": D1 `no-query-in-loop` and D2 `no-sql-string-concatenation` read the same gate
+    // of the same file (docs/design/data-access.md, "How we'll know it works", test 8). A library
+    // that the file stops counting is a library whose marked lines no rule flags any more.
+    for (language, gate) in [
+        (Language::Java, "gate-neo4j-driver"),
+        (Language::CSharp, "gate-dapper"),
+        (Language::TypeScript, "gate-knex"),
+        (Language::Rust, "gate-diesel"),
+    ] {
+        for rule_id in ["no-query-in-loop", "no-sql-string-concatenation"] {
+            let problems = problems_with_gate_off(rule_id, language, gate);
+
+            assert!(
+                !problems.is_empty()
+                    && problems
+                        .iter()
+                        .all(|problem| problem.ends_with(" is marked but not flagged")),
+                "{rule_id} in {} with {gate} off: {problems:?}",
+                language.name()
+            );
+        }
     }
 }

@@ -1,0 +1,207 @@
+# D2 no-sql-string-concatenation, in Java: the query text of a database call is built from a
+# value. The words of a finding are in rule.rs. The examples are the tests
+# (docs/design/data-access.md, "D2 `no-sql-string-concatenation`").
+#
+# The rule looks at the first argument of a text call (mark 2 of the design: a call of a library
+# on the list) in a file that imports the library. The import gates are in the shared file
+# `no_query_in_loop/imports/java.yml`. The argument has to be built in place, and its first part
+# has to be a literal that starts with a statement keyword:
+#   - `+`: `"SELECT … WHERE id = " + id`;
+#   - `String.format(..)` and `MessageFormat.format(..)`;
+#   - `"…".formatted(..)` on a string or a text block.
+# It is not a finding when every operand or argument is a constant (a literal, or a name in
+# capitals), or when the only values stand where SQL wants a name (straight after `FROM`, `JOIN`,
+# `INTO`, `UPDATE` or `TABLE`).
+#
+# A finding starts at the start of the built text, and its fingerprint holds that text
+# (`OffendingCode::Matched`).
+rule:
+  all:
+    # The cheap checks come first, and the import gate of each library last: a gate looks at the
+    # whole file, and most calls in a file are not text calls. The place comes before the form,
+    # because a long chain of `+` holds one node of the form for each operand, and only the whole
+    # chain is the first argument of a call.
+    - nthChild: 1
+    - inside:
+        kind: argument_list
+        inside:
+          kind: method_invocation
+          has:
+            field: name
+            regex: '^(?:executeQuery|executeUpdate|executeLargeUpdate|execute|addBatch|prepareStatement|prepareCall|query|queryForObject|queryForList|queryForMap|queryForRowSet|queryForStream|update|batchUpdate|sql|createQuery|createNativeQuery|run|executableQuery)$'
+    - any:
+        - matches: plus-built
+        - matches: format-built
+        - matches: formatted-built
+    - inside:
+        kind: argument_list
+        inside:
+          kind: method_invocation
+          matches: text-call
+
+utils:
+  # --- The forms of built text. Each one is the node of the whole text.
+
+  # `+`: the text of the node starts with a literal that starts with a statement keyword, so the
+  # first operand is that literal. Some operand after the first is a value.
+  plus-built:
+    kind: binary_expression
+    all:
+      - matches: statement-start
+      - has:
+          field: operator
+          regex: '^\+$'
+      - has:
+          stopBy: end
+          matches: value-operand
+
+  # `String.format("SELECT …", ..)` and `MessageFormat.format("SELECT …", ..)`: a statement
+  # literal, an argument after it that is not a constant, and a placeholder in the literal that
+  # does not stand where SQL wants a name.
+  format-built:
+    kind: method_invocation
+    all:
+      - has:
+          field: name
+          regex: '^format$'
+      - has:
+          field: arguments
+          has:
+            nthChild: 1
+            kind: string_literal
+            matches: statement-text
+      - has:
+          field: arguments
+          has:
+            nthChild: n+2
+            not:
+              matches: constant-operand
+      - any:
+          - all:
+              - has:
+                  field: object
+                  regex: '^(?:[\w.]+\.)?String$'
+              - not:
+                  has:
+                    field: arguments
+                    has:
+                      nthChild: 1
+                      matches: only-names-in-percent-format
+          - all:
+              - has:
+                  field: object
+                  regex: '^(?:[\w.]+\.)?MessageFormat$'
+              - not:
+                  has:
+                    field: arguments
+                    has:
+                      nthChild: 1
+                      matches: only-names-in-brace-format
+
+  # `"SELECT …".formatted(..)`, on a string or a text block.
+  formatted-built:
+    kind: method_invocation
+    all:
+      - has:
+          field: name
+          regex: '^formatted$'
+      - has:
+          field: object
+          kind: string_literal
+          matches: statement-text
+          not:
+            matches: only-names-in-percent-format
+      - has:
+          field: arguments
+          has:
+            nthChild: n+1
+            not:
+              matches: constant-operand
+
+  # --- The values.
+
+  # The text of the node starts with a statement keyword, in a literal: after the opening quotes,
+  # white space and an optional `(`, a keyword in any letter case, and then white space, `(`, `*`,
+  # a quote or the end of the text.
+  statement-start:
+    regex: '(?-u)^"+\s*\(?\s*(?i:select|with|insert|update|delete|merge|exec|execute|call|match|optional\s+match|create|unwind|return)(?:[\s(*\\"]|$)'
+  statement-text:
+    kind: string_literal
+    matches: statement-start
+
+  # A part that cannot change: a literal, or a name in capitals, alone or after a qualifier.
+  constant-operand:
+    any:
+      - kind: string_literal
+      - kind: decimal_integer_literal
+      - kind: hex_integer_literal
+      - kind: octal_integer_literal
+      - kind: binary_integer_literal
+      - kind: decimal_floating_point_literal
+      - kind: hex_floating_point_literal
+      - kind: character_literal
+      - kind: 'true'
+      - kind: 'false'
+      - kind: null_literal
+      - kind: identifier
+        regex: '^[A-Z][A-Z0-9_]*$'
+      - kind: field_access
+        has:
+          field: field
+          regex: '^[A-Z][A-Z0-9_]*$'
+
+  # An operand of `+` that is a value: the right side of a `+`, not a constant, and not straight
+  # after `FROM`, `JOIN`, `INTO`, `UPDATE` or `TABLE`, where SQL wants a name and a parameter
+  # cannot go. What comes before the operand is its sibling `left`, and the text of `left` ends
+  # with the last literal before the operand.
+  value-operand:
+    all:
+      - inside:
+          field: right
+          kind: binary_expression
+          not:
+            has:
+              field: left
+              regex: '(?i-u:\b(?:from|join|into|update|table))[ \t\r\n]+"+$'
+      - not:
+          matches: constant-operand
+
+  # A format string in which each placeholder (`%s`, `%d`) comes straight after `FROM`, `JOIN`,
+  # `INTO`, `UPDATE` or `TABLE`. A `%%` is a percent sign.
+  only-names-in-percent-format:
+    kind: string_literal
+    regex: '(?s)^"+(?:(?:[^%]|%%)*?(?i-u:\b(?:from|join|into|update|table))[ \t\r\n]+%[a-zA-Z])+(?:[^%]|%%)*"+$'
+  # The same for `MessageFormat`, whose placeholders are `{0}` and `{1}`.
+  only-names-in-brace-format:
+    kind: string_literal
+    regex: '(?s)^"+(?:[^{]*?(?i-u:\b(?:from|join|into|update|table))[ \t\r\n]+\{[0-9]+\})+[^{]*"+$'
+
+  # --- Mark 1: the text calls of the libraries, each with its import gate. The node is the call
+  # whose first argument is the text.
+  text-call:
+    kind: method_invocation
+    any:
+      # JDBC: `java.sql`.
+      - all:
+          - has:
+              field: name
+              regex: '^(?:executeQuery|executeUpdate|executeLargeUpdate|execute|addBatch|prepareStatement|prepareCall)$'
+          - matches: gate-jdbc
+      # Spring JDBC: `org.springframework.jdbc`.
+      - all:
+          - has:
+              field: name
+              regex: '^(?:query|queryForObject|queryForList|queryForMap|queryForRowSet|queryForStream|update|batchUpdate|execute|sql)$'
+          - matches: gate-spring-jdbc
+      # JPA and Hibernate.
+      - all:
+          - has:
+              field: name
+              regex: '^(?:createQuery|createNativeQuery)$'
+          - matches: gate-jpa
+      # The Neo4j driver.
+      - all:
+          - has:
+              field: name
+              regex: '^(?:run|executableQuery)$'
+          - matches: gate-neo4j-driver

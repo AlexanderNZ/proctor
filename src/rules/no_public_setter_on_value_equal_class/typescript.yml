@@ -1,0 +1,282 @@
+# M1 no-public-setter-on-value-equal-class, in TypeScript and TSX (the two grammars give the same
+# node kinds for what this rule reads, so both use this file): in a class with its own `equals`,
+# a member that code outside the class can use to change it. The words of a finding are in
+# rule.rs. The examples are the tests. The layer is not in this file: the registry gives the rule
+# the role `domain`, and the engine runs it only on the files of the layers that have it.
+#
+# The finding starts at the member: a `set` accessor, a method named `set` and a capital letter,
+# a property with no `readonly`, or a constructor parameter property with no `readonly`. Each
+# branch tests the cheap facts of the member first, and only then asks `value-class` about the
+# class that holds it directly: `inside` with no `stopBy` goes one step up, so a class nested in
+# a value class is judged by its own `equals`.
+rule:
+  any:
+    # A `set` accessor: not `private`, `protected`, `static` or a `#name`.
+    - kind: method_definition
+      all:
+        - has:
+            regex: '^set$'
+            not:
+              kind: property_identifier
+        - matches: reachable-member
+        - matches: in-value-class
+    # A method named `set` and a capital letter, with a parameter.
+    - kind: method_definition
+      all:
+        - has:
+            field: name
+            kind: property_identifier
+            regex: '^set[A-Z]'
+        - has:
+            field: parameters
+            kind: formal_parameters
+            has:
+              any:
+                - kind: required_parameter
+                - kind: optional_parameter
+        - matches: reachable-member
+        - matches: in-value-class
+    # A property with no `readonly`.
+    - kind: public_field_definition
+      all:
+        - not:
+            has:
+              regex: '^readonly$'
+              not:
+                kind: property_identifier
+        - matches: reachable-member
+        - matches: in-value-class
+    # A constructor parameter property: a parameter with `public` and no `readonly`.
+    - any:
+        - kind: required_parameter
+        - kind: optional_parameter
+      all:
+        - has:
+            kind: accessibility_modifier
+            regex: '^public$'
+        - not:
+            has:
+              regex: '^readonly$'
+              not:
+                kind: property_identifier
+        - inside:
+            kind: formal_parameters
+            inside:
+              kind: method_definition
+              all:
+                - has:
+                    field: name
+                    kind: property_identifier
+                    regex: '^constructor$'
+                - inside:
+                    kind: class_body
+                    inside:
+                      kind: class_declaration
+                      matches: value-class
+
+utils:
+  # The member sits directly in the body of a class that is a value.
+  in-value-class:
+    inside:
+      kind: class_body
+      inside:
+        kind: class_declaration
+        matches: value-class
+
+  # Not `private`, not `protected`, not `static` and not a `#name`.
+  reachable-member:
+    all:
+      - not:
+          has:
+            kind: accessibility_modifier
+            regex: '^(?:private|protected)$'
+      - not:
+          has:
+            regex: '^static$'
+            not:
+              kind: property_identifier
+      - not:
+          has:
+            field: name
+            kind: private_property_identifier
+
+  # A class that compares by value: it has an `equals` of its own, and is not an entity.
+  value-class:
+    all:
+      - has:
+          field: body
+          kind: class_body
+          has:
+            matches: equals-method
+      - not:
+          matches: entity
+
+  equals-method:
+    kind: method_definition
+    has:
+      field: name
+      kind: property_identifier
+      regex: '^equals$'
+
+  # A class whose `equals` compares nothing but id names. A class whose equality covers its
+  # identity only is an entity, and its setters are its behaviour.
+  entity:
+    has:
+      field: body
+      kind: class_body
+      has:
+        matches: equals-of-id-names
+
+  # An `equals` whose body holds at least one comparison, and whose comparisons are all of id
+  # names, and that calls nothing else on a member of both objects.
+  equals-of-id-names:
+    all:
+      - matches: equals-method
+      - has:
+          field: body
+          kind: statement_block
+          all:
+            - has:
+                stopBy: end
+                matches: id-comparison
+            - not:
+                has:
+                  stopBy: end
+                  matches: other-comparison
+
+  # A name or a member access whose last name is `id`, `ID`, `_id` or ends in `Id` or `ID`, or
+  # a getter call of such a name, whatever the receiver.
+  id-name:
+    any:
+      - kind: identifier
+        regex: '^(?:id|ID|_id|\w*(?:Id|ID))$'
+      - kind: member_expression
+        has:
+          field: property
+          kind: property_identifier
+          regex: '^(?:id|ID|_id|\w*(?:Id|ID))$'
+      - kind: call_expression
+        all:
+          - has:
+              field: arguments
+              kind: arguments
+              not:
+                has:
+                  nthChild: 1
+          - has:
+              field: function
+              any:
+                - kind: identifier
+                  regex: '^(?:id|ID|_id|\w*(?:Id|ID))$'
+                - kind: member_expression
+                  has:
+                    field: property
+                    kind: property_identifier
+                    regex: '^(?:id|ID|_id|\w*(?:Id|ID))$'
+
+  # An operand that does not count: `null`, `undefined`, `this`, a `typeof` and a `constructor`.
+  neutral-operand:
+    any:
+      - kind: "null"
+      - kind: this
+      - kind: undefined
+      - kind: unary_expression
+        regex: '^typeof\b'
+      - kind: member_expression
+        has:
+          field: property
+          regex: '^constructor$'
+
+  # A comparison with an id name on each side.
+  id-comparison:
+    any:
+      - kind: binary_expression
+        all:
+          - has:
+              field: operator
+              regex: '^(?:===|!==|==|!=)$'
+          - has:
+              field: left
+              matches: id-name
+          - has:
+              field: right
+              matches: id-name
+      # `a.equals(b)`
+      - matches: equals-call
+        all:
+          - has:
+              field: function
+              has:
+                field: object
+                matches: id-name
+          - has:
+              field: arguments
+              has:
+                nthChild: 1
+                matches: id-name
+
+  # `x.equals(y)`: a call of a method `equals` with one argument.
+  equals-call:
+    kind: call_expression
+    all:
+      - has:
+          field: function
+          kind: member_expression
+          has:
+            field: property
+            kind: property_identifier
+            regex: '^equals$'
+      - has:
+          field: arguments
+          kind: arguments
+          all:
+            - has:
+                nthChild: 1
+            - not:
+                has:
+                  nthChild: 2
+
+  # A comparison that is not of id names, or another call that takes a member of both objects.
+  other-comparison:
+    any:
+      - kind: binary_expression
+        all:
+          - has:
+              field: operator
+              regex: '^(?:===|!==|==|!=)$'
+          - not:
+              has:
+                field: left
+                matches: neutral-operand
+          - not:
+              has:
+                field: right
+                matches: neutral-operand
+          - not:
+              matches: id-comparison
+      - matches: equals-call
+        all:
+          - not:
+              matches: id-comparison
+          - not:
+              has:
+                field: function
+                has:
+                  field: object
+                  matches: neutral-operand
+          - not:
+              has:
+                field: arguments
+                has:
+                  nthChild: 1
+                  matches: neutral-operand
+      # Any other call with an argument: `isEqual(a, b)`, `a.localeCompare(b)`.
+      - kind: call_expression
+        all:
+          - has:
+              field: arguments
+              kind: arguments
+              has:
+                nthChild: 1
+          - not:
+              matches: equals-call

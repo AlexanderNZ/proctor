@@ -18,10 +18,27 @@ fn explain(slug: &str) -> std::process::Output {
         .unwrap()
 }
 
-/// The facts line that `explain` prints above the explanation of a rule in the pack `core`
-/// (docs/design/packs.md, "What a pack is"). The words are the spec, not read from the registry.
-fn core_line(level: &str) -> String {
-    format!("pack: core (edition 1); recommended level: {level}\n\n")
+/// The languages of a pattern rule with a pattern in each supported language, as the facts
+/// line names them (docs/design/language-rules.md, "The policy").
+const EVERY_LANGUAGE: &str = "Rust, Java, TypeScript, TSX, C#";
+
+/// The facts line that `explain` prints above the explanation of a pattern rule in the pack
+/// `core` at edition 1, with `languages` at its end (docs/design/packs.md, "What a pack is";
+/// docs/design/language-rules.md, "The policy"). The words are the spec, not read from the
+/// registry.
+fn core_line(level: &str, languages: &str) -> String {
+    format!("pack: core (edition 1); recommended level: {level}; languages: {languages}\n\n")
+}
+
+/// The facts line and the threshold line that `explain` prints above the explanation of a
+/// measure rule in the pack `complexity` at `edition`, with its default threshold `threshold`
+/// (docs/design/size-limits.md, "The `complexity` pack"): the range, from 1 to twice the default,
+/// and where a repository sets it, in the rule `slug`. The words are the spec, not read from the
+/// registry.
+fn complexity_line(edition: u32, slug: &str, threshold: u32, top: u32) -> String {
+    format!(
+        "pack: complexity (edition {edition}); recommended level: flagged; languages: {EVERY_LANGUAGE}\nthreshold: {threshold} by default, from 1 to {top}; a repository sets it with thresholds.{slug}\n\n"
+    )
 }
 
 /// The registry is the one place for the recommended level (docs/design/packs.md): the facts
@@ -44,7 +61,7 @@ fn explain_prints_the_explanation_of_r1_on_stdout_and_exits_0() {
     .unwrap();
     assert_eq!(
         String::from_utf8(output.stdout).unwrap(),
-        format!("{}{saved}", core_line("required"))
+        format!("{}{saved}", core_line("required", EVERY_LANGUAGE))
     );
 }
 
@@ -59,7 +76,10 @@ fn explain_prints_the_explanation_of_f7_with_its_level_and_what_it_misses() {
     )
     .unwrap();
     let text = String::from_utf8(output.stdout).unwrap();
-    assert_eq!(text, format!("{}{saved}", core_line("flagged")));
+    assert_eq!(
+        text,
+        format!("{}{saved}", core_line("flagged", EVERY_LANGUAGE))
+    );
     assert!(text.contains("\n# no-sleep-to-wait (F7)\n"), "{text}");
     assert_level_is_stated_only_in_the_facts_line(&text);
     assert!(text.contains("## False alarms and what to do"), "{text}");
@@ -77,7 +97,10 @@ fn explain_prints_the_explanation_of_r7a_with_its_level_its_false_alarms_and_wha
     )
     .unwrap();
     let text = String::from_utf8(output.stdout).unwrap();
-    assert_eq!(text, format!("{}{saved}", core_line("flagged")));
+    assert_eq!(
+        text,
+        format!("{}{saved}", core_line("flagged", EVERY_LANGUAGE))
+    );
     assert!(text.contains("\n# no-endless-loop (R7a)\n"), "{text}");
     assert_level_is_stated_only_in_the_facts_line(&text);
     assert!(text.contains("## False alarms and what to do"), "{text}");
@@ -95,7 +118,14 @@ fn explain_prints_the_explanation_of_r7b_with_its_level_its_false_alarms_and_wha
     )
     .unwrap();
     let text = String::from_utf8(output.stdout).unwrap();
-    assert_eq!(text, format!("{}{saved}", core_line("required")));
+    // R7b has no C# pattern (its explanation says why), so the facts line leaves C# out.
+    assert_eq!(
+        text,
+        format!(
+            "{}{saved}",
+            core_line("required", "Rust, Java, TypeScript, TSX")
+        )
+    );
     assert!(
         text.contains("\n# no-call-without-timeout (R7b)\n"),
         "{text}"
@@ -116,11 +146,55 @@ fn explain_prints_the_explanation_of_f2_with_its_level_its_false_alarms_and_what
     )
     .unwrap();
     let text = String::from_utf8(output.stdout).unwrap();
-    assert_eq!(text, format!("{}{saved}", core_line("flagged")));
+    assert_eq!(
+        text,
+        format!("{}{saved}", core_line("flagged", EVERY_LANGUAGE))
+    );
     assert!(text.contains("\n# no-flag-argument (F2)\n"), "{text}");
     assert_level_is_stated_only_in_the_facts_line(&text);
     assert!(text.contains("## False alarms and what to do"), "{text}");
     assert!(text.contains("## What it misses, by design"), "{text}");
+}
+
+#[test]
+fn explain_prints_the_explanation_of_x1_under_its_facts_line_and_its_threshold_line() {
+    let output = explain("no-long-parameter-list");
+
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(String::from_utf8_lossy(&output.stderr), "");
+    let saved = fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("src/rules/no_long_parameter_list/explain.md"),
+    )
+    .unwrap();
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert_eq!(
+        text,
+        format!(
+            "{}{saved}",
+            complexity_line(1, "no-long-parameter-list", 7, 14)
+        )
+    );
+    assert!(text.contains("\n# no-long-parameter-list (X1)\n"), "{text}");
+    assert_level_is_stated_only_in_the_facts_line(&text);
+}
+
+#[test]
+fn explain_prints_the_explanation_of_x2_under_its_facts_line_and_its_threshold_line() {
+    let output = explain("no-deep-nesting");
+
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(String::from_utf8_lossy(&output.stderr), "");
+    let saved = fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("src/rules/no_deep_nesting/explain.md"),
+    )
+    .unwrap();
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert_eq!(
+        text,
+        format!("{}{saved}", complexity_line(2, "no-deep-nesting", 4, 8))
+    );
+    assert!(text.contains("\n# no-deep-nesting (X2)\n"), "{text}");
+    assert_level_is_stated_only_in_the_facts_line(&text);
 }
 
 #[test]
@@ -159,16 +233,33 @@ fn explain_prints_the_pack_core_with_its_purpose_its_needs_its_edition_and_each_
     assert_eq!(
         String::from_utf8(output.stdout).unwrap(),
         "\
-core (edition 2): any code in a supported language
+core (edition 19): any code in a supported language
   needs: nothing
 
 rules:
-  R1 no-swallowed-error: recommended level required, edition 1
-  F7 no-sleep-to-wait: recommended level flagged, edition 1
-  R7a no-endless-loop: recommended level flagged, edition 1
-  F2 no-flag-argument: recommended level flagged, edition 1
-  R7b no-call-without-timeout: recommended level required, edition 1
-  C1 no-catch-all: recommended level report-only, edition 2
+  R1 no-swallowed-error: recommended level required, edition 1; languages: Rust, Java, TypeScript, TSX, C#
+  F7 no-sleep-to-wait: recommended level flagged, edition 1; languages: Rust, Java, TypeScript, TSX, C#
+  R7a no-endless-loop: recommended level flagged, edition 1; languages: Rust, Java, TypeScript, TSX, C#
+  F2 no-flag-argument: recommended level flagged, edition 1; languages: Rust, Java, TypeScript, TSX, C#
+  R7b no-call-without-timeout: recommended level required, edition 1; languages: Rust, Java, TypeScript, TSX
+  C1 no-catch-all: recommended level report-only, edition 2; languages: Java, TypeScript, TSX, C#
+  C2 no-wait-outside-loop: recommended level required, edition 3; languages: Java
+  C3 no-unsafe-double-checked-locking: recommended level required, edition 4; languages: Java
+  C4 no-interrupt-swallow: recommended level required, edition 5; languages: Java
+  C5 no-lock-without-finally-unlock: recommended level required, edition 6; languages: Java
+  C6 no-equals-without-hashcode: recommended level required, edition 7; languages: Java
+  C7 no-async-void: recommended level required, edition 8; languages: C#
+  C8 no-lock-on-public-object: recommended level required, edition 9; languages: C#
+  C9 no-throw-ex: recommended level required, edition 10; languages: C#
+  C10 no-throw-in-dispose-or-finalizer: recommended level required, edition 11; languages: C#
+  C11 no-object-wrapper-types: recommended level required, edition 12; languages: TypeScript, TSX
+  C12 no-any-return-type: recommended level required, edition 13; languages: TypeScript, TSX
+  C13 no-object-literal-assertion: recommended level report-only, edition 14; languages: TypeScript, TSX
+  C14 no-unsafe-without-safety-comment: recommended level required, edition 15; languages: Rust
+  C15 no-hardcoded-secret: recommended level required, edition 16; languages: Rust, Java, TypeScript, TSX, C#
+  C16 no-return-null-collection: recommended level required, edition 17; languages: Java, TypeScript, TSX, C#
+  C17 no-float-literal-equality: recommended level flagged, edition 18; languages: Rust, Java, TypeScript, TSX, C#
+  C18 no-assertion-side-effects: recommended level required, edition 19; languages: Java, C#
 "
     );
 }
@@ -258,6 +349,20 @@ fn the_explanation_of_r7b_repeats_its_summary_and_its_fix_word_for_word() {
     assert_explanation_repeats_summary_and_fix(
         "no-call-without-timeout",
         "fn g() -> reqwest::Client {\n    reqwest::Client::new()\n}\n",
+    );
+}
+
+#[test]
+fn the_explanation_of_x2_repeats_its_summary_and_its_fix_word_for_word() {
+    let five = "fn f(a: bool) {\n    if a {\n        if a {\n            if a {\n                if a {\n                    if a {}\n                }\n            }\n        }\n    }\n}\n";
+    assert_explanation_repeats_summary_and_fix("no-deep-nesting", five);
+}
+
+#[test]
+fn the_explanation_of_x1_repeats_its_summary_and_its_fix_word_for_word() {
+    assert_explanation_repeats_summary_and_fix(
+        "no-long-parameter-list",
+        "fn f(a: u8, b: u8, c: u8, d: u8, e: u8, f: u8, g: u8, h: u8) {}\n",
     );
 }
 

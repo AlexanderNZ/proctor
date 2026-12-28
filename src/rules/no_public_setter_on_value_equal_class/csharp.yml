@@ -1,0 +1,473 @@
+# M1 no-public-setter-on-value-equal-class, in C#: in a class, struct or record with equality of
+# its own, a member that code outside the type can use to change it. The words of a finding are
+# in rule.rs. The examples are the tests. The layer is not in this file: the registry gives the
+# rule the role `domain`, and the engine runs it only on the files of the layers that have it.
+#
+# The finding starts at the member: a property that is `public` or `internal` with a `set`
+# accessor, a field that is `public` or `internal` and can be written, or the declaration of a
+# positional `record struct` that is not `readonly`. Each branch tests the cheap facts of the
+# member first, and only then asks `value-class` about the type that holds it directly: `inside`
+# with no `stopBy` goes one step up, so a type nested in a value type is judged by its own
+# equality.
+rule:
+  any:
+    # A property that is `public` or `internal`, with a `set` accessor that is not `private`,
+    # `protected` or `private protected`. An `init` accessor is not a `set`.
+    - kind: property_declaration
+      all:
+        - has:
+            kind: modifier
+            regex: '^(?:public|internal)$'
+        - has:
+            field: accessors
+            kind: accessor_list
+            has:
+              kind: accessor_declaration
+              all:
+                - has:
+                    field: name
+                    regex: '^set$'
+                - not:
+                    has:
+                      kind: modifier
+                      regex: '^(?:private|protected)$'
+        - matches: in-value-type
+    # A field that is `public` or `internal`, and not `readonly`, `const` or `static`.
+    - kind: field_declaration
+      all:
+        - has:
+            kind: modifier
+            regex: '^(?:public|internal)$'
+        - not:
+            has:
+              kind: modifier
+              regex: '^(?:readonly|const|static)$'
+        - matches: in-value-type
+    # A positional `record struct` that is not `readonly`: the compiler writes its properties
+    # with `set`. The finding is at the declaration, since no property is written out.
+    - kind: record_declaration
+      all:
+        - has:
+            regex: '^struct$'
+        - has:
+            kind: parameter_list
+        - not:
+            has:
+              kind: modifier
+              regex: '^readonly$'
+        - matches: value-type
+
+utils:
+  # The member sits directly in the body of a type that is a value.
+  in-value-type:
+    inside:
+      kind: declaration_list
+      inside:
+        matches: value-type
+
+  # A class, a struct or a record that compares by value: it has equality of its own, and is not
+  # an entity.
+  value-type:
+    all:
+      - any:
+          - kind: class_declaration
+          - kind: struct_declaration
+          - kind: record_declaration
+      - any:
+          # The language writes the equality of a record.
+          - kind: record_declaration
+          # An `override` of `Equals`, `GetHashCode` or `GetEqualityComponents`.
+          - has:
+              field: body
+              kind: declaration_list
+              has:
+                kind: method_declaration
+                all:
+                  - has:
+                      kind: modifier
+                      regex: '^override$'
+                  - has:
+                      field: name
+                      kind: identifier
+                      regex: '^(?:Equals|GetHashCode|GetEqualityComponents)$'
+          # `IEquatable<..>` in the base list.
+          - has:
+              kind: base_list
+              has:
+                stopBy: end
+                kind: identifier
+                regex: '^IEquatable$'
+      - not:
+          matches: entity
+
+  equals-method:
+    kind: method_declaration
+    has:
+      field: name
+      kind: identifier
+      regex: '^Equals$'
+
+  hash-method:
+    kind: method_declaration
+    all:
+      - has:
+          field: name
+          kind: identifier
+          regex: '^GetHashCode$'
+      - has:
+          field: parameters
+          kind: parameter_list
+          not:
+            has:
+              kind: parameter
+
+  # A type whose equality covers its identity only. The hash code is read first, because it is
+  # one expression that lists what equality covers; an `Equals` body is a run of type tests,
+  # casts and null checks around its comparisons.
+  entity:
+    any:
+      # A hash code of one id name, written with `return` or with `=>`.
+      - has:
+          field: body
+          kind: declaration_list
+          has:
+            matches: hash-method
+            has:
+              field: body
+              matches: body-of-hash-of-one-id
+      # No hash code, or one that reads no member, and an `Equals` of id names. One search of
+      # the body finds a hash code that reads a member.
+      - all:
+          - not:
+              has:
+                field: body
+                kind: declaration_list
+                has:
+                  kind: method_declaration
+                  all:
+                    - matches: hash-method
+                    - not:
+                        has:
+                          field: body
+                          matches: body-of-hash-of-no-member
+          - has:
+              field: body
+              kind: declaration_list
+              has:
+                matches: equals-of-id-names
+
+  body-of-hash-of-one-id:
+    any:
+      - kind: arrow_expression_clause
+        has:
+          matches: hash-of-one-id
+      - kind: block
+        has:
+          kind: return_statement
+          has:
+            matches: hash-of-one-id
+
+  body-of-hash-of-no-member:
+    any:
+      - kind: arrow_expression_clause
+        has:
+          matches: hash-of-no-member
+      - kind: block
+        has:
+          kind: return_statement
+          has:
+            matches: hash-of-no-member
+
+  # A name or a member access whose last name is `Id` or ends in `Id` or `ID`, or a getter call
+  # of such a name, whatever the receiver.
+  id-name:
+    any:
+      - kind: identifier
+        regex: '^\w*(?:Id|ID)$'
+      - kind: member_access_expression
+        has:
+          field: name
+          kind: identifier
+          regex: '^\w*(?:Id|ID)$'
+      - kind: invocation_expression
+        all:
+          - has:
+              field: arguments
+              kind: argument_list
+              not:
+                has:
+                  kind: argument
+          - has:
+              field: function
+              any:
+                - kind: identifier
+                  regex: '^\w*(?:Id|ID)$'
+                - kind: member_access_expression
+                  has:
+                    field: name
+                    regex: '^\w*(?:Id|ID)$'
+
+  # An argument that is an id name.
+  id-argument:
+    kind: argument
+    has:
+      matches: id-name
+
+  # The expression of a hash code of one id name.
+  hash-of-one-id:
+    any:
+      - matches: hash-call-of-id-name
+      # `X?.GetHashCode() ?? 0`
+      - kind: binary_expression
+        all:
+          - has:
+              field: operator
+              regex: '^\?\?$'
+          - has:
+              field: right
+              kind: integer_literal
+              regex: '^0$'
+          - has:
+              field: left
+              kind: invocation_expression
+              all:
+                - has:
+                    field: function
+                    kind: conditional_access_expression
+                    all:
+                      - has:
+                          field: condition
+                          matches: id-name
+                      - has:
+                          kind: member_binding_expression
+                          has:
+                            field: name
+                            regex: '^GetHashCode$'
+                - has:
+                    field: arguments
+                    kind: argument_list
+                    not:
+                      has:
+                        kind: argument
+      # `HashCode.Combine(X)`
+      - kind: invocation_expression
+        all:
+          - has:
+              field: function
+              kind: member_access_expression
+              all:
+                - has:
+                    field: expression
+                    regex: '^HashCode$'
+                - has:
+                    field: name
+                    regex: '^Combine$'
+          - has:
+              field: arguments
+              kind: argument_list
+              all:
+                - has:
+                    nthChild: 1
+                    matches: id-argument
+                - not:
+                    has:
+                      nthChild: 2
+
+  # `X.GetHashCode()` with an id name as `X`.
+  hash-call-of-id-name:
+    kind: invocation_expression
+    all:
+      - has:
+          field: function
+          kind: member_access_expression
+          all:
+            - has:
+                field: expression
+                matches: id-name
+            - has:
+                field: name
+                regex: '^GetHashCode$'
+      - has:
+          field: arguments
+          kind: argument_list
+          not:
+            has:
+              kind: argument
+
+  # The expression of a hash code that reads no member: a number, or the hash code of the type.
+  hash-of-no-member:
+    any:
+      - kind: integer_literal
+      - kind: invocation_expression
+        all:
+          - has:
+              field: function
+              kind: member_access_expression
+              all:
+                - has:
+                    field: expression
+                    matches: type-call
+                - has:
+                    field: name
+                    regex: '^GetHashCode$'
+
+  # `GetType()` and `x.GetType()`.
+  type-call:
+    kind: invocation_expression
+    all:
+      - has:
+          field: function
+          regex: '(?:^|\.)GetType$'
+      - has:
+          field: arguments
+          kind: argument_list
+          not:
+            has:
+              kind: argument
+
+  # An `Equals` whose body holds at least one comparison, and whose comparisons are all of id
+  # names, and that calls nothing else on a member of both objects.
+  equals-of-id-names:
+    all:
+      - matches: equals-method
+      - has:
+          field: body
+          all:
+            - has:
+                stopBy: end
+                matches: id-comparison
+            - not:
+                has:
+                  stopBy: end
+                  matches: other-comparison
+
+  # An operand that does not count: `null`, `this`, and the type of an object.
+  neutral-operand:
+    any:
+      - kind: null_literal
+      - regex: '^this$'
+      - matches: type-call
+
+  # A comparison with an id name on each side.
+  id-comparison:
+    any:
+      - kind: binary_expression
+        all:
+          - has:
+              field: operator
+              regex: '^(?:==|!=)$'
+          - has:
+              field: left
+              matches: id-name
+          - has:
+              field: right
+              matches: id-name
+      # `a.Equals(b)`
+      - matches: equals-call-of-one-argument
+        has:
+          field: function
+          has:
+            field: expression
+            matches: id-name
+        all:
+          - has:
+              field: arguments
+              has:
+                nthChild: 1
+                matches: id-argument
+      # `Equals(a, b)` and `object.Equals(a, b)`
+      - matches: equals-call-of-two-arguments
+        has:
+          field: arguments
+          all:
+            - has:
+                nthChild: 1
+                matches: id-argument
+            - has:
+                nthChild: 2
+                matches: id-argument
+
+  equals-call:
+    kind: invocation_expression
+    has:
+      field: function
+      regex: '(?:^|\.)Equals$'
+
+  equals-call-of-one-argument:
+    matches: equals-call
+    has:
+      field: arguments
+      kind: argument_list
+      all:
+        - has:
+            nthChild: 1
+        - not:
+            has:
+              nthChild: 2
+
+  equals-call-of-two-arguments:
+    matches: equals-call
+    has:
+      field: arguments
+      kind: argument_list
+      all:
+        - has:
+            nthChild: 2
+        - not:
+            has:
+              nthChild: 3
+
+  # A comparison that is not of id names, or another call that takes a member of both objects.
+  other-comparison:
+    any:
+      - kind: binary_expression
+        all:
+          - has:
+              field: operator
+              regex: '^(?:==|!=)$'
+          - not:
+              has:
+                field: left
+                matches: neutral-operand
+          - not:
+              has:
+                field: right
+                matches: neutral-operand
+          - not:
+              matches: id-comparison
+      - matches: equals-call-of-one-argument
+        all:
+          - not:
+              matches: id-comparison
+          - not:
+              has:
+                field: function
+                has:
+                  field: expression
+                  matches: neutral-operand
+          - not:
+              has:
+                field: arguments
+                has:
+                  nthChild: 1
+                  has:
+                    matches: neutral-operand
+      - matches: equals-call-of-two-arguments
+        not:
+          matches: id-comparison
+      # Any other call with an argument: `string.Equals(a, b, comparison)`, `IsEqual(a, b)`.
+      - kind: invocation_expression
+        all:
+          - has:
+              field: arguments
+              kind: argument_list
+              has:
+                kind: argument
+          - not:
+              matches: equals-call-of-one-argument
+          - not:
+              matches: equals-call-of-two-arguments
+          - not:
+              has:
+                field: function
+                regex: '(?:^|\.)ReferenceEquals$'

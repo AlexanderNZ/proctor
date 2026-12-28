@@ -12,9 +12,10 @@ use std::path::{Path, PathBuf};
 use crate::finding::Level;
 use crate::gate::{ActionClass, BrokenGate, Condition, Gate, GateId, Gates, Opener};
 use crate::language::Language;
-use crate::layers::{LAYERS_KEY, LayerMap};
-use crate::paths::ExcludedPaths;
+use crate::layers::{self, LAYERS_KEY, LayerMap, Role};
+use crate::paths::{DROP_TEST_PATHS_KEY, ExcludedPaths, TEST_PATHS_KEY, TestPaths};
 use crate::rules::{PACKS, PackSpec, REGISTRY, RuleSpec};
+use crate::thresholds::{THRESHOLDS_KEY, Thresholds};
 
 /// The environment variables that name a directory. Each is `None` when it is
 /// unset or empty.
@@ -130,10 +131,14 @@ pub fn load(user_file: Option<&Path>, repository_file: Option<&Path>) -> Gates {
 const RULES_KEY: &str = "rules";
 
 /// The top-level key of the table of `check` settings.
-const CHECK_KEY: &str = "check";
+pub(crate) const CHECK_KEY: &str = "check";
 
 /// The key of the `[check]` table that lists the files that `check` skips.
-const EXCLUDE_KEY: &str = "exclude";
+pub(crate) const EXCLUDE_KEY: &str = "exclude";
+
+/// The keys of the `[check]` table. This is the one list of them: the check and the message of
+/// an unknown key both read it.
+const CHECK_KEYS: &[&str] = &[EXCLUDE_KEY, TEST_PATHS_KEY, DROP_TEST_PATHS_KEY];
 
 /// The top-level key of the table that switches packs on.
 const PACKS_KEY: &str = "packs";
@@ -147,7 +152,7 @@ const PACK_REVIEWED_KEY: &str = "reviewed";
 /// The top-level keys of the repository file besides `gate`, which this reader
 /// does not own. This is the one list of them: the check and the message of an
 /// unknown key both read it.
-const REPOSITORY_KEYS: &[&str] = &[RULES_KEY, CHECK_KEY, PACKS_KEY, LAYERS_KEY];
+const REPOSITORY_KEYS: &[&str] = &[RULES_KEY, CHECK_KEY, PACKS_KEY, LAYERS_KEY, THRESHOLDS_KEY];
 
 /// Read the gates of one file. `other_keys` are top-level keys, besides `gate`,
 /// that the file may hold: another reader owns them.
@@ -339,22 +344,24 @@ pub struct PackSwitch {
 /// What the repository file says to `proctor check`.
 #[derive(Debug)]
 pub struct CheckConfig {
-    /// The rules that run, in the order of the registry: the rules that a `[rules]` line
-    /// or a pack that is on turns on, each at the level that `standing` gives it.
-    pub rules: Vec<EnabledRule>,
+    /// The lines of the `[rules]` table.
+    named: Vec<RuleLine>,
     /// The packs that the repository switched on, in the order of [`PACKS`].
     pub packs: Vec<PackSwitch>,
-    /// The notes about the packs for stderr, one line for each pack that needs one
-    /// (`pack_notes`). They are text without a line break.
-    pub notes: Vec<String>,
     /// The files that `check` skips.
     pub exclude: ExcludedPaths,
+    /// Where the test code is: a rule that skips test code does not run on these files.
+    pub test_paths: TestPaths,
     /// The layer map, or `None` when the file has no `[layers]` table. The boundary rules
     /// judge imports against it.
     pub layers: Option<LayerMap>,
+    /// The thresholds of the `[thresholds]` table: none when the file has no such table, and
+    /// each measure rule then counts by its default.
+    pub thresholds: Thresholds,
 }
 
-/// A repository file whose `[packs]`, `[rules]`, `[check]` or `[layers]` table proctor cannot use.
+/// A repository file whose `[packs]`, `[rules]`, `[check]`, `[layers]` or `[thresholds]` table
+/// proctor cannot use.
 /// The message names the file, and the key when one is at fault.
 #[derive(Debug, PartialEq, Eq)]
 pub struct CheckConfigError(String);
@@ -367,7 +374,8 @@ impl fmt::Display for CheckConfigError {
 
 impl std::error::Error for CheckConfigError {}
 
-/// Read the `[packs]`, `[rules]`, `[check]` and `[layers]` tables of the repository file. A rule
+/// Read the `[packs]`, `[rules]`, `[check]`, `[layers]` and `[thresholds]` tables of the
+/// repository file. A rule
 /// that does not run is not in the result: one that no `[rules]` line and no pack
 /// that is on turns on, or that a `[rules]` line names as `off`. A missing file turns
 /// nothing on. Every name and level is checked, so a typo never switches a rule off.
@@ -375,30 +383,40 @@ impl std::error::Error for CheckConfigError {}
 /// # Errors
 ///
 /// A [`CheckConfigError`] when the file cannot be read or is not TOML, when it
-/// holds a top-level key besides `gate`, `rules`, `check`, `packs` and `layers`, when `rules`
+/// holds a top-level key besides `gate`, `rules`, `check`, `packs`, `layers` and `thresholds`,
+/// when `rules`
 /// or `packs` is not a table, when a key of `rules` is not a rule, when a level of
 /// `rules` is not `required`, `flagged`, `report-only` or `off`, when a key of
 /// `packs` is not a pack, when a pack line has another key than `level` and
 /// `reviewed`, lacks one of them, has a level that is not `required`, `flagged` or
 /// `report-only`, or has a `reviewed` that is not a whole number of 1 or more, or
 /// when `check` holds a key or a value that proctor does not know, or when `layers` holds
-/// a map that [`LayerMap::from_value`] refuses.
+/// a map that [`LayerMap::from_value`] refuses, or when `thresholds` holds a table that
+/// [`Thresholds::from_value`] refuses.
 pub fn check_config(repository_file: &Path) -> Result<CheckConfig, CheckConfigError> {
     let error = |message: String| config_error(repository_file, &message);
     let Some(table) = read_table(repository_file)? else {
+        let CheckTable {
+            exclude,
+            test_paths,
+        } = check_table(None).map_err(error)?;
         return Ok(CheckConfig {
-            rules: Vec::new(),
+            named: Vec::new(),
             packs: Vec::new(),
-            notes: Vec::new(),
-            exclude: ExcludedPaths::none(),
+            exclude,
+            test_paths,
             layers: None,
+            thresholds: Thresholds::default(),
         });
     };
     if let Some(key) = unknown_top_level_key(&table, REPOSITORY_KEYS) {
         return Err(error(unknown_key_message(key, REPOSITORY_KEYS)));
     }
 
-    let exclude = excluded_paths(table.get(CHECK_KEY)).map_err(error)?;
+    let CheckTable {
+        exclude,
+        test_paths,
+    } = check_table(table.get(CHECK_KEY)).map_err(error)?;
     let named = named_rules(table.get(RULES_KEY)).map_err(error)?;
     let packs = pack_switches(table.get(PACKS_KEY)).map_err(error)?;
     let layers = table
@@ -406,18 +424,42 @@ pub fn check_config(repository_file: &Path) -> Result<CheckConfig, CheckConfigEr
         .map(LayerMap::from_value)
         .transpose()
         .map_err(error)?;
-    let rules = REGISTRY
-        .iter()
-        .filter_map(|rule| enabled(rule, &named, &packs))
-        .collect();
-    let notes = pack_notes(REGISTRY, &named, &packs);
+    let thresholds = table
+        .get(THRESHOLDS_KEY)
+        .map(Thresholds::from_value)
+        .transpose()
+        .map_err(error)?
+        .unwrap_or_default();
     Ok(CheckConfig {
-        rules,
+        named,
         packs,
-        notes,
         exclude,
+        test_paths,
         layers,
+        thresholds,
     })
+}
+
+impl CheckConfig {
+    /// The rules that run, in the order of the registry: the rules that a `[rules]` line or a
+    /// pack that is on turns on, each at the level that `standing` gives it. `checked` holds
+    /// the languages of the checked files of the run: a rule on trial whose languages are not
+    /// among them does not run (docs/design/language-rules.md, "The policy").
+    #[must_use]
+    pub fn rules(&self, checked: &[Language]) -> Vec<EnabledRule> {
+        REGISTRY
+            .iter()
+            .filter_map(|rule| enabled(rule, &self.named, &self.packs, checked))
+            .collect()
+    }
+
+    /// The notes about the packs for stderr, one line for each pack that needs one
+    /// (`pack_notes`), for a run whose checked files have the languages `checked`. They are
+    /// text without a line break.
+    #[must_use]
+    pub fn notes(&self, checked: &[Language]) -> Vec<String> {
+        pack_notes(REGISTRY, &self.named, &self.packs, checked)
+    }
 }
 
 /// One pack as `proctor packs` shows it: whether the repository switched it on, which
@@ -437,22 +479,52 @@ pub struct PackStanding {
     pub named: Vec<(&'static str, Option<Level>)>,
 }
 
-/// Read the `[packs]` and `[rules]` tables of the repository file for `proctor packs`, one
-/// [`PackStanding`] for each pack, in the order of [`PACKS`]. Only those two tables can stop
-/// it, because a `here` line read from a broken table would be a guess. Nothing else in the
-/// file does: not an unknown top-level key, and not the `[check]` table. A missing file
-/// switches nothing on.
+/// The `[packs]` and `[rules]` tables of the repository file, as `proctor packs` reads them.
+#[derive(Debug)]
+pub struct PackLines {
+    named: Vec<RuleLine>,
+    switches: Vec<PackSwitch>,
+    /// The layers of the `[layers]` table that have a role, with the role of each.
+    pub roles: Vec<(String, Role)>,
+}
+
+impl PackLines {
+    /// One [`PackStanding`] for each pack, in the order of [`PACKS`], in a repository whose
+    /// checked files have the languages `checked`: a rule on trial whose languages are not
+    /// among them is not on trial there (docs/design/language-rules.md, "The policy").
+    #[must_use]
+    pub fn standings(&self, checked: &[Language]) -> Vec<PackStanding> {
+        standings(PACKS, REGISTRY, &self.named, &self.switches, checked)
+    }
+}
+
+/// Read the `[packs]` and `[rules]` tables of the repository file for `proctor packs`, and the
+/// roles of the layers. Only those two tables and a `role` key can stop it, because a `here`
+/// line read from a broken table would be a guess, and the `found` line of `domain-model` reads
+/// the roles. Nothing else in the file does: not an unknown top-level key, not the `[check]`
+/// table, and not another key of a layer. A missing file switches nothing on.
 ///
 /// # Errors
 ///
 /// A [`CheckConfigError`], with the words that [`check_config`] gives, when the file cannot
-/// be read or is not TOML, or when its `rules` or `packs` table is one that `check_config` refuses.
-pub fn pack_standings(repository_file: &Path) -> Result<Vec<PackStanding>, CheckConfigError> {
+/// be read or is not TOML, when its `rules` or `packs` table is one that `check_config` refuses,
+/// or when a layer has a `role` that `check_config` refuses.
+pub fn pack_lines(repository_file: &Path) -> Result<PackLines, CheckConfigError> {
     let error = |message: String| config_error(repository_file, &message);
     let table = read_table(repository_file)?.unwrap_or_default();
     let named = named_rules(table.get(RULES_KEY)).map_err(error)?;
-    let packs = pack_switches(table.get(PACKS_KEY)).map_err(error)?;
-    Ok(standings(PACKS, REGISTRY, &named, &packs))
+    let switches = pack_switches(table.get(PACKS_KEY)).map_err(error)?;
+    let roles = table
+        .get(LAYERS_KEY)
+        .map(layers::roles)
+        .transpose()
+        .map_err(error)?
+        .unwrap_or_default();
+    Ok(PackLines {
+        named,
+        switches,
+        roles,
+    })
 }
 
 /// Read the `check.exclude` globs of the repository file, for `proctor layers draft`. It is the
@@ -466,16 +538,19 @@ pub fn pack_standings(repository_file: &Path) -> Result<Vec<PackStanding>, Check
 /// read or is not TOML, or when its `check` table is one that `check_config` refuses.
 pub fn check_exclude(repository_file: &Path) -> Result<ExcludedPaths, CheckConfigError> {
     let table = read_table(repository_file)?.unwrap_or_default();
-    excluded_paths(table.get(CHECK_KEY)).map_err(|message| config_error(repository_file, &message))
+    check_table(table.get(CHECK_KEY))
+        .map(|check| check.exclude)
+        .map_err(|message| config_error(repository_file, &message))
 }
 
 /// One [`PackStanding`] for each of `all_packs`, from the lines of the two tables and the
-/// rules of `registry`.
+/// rules of `registry`, in a repository whose checked files have the languages `checked`.
 pub(crate) fn standings(
     all_packs: &'static [PackSpec],
     registry: &[RuleSpec],
     named: &[RuleLine],
     switches: &[PackSwitch],
+    checked: &[Language],
 ) -> Vec<PackStanding> {
     all_packs
         .iter()
@@ -494,7 +569,7 @@ pub(crate) fn standings(
                     .find(|switch| switch.pack.name == pack.name)
                     .map(|switch| (switch.level, switch.reviewed)),
                 on_trial: members()
-                    .flat_map(|rule| trials(rule, named, switches))
+                    .flat_map(|rule| trials(rule, named, switches, checked))
                     .collect(),
                 named: members()
                     .filter_map(|rule| {
@@ -531,34 +606,56 @@ fn read_table(repository_file: &Path) -> Result<Option<toml::Table>, CheckConfig
         .map_err(|failure: toml::de::Error| config_error(repository_file, &failure.to_string()))
 }
 
-/// The files that the `[check]` table says to skip.
-fn excluded_paths(table: Option<&toml::Value>) -> Result<ExcludedPaths, String> {
-    let Some(table) = table else {
-        return Ok(ExcludedPaths::none());
+/// What the `[check]` table says.
+struct CheckTable {
+    /// The files that `check` skips.
+    exclude: ExcludedPaths,
+    /// Where the test code is.
+    test_paths: TestPaths,
+}
+
+/// Read the `[check]` table, or the defaults when there is none: no file is skipped, and the
+/// test paths are the default list.
+fn check_table(table: Option<&toml::Value>) -> Result<CheckTable, String> {
+    let empty = toml::Table::new();
+    let table = match table {
+        None => &empty,
+        Some(value) => value
+            .as_table()
+            .ok_or_else(|| "`check` must be a table: write `[check]`".to_owned())?,
     };
-    let Some(table) = table.as_table() else {
-        return Err("`check` must be a table: write `[check]`".to_owned());
-    };
-    if let Some(key) = table.keys().find(|key| key.as_str() != EXCLUDE_KEY) {
+    if let Some(key) = table.keys().find(|key| !CHECK_KEYS.contains(&key.as_str())) {
+        let keys: Vec<String> = CHECK_KEYS.iter().map(|key| format!("`{key}`")).collect();
         return Err(format!(
-            "check.{key}: unknown key; the table holds `{EXCLUDE_KEY}`"
+            "check.{key}: unknown key; the table holds {}",
+            word_list(&keys)
         ));
     }
-    let Some(exclude) = table.get(EXCLUDE_KEY) else {
-        return Ok(ExcludedPaths::none());
+    let exclude = ExcludedPaths::try_from(globs(table, EXCLUDE_KEY)?)?;
+    let test_paths = TestPaths::new(
+        &globs(table, TEST_PATHS_KEY)?,
+        &globs(table, DROP_TEST_PATHS_KEY)?,
+    )?;
+    Ok(CheckTable {
+        exclude,
+        test_paths,
+    })
+}
+
+/// The globs of `key` in the `[check]` table: none when the key is missing.
+fn globs(table: &toml::Table, key: &str) -> Result<Vec<String>, String> {
+    let Some(value) = table.get(key) else {
+        return Ok(Vec::new());
     };
-    let globs: Option<Vec<String>> = exclude.as_array().and_then(|globs| {
-        globs
-            .iter()
-            .map(|glob| glob.as_str().map(str::to_owned))
-            .collect()
-    });
-    let Some(globs) = globs else {
-        return Err(format!(
-            "check.{EXCLUDE_KEY}: must be a list of globs, each one text"
-        ));
-    };
-    ExcludedPaths::try_from(globs)
+    value
+        .as_array()
+        .and_then(|globs| {
+            globs
+                .iter()
+                .map(|glob| glob.as_str().map(str::to_owned))
+                .collect()
+        })
+        .ok_or_else(|| format!("check.{key}: must be a list of globs, each one text"))
 }
 
 /// The level word that turns a rule off. `off` is not a [`Level`]: a rule that
@@ -702,16 +799,22 @@ struct Standing {
     reviewed: Option<u32>,
 }
 
-/// The standing of `rule`. The first line that applies decides (docs/design/packs.md,
-/// "The level of one rule"):
+/// The standing of `rule` in a repository whose checked files have the languages `checked`.
+/// The first line that applies decides (docs/design/packs.md, "The level of one rule"):
 ///
 /// 1. A `[rules]` line names the rule: that level, or `off`. It is never on trial.
 /// 2. Its pack is on, and the edition of the rule is later than `reviewed`: `report-only`,
-///    on trial.
+///    on trial. But a rule whose languages are a list, a pattern rule, does not run when no
+///    language of it is in `checked` (docs/design/language-rules.md, "The policy").
 /// 3. Its pack is on: the lower of the level of the pack and the recommended level of the
 ///    rule.
 /// 4. Otherwise the rule does not run.
-fn standing(rule: &RuleSpec, named: &[RuleLine], packs: &[PackSwitch]) -> Standing {
+fn standing(
+    rule: &RuleSpec,
+    named: &[RuleLine],
+    packs: &[PackSwitch],
+    checked: &[Language],
+) -> Standing {
     let off = Standing {
         level: None,
         on_trial: false,
@@ -734,6 +837,12 @@ fn standing(rule: &RuleSpec, named: &[RuleLine], packs: &[PackSwitch]) -> Standi
         return off;
     };
     if membership.edition > switch.reviewed {
+        if rule
+            .languages()
+            .is_some_and(|languages| !languages.iter().any(|language| checked.contains(language)))
+        {
+            return off;
+        }
         return Standing {
             level: Some(Level::ReportOnly),
             on_trial: true,
@@ -747,13 +856,15 @@ fn standing(rule: &RuleSpec, named: &[RuleLine], packs: &[PackSwitch]) -> Standi
     }
 }
 
-/// The rule as it runs, or `None` when it does not run.
+/// The rule as it runs on checked files of the languages `checked`, or `None` when it does
+/// not run.
 fn enabled(
     rule: &'static RuleSpec,
     named: &[RuleLine],
     packs: &[PackSwitch],
+    checked: &[Language],
 ) -> Option<EnabledRule> {
-    let standing = standing(rule, named, packs);
+    let standing = standing(rule, named, packs, checked);
     standing.level.map(|level| EnabledRule {
         rule,
         level,
@@ -762,10 +873,15 @@ fn enabled(
     })
 }
 
-/// What of `rule` runs on trial: the whole rule, or else each of its languages on trial, in
-/// the order of its membership.
-fn trials(rule: &RuleSpec, named: &[RuleLine], packs: &[PackSwitch]) -> Vec<Trial> {
-    let standing = standing(rule, named, packs);
+/// What of `rule` runs on trial on checked files of the languages `checked`: the whole rule,
+/// or else each of its languages on trial, in the order of its membership.
+fn trials(
+    rule: &RuleSpec,
+    named: &[RuleLine],
+    packs: &[PackSwitch],
+    checked: &[Language],
+) -> Vec<Trial> {
+    let standing = standing(rule, named, packs, checked);
     if standing.on_trial {
         return vec![Trial {
             rule: rule.id,
@@ -783,8 +899,15 @@ fn trials(rule: &RuleSpec, named: &[RuleLine], packs: &[PackSwitch]) -> Vec<Tria
 /// The notes for stderr about the packs that are on, one line for each pack that needs one,
 /// in the order of the packs (docs/design/packs.md, "A rule that arrives later"):
 /// a pack with rules on trial, and a pack that `reviewed` is ahead of. The rules of
-/// `registry` say the edition of each pack.
-fn pack_notes(registry: &[RuleSpec], named: &[RuleLine], packs: &[PackSwitch]) -> Vec<String> {
+/// `registry` say the edition of each pack. `checked` holds the languages of the checked files
+/// of the run: a rule on trial with none of them is not on trial, so the note leaves it out
+/// (docs/design/language-rules.md, "The policy").
+fn pack_notes(
+    registry: &[RuleSpec],
+    named: &[RuleLine],
+    packs: &[PackSwitch],
+    checked: &[Language],
+) -> Vec<String> {
     packs
         .iter()
         .filter_map(|switch| {
@@ -802,7 +925,7 @@ fn pack_notes(registry: &[RuleSpec], named: &[RuleLine], packs: &[PackSwitch]) -
                     rule.membership
                         .is_some_and(|membership| membership.pack == name)
                 })
-                .flat_map(|rule| trials(rule, named, packs))
+                .flat_map(|rule| trials(rule, named, packs, checked))
                 .map(|trial| match trial.language {
                     None => trial.rule.to_owned(),
                     Some(language) => format!("{} for {}", trial.rule, language.title()),
@@ -895,7 +1018,7 @@ mod tests {
 
     fn standing_of(id: &str, named: &[RuleLine], packs: &[PackSwitch]) -> (Option<Level>, bool) {
         let registry = registry();
-        let standing = standing(rule(&registry, id), named, packs);
+        let standing = standing(rule(&registry, id), named, packs, Language::ALL);
         (standing.level, standing.on_trial)
     }
 
@@ -979,7 +1102,7 @@ mod tests {
             .collect();
 
         assert_eq!(
-            pack_notes(&registry, &[], &packs),
+            pack_notes(&registry, &[], &packs, Language::ALL),
             [
                 "proctor: core is at edition 2 and you reviewed edition 1. On trial, running report-only: new. See its findings with `proctor check --include-report-only`, then set packs.core.reviewed = 2"
             ]
@@ -991,7 +1114,7 @@ mod tests {
         let packs = [switch(&CORE_PACK, Level::Flagged, 1)];
 
         assert_eq!(
-            pack_notes(&registry(), &[], &packs),
+            pack_notes(&registry(), &[], &packs, Language::ALL),
             [
                 "proctor: core is at edition 3 and you reviewed edition 1. On trial, running report-only: new, newest. See its findings with `proctor check --include-report-only`, then set packs.core.reviewed = 3"
             ]
@@ -1002,7 +1125,12 @@ mod tests {
     fn the_trial_note_stops_listing_a_rule_that_a_rules_line_names() {
         let packs = [switch(&CORE_PACK, Level::Flagged, 1)];
 
-        let notes = pack_notes(&registry(), &[named("new", Some(Level::Flagged))], &packs);
+        let notes = pack_notes(
+            &registry(),
+            &[named("new", Some(Level::Flagged))],
+            &packs,
+            Language::ALL,
+        );
         assert_eq!(notes.len(), 1);
         assert!(
             notes[0].contains("report-only: newest. See its"),
@@ -1011,19 +1139,28 @@ mod tests {
         );
 
         let both = [named("new", None), named("newest", Some(Level::ReportOnly))];
-        assert_eq!(pack_notes(&registry(), &both, &packs), Vec::<String>::new());
+        assert_eq!(
+            pack_notes(&registry(), &both, &packs, Language::ALL),
+            Vec::<String>::new()
+        );
     }
 
     #[test]
     fn a_pack_with_no_rule_on_trial_gets_no_trial_note() {
         let packs = [switch(&CORE_PACK, Level::Required, 3)];
 
-        assert_eq!(pack_notes(&registry(), &[], &packs), Vec::<String>::new());
+        assert_eq!(
+            pack_notes(&registry(), &[], &packs, Language::ALL),
+            Vec::<String>::new()
+        );
     }
 
     #[test]
     fn a_pack_that_is_not_on_gets_no_note_whatever_its_editions() {
-        assert_eq!(pack_notes(&registry(), &[], &[]), Vec::<String>::new());
+        assert_eq!(
+            pack_notes(&registry(), &[], &[], Language::ALL),
+            Vec::<String>::new()
+        );
     }
 
     #[test]
@@ -1031,7 +1168,7 @@ mod tests {
         let packs = [switch(&CORE_PACK, Level::Required, 5)];
 
         assert_eq!(
-            pack_notes(&registry(), &[], &packs),
+            pack_notes(&registry(), &[], &packs, Language::ALL),
             ["proctor: packs.core.reviewed is 5, and this proctor's core is at edition 3"]
         );
     }
@@ -1040,7 +1177,10 @@ mod tests {
     fn a_reviewed_equal_to_the_edition_gets_no_note() {
         let packs = [switch(&CORE_PACK, Level::Required, 3)];
 
-        assert_eq!(pack_notes(&registry(), &[], &packs), Vec::<String>::new());
+        assert_eq!(
+            pack_notes(&registry(), &[], &packs, Language::ALL),
+            Vec::<String>::new()
+        );
     }
 
     #[test]
@@ -1050,7 +1190,7 @@ mod tests {
             switch(&OTHER_PACK, Level::Required, 4),
         ];
 
-        let notes = pack_notes(&registry(), &[], &packs);
+        let notes = pack_notes(&registry(), &[], &packs, Language::ALL);
 
         assert_eq!(notes.len(), 2, "{notes:?}");
         assert!(notes[0].starts_with("proctor: core is at edition 3 and you reviewed edition 1."));
@@ -1087,7 +1227,7 @@ mod tests {
             reviewed: 9,
         }];
 
-        let standings = standings(packs, &registry(), &[], &switches);
+        let standings = standings(packs, &registry(), &[], &switches, Language::ALL);
 
         let names: Vec<&str> = standings.iter().map(|s| s.pack.name).collect();
         let editions: Vec<u32> = standings.iter().map(|s| s.edition).collect();
@@ -1113,7 +1253,7 @@ mod tests {
             },
         ];
 
-        let standings = standings(packs, &registry(), &[], &switches);
+        let standings = standings(packs, &registry(), &[], &switches, Language::ALL);
 
         assert_eq!(standings[0].on_trial, whole(&["new", "newest"]));
         assert_eq!(standings[1].on_trial, Vec::<Trial>::new());
@@ -1133,7 +1273,7 @@ mod tests {
             named("lone", Some(Level::Required)),
         ];
 
-        let standings = standings(packs, &registry(), &named, &switches);
+        let standings = standings(packs, &registry(), &named, &switches, Language::ALL);
 
         assert_eq!(standings[0].on_trial, Vec::<Trial>::new());
         assert_eq!(
@@ -1148,7 +1288,7 @@ mod tests {
         let packs = all_packs();
         let named = [named("old", Some(Level::Required))];
 
-        let standings = standings(packs, &registry(), &named, &[]);
+        let standings = standings(packs, &registry(), &named, &[], Language::ALL);
 
         assert_eq!(standings[0].switch, None);
         assert_eq!(standings[0].on_trial, Vec::<Trial>::new());
@@ -1208,7 +1348,7 @@ mod tests {
         named: &[RuleLine],
         packs: &[PackSwitch],
     ) -> Option<EnabledRule> {
-        enabled(rule(java_registry(), id), named, packs)
+        enabled(rule(java_registry(), id), named, packs, Language::ALL)
     }
 
     #[test]
@@ -1276,7 +1416,7 @@ mod tests {
         let packs = [switch(&LAYERS_PACK, Level::Required, 3)];
 
         assert_eq!(
-            pack_notes(java_registry(), &[], &packs),
+            pack_notes(java_registry(), &[], &packs, Language::ALL),
             [
                 "proctor: layers is at edition 4 and you reviewed edition 3. On trial, running report-only: no-undeclared-layer-import for Java, no-layer-cycle for Java. See its findings with `proctor check --include-report-only`, then set packs.layers.reviewed = 4"
             ]
@@ -1288,7 +1428,7 @@ mod tests {
         let packs = [switch(&LAYERS_PACK, Level::Required, 1)];
 
         assert_eq!(
-            pack_notes(java_registry(), &[], &packs),
+            pack_notes(java_registry(), &[], &packs, Language::ALL),
             [
                 "proctor: layers is at edition 4 and you reviewed edition 1. On trial, running report-only: no-undeclared-layer-import for Java, no-layer-cycle, no-banned-package-import. See its findings with `proctor check --include-report-only`, then set packs.layers.reviewed = 4"
             ]
@@ -1301,7 +1441,7 @@ mod tests {
         let named = [(rule(java_registry(), L1), Some(Level::Flagged))];
 
         assert_eq!(
-            pack_notes(java_registry(), &named, &packs),
+            pack_notes(java_registry(), &named, &packs, Language::ALL),
             [
                 "proctor: layers is at edition 4 and you reviewed edition 3. On trial, running report-only: no-layer-cycle for Java. See its findings with `proctor check --include-report-only`, then set packs.layers.reviewed = 4"
             ]
@@ -1313,7 +1453,7 @@ mod tests {
         let packs = [switch(&LAYERS_PACK, Level::Required, 4)];
 
         assert_eq!(
-            pack_notes(java_registry(), &[], &packs),
+            pack_notes(java_registry(), &[], &packs, Language::ALL),
             Vec::<String>::new()
         );
     }
@@ -1328,7 +1468,7 @@ mod tests {
         }]));
         let switches = [switch(&all_packs[0], Level::Required, 3)];
 
-        let standings = standings(all_packs, java_registry(), &[], &switches);
+        let standings = standings(all_packs, java_registry(), &[], &switches, Language::ALL);
 
         assert_eq!(
             standings[0].on_trial,
@@ -1343,5 +1483,155 @@ mod tests {
                 },
             ]
         );
+    }
+
+    /// The registry of the tests of the trial filter by language (docs/design/language-rules.md,
+    /// "The policy"): `core` has `old` at edition 1, a pattern rule with a pattern in every
+    /// language, then `csharp` at edition 2, a pattern rule with a C# pattern only, and
+    /// `boundary` at edition 3, a boundary rule. It is leaked, so a `[rules]` line can hold a
+    /// rule of it.
+    fn language_registry() -> &'static [RuleSpec] {
+        static CSHARP_ONLY: &[crate::pattern::LanguagePattern] =
+            &[crate::pattern::LanguagePattern {
+                language: Language::CSharp,
+                yaml: "",
+                offending_code: crate::pattern::OffendingCode::Matched,
+                shared_utils: None,
+            }];
+        let membership = |edition| {
+            Some(Membership {
+                pack: "core",
+                edition,
+                recommended: Level::Required,
+                later_languages: &[],
+            })
+        };
+        Box::leak(Box::new([
+            RuleSpec {
+                id: "old",
+                membership: membership(1),
+                ..no_swallowed_error::rule::RULE
+            },
+            RuleSpec {
+                id: "csharp",
+                membership: membership(2),
+                kind: crate::rules::RuleKind::Pattern(CSHARP_ONLY),
+                ..no_swallowed_error::rule::RULE
+            },
+            RuleSpec {
+                id: "boundary",
+                membership: membership(3),
+                ..crate::rules::no_layer_cycle::rule::RULE
+            },
+        ]))
+    }
+
+    /// The trial note of `core`, edition 3, reviewed at edition 1, that lists `on_trial`.
+    fn core_note(on_trial: &str) -> String {
+        format!(
+            "proctor: core is at edition 3 and you reviewed edition 1. On trial, running report-only: {on_trial}. See its findings with `proctor check --include-report-only`, then set packs.core.reviewed = 3"
+        )
+    }
+
+    #[test]
+    fn a_rule_on_trial_with_no_checked_file_in_its_languages_is_not_in_the_note() {
+        let packs = [switch(&CORE_PACK, Level::Required, 1)];
+
+        assert_eq!(
+            pack_notes(language_registry(), &[], &packs, &[Language::Rust]),
+            [core_note("boundary")]
+        );
+        assert_eq!(
+            pack_notes(language_registry(), &[], &packs, &[]),
+            [core_note("boundary")]
+        );
+    }
+
+    #[test]
+    fn a_checked_file_in_one_language_of_the_rule_puts_it_in_the_note() {
+        let packs = [switch(&CORE_PACK, Level::Required, 1)];
+
+        assert_eq!(
+            pack_notes(
+                language_registry(),
+                &[],
+                &packs,
+                &[Language::Rust, Language::CSharp]
+            ),
+            [core_note("csharp, boundary")]
+        );
+    }
+
+    #[test]
+    fn a_rule_on_trial_with_no_checked_file_in_its_languages_does_not_run() {
+        let packs = [switch(&CORE_PACK, Level::Required, 1)];
+        let csharp = rule(language_registry(), "csharp");
+
+        assert!(enabled(csharp, &[], &packs, &[Language::Rust, Language::Java]).is_none());
+        let running = enabled(csharp, &[], &packs, &[Language::CSharp]).expect("it runs");
+        assert_eq!(running.level, Level::ReportOnly);
+        assert!(running.on_trial);
+    }
+
+    #[test]
+    fn a_rule_past_reviewed_runs_at_its_level_with_no_checked_file_in_its_languages() {
+        // `reviewed` passed the edition of the rule while the repository had no C# file, so the
+        // first C# file meets the rule at its level, as every older rule meets a new language.
+        let packs = [switch(&CORE_PACK, Level::Required, 2)];
+        let csharp = rule(language_registry(), "csharp");
+
+        let running = enabled(csharp, &[], &packs, &[]).expect("the pack turns it on");
+
+        assert_eq!(running.level, Level::Required);
+        assert!(!running.on_trial);
+        assert_eq!(
+            pack_notes(language_registry(), &[], &packs, &[]),
+            [
+                "proctor: core is at edition 3 and you reviewed edition 2. On trial, running report-only: boundary. See its findings with `proctor check --include-report-only`, then set packs.core.reviewed = 3"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_rules_line_runs_a_rule_with_no_checked_file_in_its_languages() {
+        let csharp = rule(language_registry(), "csharp");
+        let named = [(csharp, Some(Level::Flagged))];
+
+        let running = enabled(csharp, &named, &[], &[]).expect("the line turns it on");
+
+        assert_eq!(running.level, Level::Flagged);
+    }
+
+    #[test]
+    fn a_boundary_rule_on_trial_is_listed_whatever_the_checked_files() {
+        // The languages of a boundary rule are not a list in the registry, so nothing filters it.
+        let packs = [switch(&CORE_PACK, Level::Required, 2)];
+        let boundary = rule(language_registry(), "boundary");
+
+        assert!(enabled(boundary, &[], &packs, &[]).is_some_and(|rule| rule.on_trial));
+    }
+
+    #[test]
+    fn a_standing_leaves_out_a_rule_on_trial_with_no_checked_file_in_its_languages() {
+        let packs = all_packs();
+        let switches = [switch(&packs[0], Level::Required, 1)];
+
+        let rust_only = standings(
+            packs,
+            language_registry(),
+            &[],
+            &switches,
+            &[Language::Rust],
+        );
+        let with_csharp = standings(
+            packs,
+            language_registry(),
+            &[],
+            &switches,
+            &[Language::CSharp],
+        );
+
+        assert_eq!(rust_only[0].on_trial, whole(&["boundary"]));
+        assert_eq!(with_csharp[0].on_trial, whole(&["csharp", "boundary"]));
     }
 }

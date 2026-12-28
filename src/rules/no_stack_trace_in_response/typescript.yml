@@ -1,0 +1,29 @@
+# H1 no-stack-trace-in-response, in TypeScript: the stack form of a caught error inside a response
+# call. Most of it is in typescript-shared.yml, which TSX reads too. The words of a finding are
+# in rule.rs. The examples are the tests.
+#
+# The angle-bracket cast `(<T>e).stack` is here only: in a `.tsx` file `<T>` opens JSX, and the
+# TSX grammar has no node for the cast.
+rule:
+  any:
+    - matches: leak
+    - all:
+        - matches: angle-stack-read
+        - matches: in-response
+
+utils:
+  angle-stack-read:
+    kind: member_expression
+    all:
+      - has:
+          field: property
+          kind: property_identifier
+          regex: '^stack$'
+      - has:
+          field: object
+          kind: parenthesized_expression
+          has:
+            kind: type_assertion
+            has:
+              kind: identifier
+              pattern: $E

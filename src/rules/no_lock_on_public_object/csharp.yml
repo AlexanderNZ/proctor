@@ -1,0 +1,19 @@
+# C8 no-lock-on-public-object, in C#: a `lock` statement whose object is `this`, a `typeof`
+# expression, or a string literal. The words of a finding are in rule.rs. The examples are the
+# tests.
+#
+# The finding starts at `lock`. A `lock_statement` has the children `lock`, `(`, the object,
+# `)` and the body, and the object has no field name. `has` reads the direct children only, and
+# the body is a statement, never one of these expressions, so the `any` below sees the object
+# and nothing else. `this` is a keyword in this grammar, not a node with a kind, so it is found
+# by its text. A string literal has three kinds: `"text"`, `@"text"` and `"""text"""`. An
+# interpolated string is not read: it builds a new string each time it runs.
+rule:
+  kind: lock_statement
+  has:
+    any:
+      - regex: '^this$'
+      - kind: typeof_expression
+      - kind: string_literal
+      - kind: verbatim_string_literal
+      - kind: raw_string_literal

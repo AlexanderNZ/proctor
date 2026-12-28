@@ -1,0 +1,19 @@
+# D3 no-unbounded-variable-length-path, in C#: a string literal that holds a Cypher
+# variable-length path with no upper bound. The words of a finding are in rule.rs. The examples are
+# the tests (docs/design/data-access.md, "D3 `no-unbounded-variable-length-path`").
+#
+# The rule reads every string literal: a string, a verbatim string (`@"…"`), a raw string
+# (`"""…"""`) and an interpolated string (`$"…"`, `$@"…"`, a raw `$"""…"""`), with its text parts
+# and its holes. The shape and the exception for `shortestPath(..)` are in the shared file
+# `path.yml`. A finding starts at the literal, and its fingerprint holds the literal
+# (`OffendingCode::Matched`).
+rule:
+  all:
+    - any:
+        - kind: string_literal
+        - kind: verbatim_string_literal
+        - kind: raw_string_literal
+        - kind: interpolated_string_expression
+    - matches: unbounded-path
+    - not:
+        matches: stops-at-first-match

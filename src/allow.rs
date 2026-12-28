@@ -39,6 +39,8 @@ pub const NEEDS_REASON: RuleSpec = RuleSpec {
         fix: "delete the comment, and fix the code beside it instead",
     },
     membership: None,
+    skips_test_code: false,
+    role: None,
     kind: RuleKind::Allow,
 };
 
@@ -55,6 +57,8 @@ pub const NAMES_UNKNOWN_RULE: RuleSpec = RuleSpec {
         fix: "delete the comment, and fix the code beside it instead",
     },
     membership: None,
+    skips_test_code: false,
+    role: None,
     kind: RuleKind::Allow,
 };
 
@@ -71,6 +75,8 @@ pub const SUPPRESSES_NOTHING: RuleSpec = RuleSpec {
         fix: "delete the comment",
     },
     membership: None,
+    skips_test_code: false,
+    role: None,
     kind: RuleKind::Allow,
 };
 

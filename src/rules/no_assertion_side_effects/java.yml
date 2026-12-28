@@ -1,0 +1,23 @@
+# C18 no-assertion-side-effects, in Java: an `assert` statement that holds an assignment or an
+# increment or decrement in its condition or in its message. The words of a finding are in
+# rule.rs. The examples are the tests.
+#
+# The finding starts at `assert`, so one assertion gives one finding, however many side effects it
+# holds. An assignment is an `assignment_expression` (`=`, `+=` and the other compound forms),
+# and an increment or a decrement is an `update_expression`.
+#
+# The `stopBy` key of `has` stops the search at a lambda and at the body of an anonymous class:
+# the work of a lambda or of an anonymous class happens when it is called, and not where the
+# assertion is, so the assertion itself does no work there. The node where the search stops is
+# judged too, and neither kind is an assignment. A method call is not read: its name does not say
+# whether it changes state.
+rule:
+  kind: assert_statement
+  has:
+    stopBy:
+      any:
+        - kind: lambda_expression
+        - kind: class_body
+    any:
+      - kind: assignment_expression
+      - kind: update_expression

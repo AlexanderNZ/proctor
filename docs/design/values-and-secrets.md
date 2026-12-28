@@ -86,7 +86,7 @@ S1 has three forms, all decided now, because a form added later reaches the rule
 |---|---|
 | Java | a field, a constant or a local (`variable_declarator`); an assignment, also to `this.x` or `config.x`; an annotation element (`@DataSourceDefinition(password = "…")`); a setter `setX("…")` with one argument |
 | C# | a field, a constant or a local (`variable_declarator`); a property initialiser (`{ get; set; } = "…"`); an assignment, also inside an object initialiser (`new Options { ApiKey = "…" }`); a named argument (`password: "…"`); an attribute argument (`Password = "…"`); a parameter default; a setter `SetX("…")` with one argument |
-| TypeScript and TSX | a `const`, `let` or `var`; a class field; an assignment, also to a member; an object literal key, a name or a string (`{ apiKey: "…" }`, `{ "api-key": "…" }`); a parameter default; a JSX attribute (`<Map apiKey="…" />`); a setter `setX("…")` with one argument |
+| TypeScript and TSX | a `const`, `let` or `var`; a class field; an assignment, also to a member, and `\|\|=` and `??=` (ticket 2a); an object literal key, a name or a string (`{ apiKey: "…" }`, `{ "api-key": "…" }`); a parameter default, and a default in a destructuring pattern (`reconnect({ secret = "…" } = {})`, ticket 2a); a JSX attribute (`<Map apiKey="…" />`, and `apiKey={"…"}`, ticket 2a); a setter `setX("…")` with one argument |
 | Rust | a `let`, a `const` or a `static`; a struct field in a struct expression (`Config { password: "…".into() }`); an assignment, also to a field; a setter `set_x("…")` with one argument |
 
 For a member (`this.password`, `config.db.password`), the name is the last part.
@@ -172,6 +172,17 @@ A recommended level never changes, so `required` is chosen once. S1 can ship at 
 1. **A repository can correct the test paths.** `check.test-paths` and `check.drop-test-paths` (ticket 1). Without it, a repository with a test layout the list doesn't know gets a blocked commit for every fake key, and the only answers are an `allow` per value or `check.exclude`, which turns every rule off there.
 2. **The count holds up on more than one repository.** The S1 ticket runs the rule at `report-only` on at least two more repositories, one with C# or Rust among them, and on proctor itself, and records the counts in this document before it merges. If any repository gives more findings than a maintainer would answer in one sitting, the ticket stops and the maintainer rules on the level again.
 
+**The counts of ticket 2a (2026-12-27).** The named form, at `report-only`, with every file in the five languages read and the test paths skipped as the rule skips them:
+
+| Repository | Files read | Findings | Answers |
+|---|---|---|---|
+| proctor itself | 95 | 0 | none to give |
+| The sources of 132 published Rust crates, the copy that a build cache holds (each crate is a repository of its own, run as one tree) | 4,491 Rust files | 2 | Both are false alarms of the kind "a word that means something else here": `serde_json`'s `const TOKEN: &str = "$serde_json::private::Number"` and the same name in its raw-value module, a marker string for a serialiser. The answer is an `allow` or a name that says what it is (`MARKER`). Two answers is far under one sitting |
+
+**The counts of ticket 2b (2026-12-27).** With the private key form and the header form added, the same two runs give the same counts: 0 findings in proctor itself, and the same 2 in the 4,491 Rust files of the crates. The two new forms found nothing in either.
+
+No Java, TypeScript, TSX or C# repository was at hand when the ticket ran, and none is in the table. Item 2 is met for Rust, and **is not yet met for the other four languages**: the maintainer runs `proctor check --include-report-only` with `no-hardcoded-secret` at `report-only` on a repository in each of them, and records the counts here, before 2b merges and the release is cut.
+
 ### Where the finding is, and what it shows
 
 A finding starts at the string literal, so an `allow` goes on the line before it. Its fingerprint holds the literal, hashed with SHA-256 like every fingerprint, so the log, `jsonl` and SARIF never hold the value in clear text. A short password can still be guessed from the hash offline, by someone who already holds the output, which usually means someone who can read the file. `full` and `agent` quote the line, as for every rule, so they show the value (§ Questions for the maintainer, 9).
@@ -220,7 +231,7 @@ The book names no exception for source code. Its one exception is for files: "Wa
 | Language | Flagged | Not flagged |
 |---|---|---|
 | Java | `return null;` in a method whose return type is an array (`T[]`); `Optional`, `OptionalInt`, `OptionalLong`, `OptionalDouble`; `Stream`; `Collection`, `Iterable`, `List`, `Set`, `SortedSet`, `NavigableSet`, `Map`, `SortedMap`, `NavigableMap`, `Queue`, `Deque`, and the JDK classes `ArrayList`, `LinkedList`, `HashSet`, `LinkedHashSet`, `TreeSet`, `HashMap`, `LinkedHashMap`, `TreeMap`; with or without type arguments or a package | a method annotated `@Nullable` or `@CheckForNull` (any package), also as a type annotation (`@Nullable List<T>`); a return type named `Entry` or any other name |
-| C# | `return null;`, and `=> null`, in a method, a local function or a property getter whose type is an array; `IEnumerable`, `ICollection`, `IList`, `IReadOnlyCollection`, `IReadOnlyList`, `IDictionary`, `IReadOnlyDictionary`, `ISet`, `IReadOnlySet`, `List`, `Dictionary`, `HashSet`, `Queue`, `Stack` | a nullable type (`List<T>?`, `int[]?`); a method with `[CanBeNull]` or `[return: MaybeNull]` |
+| C# | `return null;`, and `=> null`, in a method, a local function or a property getter whose type is an array; `IEnumerable`, `ICollection`, `IList`, `IReadOnlyCollection`, `IReadOnlyList`, `IDictionary`, `IReadOnlyDictionary`, `ISet`, `IReadOnlySet`, `List`, `Dictionary`, `HashSet`, `Queue`, `Stack`, with or without type arguments, a namespace or `global::` (ticket 3: the non-generic `IEnumerable` is the same bug) | a nullable type (`List<T>?`, `int[]?`); a member with `[CanBeNull]` or `[MaybeNull]`, with or without a target such as `return:` (ticket 3) |
 | TypeScript and TSX | `return null` and `return undefined`, and an arrow function's expression body `null` or `undefined` (`(): T[] => null`), in a function, a method, a getter or an arrow function whose return type annotation is an array (`T[]`, `readonly T[]`), `Array`, `ReadonlyArray`, `Set`, `ReadonlySet`, `Map` or `ReadonlyMap` | an annotation that is a union (`T[] \| null`, `T[] \| undefined`); a function with no annotation |
 | Rust | nothing | everything |
 
@@ -230,7 +241,7 @@ The book names no exception for source code. Its one exception is for files: "Wa
 
 **Whose `return` it is.** A `return` belongs to the innermost function around it. So the search stops at a lambda, an anonymous class, a local class's method, a C# local function or anonymous method, and a TypeScript nested function or arrow function. A nested function with its own declared type is judged by that type, by itself. A lambda has no declared type, so it is never judged.
 
-A finding starts at `return` (or at `=>` in an expression body). Its fingerprint holds the matched statement.
+A finding starts at `return`, or in an expression body at the `=>` in C# and at the expression after the `=>` in TypeScript: the TypeScript grammar has no node for the `=>` token that a pattern can name, so the pattern matches the body (ticket 3, 2026-12-27). Its fingerprint holds the matched statement.
 
 **Why TypeScript, when its compiler already says no.** With `strictNullChecks` on, as `strict` sets, `return null` in a function declared `string[]` is a compile error. Without it, the compiler says nothing and the bug is the same. A pattern can't read `tsconfig.json`, and doesn't need to: in a strict codebase V1 finds nothing, and in a loose one it finds exactly the cases the compiler would have.
 
@@ -272,7 +283,7 @@ A finding starts at `return` (or at `=>` in an expression body). Its fingerprint
 | TypeScript and TSX | `==`, `!=`, `===` or `!==` with a number literal written with a `.` or an exponent: `0.1`, `1.0`, `1e-3`, `.5` | an integer literal (`x === 1`); a hex, binary or octal literal (`0xE`); a `bigint` (`10n`) |
 | Rust | `==` or `!=` with a `float_literal` (`0.1`, `1.0`, `2.5e3`, `1.5_f32`), or an integer literal with an `f32` or `f64` suffix (`1f64`) | an integer literal; `x.eq(&0.5)` |
 
-In every language, the literal may be negated (`-0.5`) or in parentheses, and a literal whose digits are all zero is never flagged: `0.0`, `0.`, `.0`, `0f`, `0.0_f64`, `-0.0`, `0e0`. A finding starts at the comparison, and its fingerprint holds it. The Rust grammar may give `1f64` as an integer literal with a suffix. The ticket confirms which node kind holds it, and the example has a marked line for it either way.
+In every language, the literal may be negated (`-0.5`) or in parentheses, and a literal whose digits are all zero is never flagged: `0.0`, `0.`, `.0`, `0f`, `0.0_f64`, `-0.0`, `0e0`. A finding starts at the comparison, and its fingerprint holds it. The Rust grammar may give `1f64` as an integer literal with a suffix. The ticket confirms which node kind holds it, and the example has a marked line for it either way. Ticket 4 (2026-12-27) confirmed it: the Rust grammar gives `1f64` as an `integer_literal` with a suffix, so the pattern reads an integer literal that ends in `f32` or `f64` too. Two places where the pattern is narrower than this text: it reads a literal in brackets and minus signs to three levels (`-((0.5))`), and only a minus sign counts as a sign, so `+0.5` and `!0.5` are not read.
 
 **Why not zero.** `if (divisor == 0.0)` before a division is routine, and so is a check for a value that was set to zero and never computed. *Code Complete* names no exception: this one is proctor's choice (§ Questions for the maintainer, 11).
 
@@ -336,6 +347,7 @@ The book names none. It keeps assertions for conditions that should never happen
 **False alarms, named:**
 
 - **An assignment to a local that only the same assertion reads,** such as `assert (n = parts.length) > 0 : n;`. Removing it changes nothing. The answer is the book's fix anyway: it costs one line, and the next person can't make it matter.
+- **An assignment in a C# object initializer,** such as `Debug.Assert(new Order { Id = 1 }.Id == 1)` (ticket 5). The C# grammar gives `Id = 1` as an `assignment_expression`, so the pattern reads it as one. It sets a new object, so it changes no state that the program keeps, but a setter can do work. The answer is the book's fix: build the object on its own line.
 
 **Missed, by design:**
 
