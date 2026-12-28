@@ -538,11 +538,10 @@ fn float_unit(language: Language, index: usize, flagged: bool) -> String {
     }
 }
 
-/// How many times a unit of D1 `no-query-in-loop` writes each shape of near miss. The rule is the
-/// costliest one on the large file: it took about 5 seconds against a median near 1 second with
-/// ten, which is the limit of 4 medians and `RUN_LIMIT` on a busy machine. With five, it keeps a
-/// margin inside the limit, and a runaway cost still shows.
-const READ_SHAPE_REPEATS: usize = 5;
+/// How many times a unit of D1 `no-query-in-loop` writes each shape of near miss. D1 runs a check
+/// of the text of a name before it climbs the tree from each identifier, so its cost stays near
+/// the median of the rules at this count, and a runaway cost still shows.
+const READ_SHAPE_REPEATS: usize = 10;
 
 /// Many reads of repository fields, for D1 `no-query-in-loop`: the rule reads each call of a read
 /// method and searches up from it for a loop body or an iterating lambda, so the cost grows with

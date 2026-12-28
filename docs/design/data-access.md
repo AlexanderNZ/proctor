@@ -256,6 +256,19 @@ What costs is the order of the first checks in `rule` and in `imported.uses` of 
 
 **The change that is proposed.** In `java.yml`, move `- matches: read-name` to the line after `- kind: identifier` in `rule`, and `- matches: read-method` to the line after `- kind: identifier` in the first alternative of `imported.uses`. Do the same in `csharp.yml` (`rule` and `uses`) and `typescript.yml` (`uses`), and correct the comment. An `all` is a conjunction, so no finding changes. This was checked on the Java file: `proctor check` gives the same 25 findings byte for byte at 5, 10 and 20 repeats and on a file of D1's units only; and `tests/no_query_in_loop.rs`, `tests/import_gates.rs` and `tests/rule_examples.rs` pass (53 tests). The change takes D1's own part from 1670 ms to 920 ms in debug (-45%) and from 161 ms to 86 ms in release (-47%). The whole run falls by 28% in debug, because the floor stays. With it, D1 at 10 repeats is 3.0 times the median (wall; 2.6 by CPU time) on this machine, where D1 at 5 repeats today is 4.3 (3.6). A ticket that applies it should take `READ_SHAPE_REPEATS` back to 10 only if the speed guard on CI agrees. A second step, if it is ever needed, is the `names` pass: collect the names only when a use candidate exists, or from the field declarations only. It is a change to `src/pattern.rs`, and the measurements here do not show that it is needed.
 
+**After the change (ticket #138).** The change is applied as proposed: `read-name` or `read-method` now comes right after `kind: identifier` in `rule` and `uses` of `java.yml` and `csharp.yml`, and in `uses` of `typescript.yml`. No `rule.rs` and no engine file changed. `READ_SHAPE_REPEATS` is back at 10, and `LIMIT_IN_MEDIANS` and `RUN_LIMIT` are as they were. `tests/no_query_in_loop.rs`, `tests/import_gates.rs` and `tests/rule_examples.rs` (53 tests) and the speed guard pass with no edit. The guard measures wall time on the debug build, with the large Java file at 10 repeats, on the same laptop as above, at background priority, load average 6 to 7. Five runs of the guard, D1 against the median of the Java rules in the same session:
+
+| Run | D1 | Median rule | D1 ÷ median |
+|---|---|---|---|
+| 1 | 2.64 s | 1.13 s | 2.34 |
+| 2 | 2.67 s | 1.05 s | 2.55 |
+| 3 | 2.73 s | 1.09 s | 2.51 |
+| 4 | 2.86 s | 1.10 s | 2.59 |
+| 5 | 2.68 s | 1.07 s | 2.50 |
+| median | 2.68 s | 1.09 s | 2.50 |
+
+The limit is 4. At 10 repeats D1 was 3.0 times the median (wall) with the change in the table above, and 3.96 before it. The ratio here is a little lower than that 3.0 because the guard takes the median over every Java rule, and the load of the machine was lower. The `names` pass of the engine is not changed: the ratio shows that it is not needed.
+
 ## D2 `no-sql-string-concatenation`
 
 **The rule in one line:** the query text of a database call is built from a value. Recommended level: `flagged`. Pack: `database`, edition 2. Languages: Java, TypeScript, TSX, C# and Rust.

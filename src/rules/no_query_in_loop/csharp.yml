@@ -19,18 +19,20 @@
 rule:
   all:
     # The cheap checks come first, and the import gate of each library last: a gate looks at the
-    # whole file, and most calls in a file are not reads. A name that is not a read of any library
-    # stops at the shape, before the search for a loop.
+    # whole file, and most calls in a file are not reads. The check of the text of the name goes
+    # before the climb to the call: the engine runs an `all` in the order written, and a climb on
+    # each identifier of the file costs more than a check of its text. A name that is not a read
+    # of any library stops there, before the search for a loop.
     - any:
         - kind: identifier
         - kind: generic_name
+    - matches: read-name
     - inside:
         field: name
         kind: member_access_expression
         inside:
           field: function
           kind: invocation_expression
-    - matches: read-name
     - any:
         - matches: ado-net-shape
         - matches: dapper-shape
@@ -87,6 +89,7 @@ imported:
       # `_orders.FindById(id)` and `this._orders.FindById(id)`, at the name of the method.
       - all:
           - kind: identifier
+          - matches: read-method
           - inside:
               field: name
               kind: member_access_expression
@@ -99,7 +102,6 @@ imported:
                     kind: invocation_expression
                     not:
                       matches: in-a-library-read-chain
-          - matches: read-method
           - matches: in-a-loop
       # `_orders.FindById`, a method group passed to a method that iterates.
       - all:

@@ -78,6 +78,7 @@ imported:
       - any:
           - kind: property_identifier
           - kind: private_property_identifier
+      - matches: read-method
       - inside:
           field: property
           kind: member_expression
@@ -95,7 +96,6 @@ imported:
                       matches: stub
                   - not:
                       matches: in-a-library-read-chain
-      - matches: read-method
       - matches: in-a-loop
 
 utils:
