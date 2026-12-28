@@ -9,6 +9,7 @@
 )]
 
 use std::fmt::Write;
+use std::path::Path;
 use std::process::{Command as Process, Output};
 
 use assert_cmd::Command;
@@ -224,7 +225,11 @@ fn assert_stops_with(config: &str, message: &str) {
     let text = stderr(&output);
     assert_eq!(output.status.code(), Some(2), "{config}: {text}");
     assert_eq!(stdout(&output), "", "{config}");
-    assert!(text.contains(".proctor/config.toml: "), "{config}: {text}");
+    let config_file = Path::new(".proctor").join("config.toml");
+    assert!(
+        text.contains(&format!("{}: ", config_file.display())),
+        "{config}: {text}"
+    );
     assert!(text.contains(message), "{config}: {text}");
 }
 
